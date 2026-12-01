@@ -66,7 +66,7 @@ wget -O /tmp/medvemodem-install.sh [https://raw.githubusercontent.com/Medvedolog
 ## Что умеет
 
 **Модемы и подключение**
-- Распознаёт модем по профилю: в базе 100 профилей — Foxconn T99W175, T77W968 (Dell DW5821e), T77W676, Fibocom FM350-GL и XMM, Quectel, Sierra EM74xx, SIMCom SIM7600, Telit FN990 и LM960, Huawei (в том числе HiLink E3372), ZTE, MegaFon MF150-4/M150-4, Yota (LU150, Gemtek WLTUBA), UFI-модемы (UZ801), смартфоны Android и iPhone в режиме модема, а также общие профили QMI, MBIM, NCM и HiLink.
+- Распознаёт модем по профилю: в базе более 100 профилей — Foxconn T99W175, T77W968 (Dell DW5821e), T77W676, Fibocom FM350-GL и XMM, Quectel, Sierra EM74xx, SIMCom SIM7600, Telit FN990 и LM960, Huawei (в том числе HiLink E3372), ZTE, MegaFon MF150-4/M150-4, Yota (LU150, Gemtek WLTUBA), UFI-модемы (UZ801), смартфоны Android и iPhone в режиме модема, а также общие профили QMI, MBIM, NCM и HiLink.
 - Определяет недостающие компоненты (драйвер ядра, ModemManager, umbim/uqmi, usb-modeswitch) и позволяет установить их одной кнопкой; рядом выводится аналогичная команда для SSH.
 - Назначает модему одного владельца: ModemManager, QModem или сам MedveModem напрямую (QMI через `uqmi`, MBIM через `umbim`, подключение по AT). Исполнитель выбирается автоматически по профилю модема или задаётся вручную в параметре «Способ управления».
 - Закрепляет имя и настройки за модемом после перезагрузки, переподключения USB и смены USB-композиции — по серийному номеру, а у клонов без серийного номера — по хешу IMEI (сам IMEI не сохраняется).
