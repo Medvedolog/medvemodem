@@ -83,6 +83,19 @@ The field corpus establishes `AT^ULCA?` and `AT^ULCA` (enable). It does not esta
 ### Telemetry
 The current another modem manager profile parses `AT^CA_INFO?;^DEBUG?` for serving and secondary carriers, PCI, EARFCN, RSRP/RSRQ/RSSI/SINR, RI, CQI, Tx power and antenna-chain data, with WCDMA fallbacks.
 
+## eSIM slot of the DW5821e-eSIM (`413c:81e0`), the owner's bench 2026-11-25
+
+- QMI composition, firmware `T77W968.F1.0.0.5.2.GC.013.050`, carrier config `GCF`: ModemManager lists one slot
+  (`sim slot paths: slot 1 … (active)`), and `qmicli -p --uim-get-slot-status` reports **1 physical slot**, a UICC,
+  `Is eUICC: no`. Neither ModemManager nor QMI UIM shows the eUICC, so no slot picker and the eSIM check reads «no chip»
+  (it asks through the active slot, a MegaFon SIM).
+- another modem manager's field notes (docs/subsystems/sim-slots.md, read 2026-11-25): on this family the slots are AT-only:
+  `AT^switch_slot?` answers «SIM1 ENABLE»/«SIM2 ENABLE», `AT^switch_slot=0/1` switches in a second; `mmcli
+  --set-primary-sim-slot` drops the MBIM session and the module leaves USB for 1.5-2 min; asked only on an AT port
+  ModemManager does not use. Since r30 a modem MedveModem holds gets the slot picker by `AT^SWITCH_SLOT` (profile `sim_slots.via: foxconn`, src/mgr_simslot.c); the owner's GCF firmware answers the switch with an ERROR, which the page says as the firmware's refusal. To check on
+  our bench: `AT^SWITCH_SLOT?` answers in the modem's AT console; `AT^SWITCH_SLOT=1` was refused as a hazard until
+  2026-11-25, now the console asks first (the link drops, the slot stays chosen; `=0` goes back).
+
 ## Provenance
 
 - a field report: current profile, band/mode/telemetry logic;

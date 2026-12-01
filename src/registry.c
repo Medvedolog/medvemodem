@@ -79,6 +79,18 @@ static json_object *make_record(json_object *seen, long long gen, long long firs
 	return rec;
 }
 
+/*
+ * A modem first seen and gone again within MM_REGISTRY_EPHEMERAL_S is the shadow of a bus coming back, not a modem: the
+ * owner's OPiZ3 (r26, 2026-11-27) reset its USB, the hub fell back to the companion USB 1.1 controller for 4 s
+ * (5200400.usb in place of 5200000.usb, «not running at top speed») and its FM350 and HiLink stayed as two absent cards
+ * «Модем не обнаружен» beside the real ones. Such a record is not listed among the absent modems; it stays in the
+ * registry (a modem moved between ports at once is matched against it; so is one QModem took for a moment) and goes
+ * with the oldest absent ones.
+ */
+#ifndef MM_REGISTRY_EPHEMERAL_S
+#define MM_REGISTRY_EPHEMERAL_S 30
+#endif
+
 static void prune_absent(struct mm_registry *r)
 {
 	for (;;) {
@@ -165,6 +177,8 @@ json_object *mm_registry_apply(struct mm_registry *r, json_object *scan, long lo
 	json_object_object_foreach(r->devices, id, rec) {
 		if (!bool_of(rec, "present") || json_object_object_get_ex(seen_ids, id, NULL))
 			continue;
+		if (int_of(rec, "generation") == 1 && now - int_of(rec, "first_seen") < MM_REGISTRY_EPHEMERAL_S)
+			json_object_object_add(rec, "ephemeral", json_object_new_boolean(1));
 		/* Old paths must never be reused: forget ports, keep identity. */
 		json_object_object_add(rec, "present", json_object_new_boolean(0));
 		json_object_object_add(rec, "last_change", json_object_new_int64(now));
@@ -182,7 +196,7 @@ json_object *mm_registry_list(const struct mm_registry *r, bool include_absent)
 
 	json_object_object_foreach(r->devices, id, rec) {
 		(void)id;
-		if (include_absent || bool_of(rec, "present"))
+		if (bool_of(rec, "present") || (include_absent && !bool_of(rec, "ephemeral")))
 			json_object_array_add(arr, json_object_get(rec));
 	}
 	return arr;

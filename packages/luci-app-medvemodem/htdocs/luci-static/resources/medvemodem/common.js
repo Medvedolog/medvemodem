@@ -9,7 +9,7 @@
 
 /* the stylesheet carries the package version: LuCI versions its own scripts, not an app's
  * <link>, and a browser keeps an old dashboard.css after an upgrade (seen on the bench, 0.7.2) */
-var VERSION = '0.16.0-alpha1-r14';	/* = the engine's version */
+var VERSION = '0.16.0-alpha1-r33';	/* = the engine's version */
 
 /* a value as a list: the module has its own (a view's list is not in its scope; r26 broke the icon on this) */
 function list(v) { return Array.isArray(v) ? v : v == null || v === '' ? [] : [v]; }
@@ -126,13 +126,25 @@ function dnsRows(c) {
 			E('td', { 'class': 'num' }, r.tcp_ms >= 0 ? _('%d ms').format(r.tcp_ms) : '—'), E('td', {}, VERDICT[r.verdict] || r.verdict)]);
 	});
 }
+/* the DNS servers that usually answer under an operator's whitelist: Yandex's, and four on every operator of the Belgorod
+ * region (the owner, 2026-11-25); the engine's DNS check asks them through each modem (dnscheck.list «answers») */
+var WL_DNS = '77.88.8.8, 77.88.8.1 (' + _('Yandex') + '), 188.0.190.35, 217.18.135.118, 81.200.149.162, 95.167.26.10';
+/* which of them answered through this modem in the DNS check */
+function dnsWhitelist(c) {
+	var all = list((c || {}).whitelist_dns);
+	if (!all.length) return '';
+	var ok = all.filter(function(a) { return a.state === 'ok'; }).map(function(a) {
+		return a.address + (typeof a.ms === 'number' ? ' (' + _('%d ms').format(a.ms) + ')' : ''); });
+	return ok.length ? _('Under a whitelist, these DNS servers answer through this modem: %s.').format(ok.join(', ')) :
+		_('None of the DNS servers that usually work under a whitelist answered through this modem.');
+}
 function dnsSummary(c) {
 	var stub = (c.blocked || {}).state === 'stub', nx = (c.nxdomain || {}).state === 'rewritten';
 	return _('Checked %s.').format(new Date((c.at || 0) * 1000).toLocaleString(LANG)) + ' ' +
 		((c.intercept || {}).state === 'local' ? _('Router intercepts public DNS traffic locally (1–3 ms, typical for a local proxy or DNS redirect); carrier DNS cannot be tested this way, and this is not carrier hijacking.') + ' ' :
 		(c.intercept || {}).state === 'intercepted' ? _('Public DNS responses are being intercepted: %s.').format(dnsDetail(c.intercept.detail)) + ' ' : _('Public DNS servers respond directly.') + ' ') +
 		(stub ? _('Blocked sites: redirected to stub page (%s).').format(dnsDetail(c.blocked.detail)) + ' ' : (c.blocked || {}).state === 'ok' ? _('Blocked sites: IP addresses match DoH.') + ' ' : '') +
-		(nx ? _('The provider\'s DNS replaces names that do not exist.') : '') +
+		(nx ? _('The provider\'s DNS replaces names that do not exist.') + ' ' : '') + (dnsWhitelist(c) ? dnsWhitelist(c) + ' ' : '') +
 		' ' + _('"DNS" is query latency; "TCP" is connection latency to the same host. A DNS reply much faster than TCP indicates local or carrier interception.');
 }
 function dnsTable(body) {
@@ -241,11 +253,20 @@ var OPS = { '25001': [_('MTS'), '#e30611', '#fff'], '25002': [_('MegaFon'), '#00
 	'25702': [_('MTS'), '#e30611', '#fff'], '25704': ['life:)', '#ffcd00', '#000'], '40101': ['Beeline', '#ffcc00', '#000'],
 	'40102': ['Kcell', '#7b2a90', '#fff'], '40177': ['Tele2', '#111', '#fff'], '40107': ['Altel', '#e2001a', '#fff'],
 	'43404': ['Beeline', '#ffcc00', '#000'], '43405': ['Ucell', '#7d2483', '#fff'], '43407': ['Mobiuz', '#e30613', '#fff'] };
+/* the operators' Latin names as modems give them in +COPS, for a reading without the network's code */
+var OPS_LATIN = { '25001': 'MTS', '25002': 'MegaFon', '25099': 'Beeline', '25020': 'Tele2', '25011': 'Yota', '25035': 'Motiv',
+	'25039': 'Rostelecom', '25062': 'T-Mobile', '25050': 'SberMobile', '25027': 'Letai' };
 /* simCode: the SIM's own operator (the engine's sim_operator.code). An MVNO's SIM is on another network (the owner,
  * 2026-11-05: Yota's SIM in MegaFon's network, the HiLink said «МегаФон»): the badge names the SIM's operator and a
  * small «in the MegaFon network» beside it */
 function opBadge(code, name, simCode) {
-	var o = OPS[String(code || '')], so = simCode && String(simCode) !== String(code || '') ? OPS[String(simCode)] : null;
+	/* another network only when the network's code is known and differs: a reading with a name and no code (a T77W968 under
+	 * MedveModem, the owner 2026-11-30: «МегаФон в сети MegaFon MegaFon») is the SIM's own operator */
+	var known = /^\d{5,6}$/.test(String(code || '')), sim = simCode ? OPS[String(simCode)] : null;
+	var flat = function(x) { return String(x || '').toLowerCase().replace(/[^a-zа-яё0-9]/g, ''); };
+	var same = !known && sim && name && [String(sim[0]), OPS_LATIN[String(simCode)] || ''].some(function(n) { return n && flat(name).indexOf(flat(n)) === 0; });
+	if (same) code = simCode;	/* no code, the SIM operator's own name: its own network */
+	var o = OPS[String(code || '')], so = simCode && String(simCode) !== String(code || '') ? sim : null;
 	if (so) {
 		var net = o ? o[0] : name || String(code || '');
 		return E('span', { 'class': 'mm-op-pair', title: _('SIM: %s · network: %s').format(so[0] + ' (' + simCode + ')',
@@ -376,6 +397,7 @@ function section(key, title, body, gist, dflt) {
 	var h = E('div', { 'class': 'mm-sec-h mm-sec-click' }, [E('h3', {}, title), E('span', { 'class': 'mm-row' }, [g, c])]);
 	h.addEventListener('click', function(ev) { if (!ev.target.closest('button, a, input, select, textarea, label')) toggle(); });
 	node = E('section', { 'class': 'mm-card mm-pad mm-section mm-block' }, [h, b]);
+	node.mmKey = key; node.mmTitle = title;	/* the card's place on its tab is kept by this key (view/medvemodem/modem.js orderPanel) */
 	node.mmOpen = function(o) { if (o !== open) show(o); };
 	node.mmIsOpen = function() { return open; };
 	/* the collapsed header's short state and counters (the owner, 2026-10-19) */
@@ -432,7 +454,8 @@ var REASONS = { session_stuck: _('the connection does not come up'), mm_bearer_s
 	modem_firmware_hang: _('the modem does not answer'), owner_conflict: _('a conflict of managing services'),
 	configuration: _('setup needed'), sim: _('SIM card error'), mm_not_holding: _('ModemManager does not manage the modem'), user_requested: _('started by hand'),
 	no_internet: _('connected, but no internet'), no_data_2g: _('the modem fell back to 2G, no data is possible'),
-	registration_denied: _('the network refused the registration'), usb_power: _('the modem lacks USB power') };
+	registration_denied: _('the network refused the registration'), usb_power: _('the modem lacks USB power'),
+	ussd_cs_fallback: _('the modem lost the network after a USSD on LTE') };
 /* spec 25.9.11: stages named by how hard they hit; the L-number only for logs and the CLI */
 /* each step said by what it does and how long the internet is away (user review 2026-10-06: «мягкий»
  * meant nothing); [title, what happens, the pause, asks first]; the L-number stays in logs and the CLI */
@@ -492,7 +515,7 @@ function causeWords(r) {
 	if (r.code === 'session-failed' && r.detail) w += ' (' + r.detail + ')';
 	return w;
 }
-var FOLLOW_WHAT = { modem: _('name'), device: _('connection settings'), esim: _('eSIM settings') };
+var FOLLOW_WHAT = { modem: _('name'), device: _('connection settings'), esim: _('eSIM settings'), interface: _('interface') };
 var WHO = { luci: _('from the web interface'), cli: _('from the command line'), automatic: _('automatically'), operator: _('by the administrator') };
 function eventWords(e) {
 	var d = words(e.detail), k = EVENTS[e.kind] || [e.kind, ''], m;
@@ -563,6 +586,31 @@ if (typeof document !== 'undefined' && document.addEventListener && !window.mmMe
 	};
 	document.addEventListener('click', function(ev) { closeMenus(ev.target); }, true);
 	document.addEventListener('keydown', function(ev) { if (ev.key === 'Escape') closeMenus(null); });
+	/* an opened menu stays inside the screen, 8 px from each edge, wherever its button stands (the owner's phone, r14: the
+	   card's «⋯» went off the left edge, the modem page's «Ещё» off the right one) */
+	document.addEventListener('toggle', function(ev) {
+		var m = ev.target, pop = m && m.matches && m.matches('details.mm-menu') ? m.querySelector(':scope > .mm-pop') : null;
+		if (!pop) return;
+		pop.style.transform = '';
+		if (!m.open) return;
+		var r = pop.getBoundingClientRect(), w = document.documentElement.clientWidth || window.innerWidth, dx = 0;
+		if (r.right > w - 8) dx = w - 8 - r.right;
+		if (r.left + dx < 8) dx = 8 - r.left;
+		if (dx) pop.style.transform = 'translateX(' + Math.round(dx) + 'px)';
+	}, true);
+}
+
+/* a channel that is not a modem by what it is (the owner, 2026-10-25: «проводной wan, pppoe, wan1, tun»): the interface's
+ * protocol, its name when it is not plain «wan»; a tunnel's device by its own name */
+function wireName(p, dev) {
+	var iface = words(p && p.interface), proto = words(p && p.proto), d = words(dev || (p && p.device));
+	var KIND = { pppoe: 'PPPoE', pppoa: 'PPPoA', l2tp: 'L2TP', pptp: 'PPTP' };
+	if (iface) {
+		if (KIND[proto]) return iface === 'wan' ? KIND[proto] : _('%s “%s”').format(KIND[proto], iface);
+		return iface === 'wan' ? _('wired WAN') : _('wired WAN “%s”').format(iface);
+	}
+	if (/^(tun|tap|wg|utun)/.test(d)) return _('tunnel %s').format(d);
+	return d || _('not a modem');
 }
 
 /* the hottest sensor in a temperature answer: whole degrees, tenths (Huawei ^CHIPTEMP) or thousandths (Fibocom
@@ -746,6 +794,7 @@ function profileTitle(d, mmd) {
  * waiting for its mode switch has its own card and is not said twice.
  */
 /* the project's issue form for a new modem: the report goes there (.github/ISSUE_TEMPLATE/new-modem.yml, on main) */
+/* the public repository, bench builds included: its issues are triaged (docs/ISSUE-TRIAGE.md); the working one is private */
 var NEW_MODEM_ISSUE = 'https://github.com/Medvedolog/medvemodem/issues/new?template=new-modem.yml';
 
 /*
@@ -803,6 +852,9 @@ function atAsMm(m) {
 	if (Object.keys(nr).length) sig['5g'] = nr;
 	/* +COPS in numeric form gives the network's code (25099): the badge names it (bench 2026-10-19, the FM350) */
 	var code = /^\d{5,6}$/.test(String(m.operator || '')) ? String(m.operator) : m.operator_code;
+	/* a firmware that gives its long and short names in one (a Foxconn T77W968: «MegaFon MegaFon»): said once */
+	var twice = /^(.+?)\s+\1$/.exec(String(m.operator || '').trim());
+	if (twice) m = Object.assign({}, m, { operator: twice[1] });
 	var named = code && OPS[code] ? OPS[code][0] : '';
 	/* a reading with an operator is a modem in the network: the bars light up (the owner, 2026-10-20: a HiLink's bars
 	 * were grey with an «×», nothing in the reading said «registered») */
@@ -1086,7 +1138,7 @@ return baseclass.extend({
 	busy: busy, speedErr: speedErr,
 	toast: toast, recoveryNotes: recoveryNotes, execLong: execLong, staleWarn: staleWarn,
 	ownerBadgesEnabled: ownerBadgesEnabled, ownerBadgeInfo: ownerBadgeInfo, setOwnerBadge: setOwnerBadge,
-	VERSION: VERSION, causeWords: causeWords, plural: plural, LANG: LANG, langArg: langArg, langCode: langCode, num: num, CHAIN_LINKS: CHAIN_LINKS, CHAIN_WHY: CHAIN_WHY, dnsDetail: dnsDetail, reachError: reachError, chainLine: chainLine,
+	VERSION: VERSION, causeWords: causeWords, wireName: wireName, plural: plural, LANG: LANG, langArg: langArg, langCode: langCode, num: num, CHAIN_LINKS: CHAIN_LINKS, CHAIN_WHY: CHAIN_WHY, dnsDetail: dnsDetail, reachError: reachError, chainLine: chainLine,
 	text: text,
 	failText: failText,
 	duration: duration,
@@ -1115,7 +1167,7 @@ return baseclass.extend({
 	pageHead: pageHead,
 	list: list,
 	ncRows: ncRows, ncSummary: ncSummary, ncTable: ncTable, NC_ERROR: NC_ERROR, ncCell: ncCell, ncName: ncName,
-	dnsRows: dnsRows, dnsSummary: dnsSummary, dnsTable: dnsTable,
+	dnsRows: dnsRows, dnsSummary: dnsSummary, dnsTable: dnsTable, WL_DNS: WL_DNS, dnsWhitelist: dnsWhitelist,
 	privacy: privacy,
 	secret: secret,
 	barsNode: barsNode,

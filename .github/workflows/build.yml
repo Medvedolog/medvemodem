@@ -12,7 +12,7 @@ on:
         required: true
         default: false
       release_tag:
-        description: 'Version to publish from main after all six builds (for example v0.16.0-alpha1-r11)'
+        description: 'Version to publish from main after all eight builds (for example v0.16.0-alpha1-r11)'
         type: string
         required: false
         default: ''
@@ -62,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [aarch64_cortex-a53, aarch64_generic, x86_64]
+        arch: [aarch64_cortex-a53, aarch64_generic, x86_64, mipsel_24kc]
         release: ['25.12.6', '24.10.8']
     steps:
       - uses: actions/checkout@v5
@@ -90,7 +90,7 @@ jobs:
           pattern: medvemodem-*
           path: package-artifacts
           merge-multiple: false
-      - name: Pack all six targets and checksums
+      - name: Pack all eight targets and checksums
         shell: bash
         env:
           SELECTED_TAG: ${{ inputs.release_tag }}
@@ -109,7 +109,8 @@ jobs:
             target="${dir##*/medvemodem-}"
             tar -C "$dir" -czf "release-assets/medvemodem-${archive_version}-${target}.tar.gz" .
           done
-          [ "$(find release-assets -name '*.tar.gz' | wc -l)" -eq 6 ] || { echo "Expected six build targets" >&2; exit 1; }
+          # four architectures × two OpenWrt lines (mipsel_24kc since r27): a missing one fails the release, never a partial one
+          [ "$(find release-assets -name '*.tar.gz' | wc -l)" -eq 8 ] || { echo "Expected eight build targets" >&2; exit 1; }
           (cd release-assets && sha256sum *.tar.gz > SHA256SUMS)
           # an alpha's or beta's own highlights by its tag (v0.16.0-alpha1-r11 -> ALPHA1-R11), else the changelog below
           notes=
@@ -117,19 +118,21 @@ jobs:
             stage="${BASH_REMATCH[1]^^}"
             notes="docs/RELEASE-HIGHLIGHTS-${stage}${BASH_REMATCH[2]}-R${BASH_REMATCH[3]}.md"
           fi
-          # no highlights file of its own (0.16.1 and later): this version's section of the changelog
+          # no highlights file of its own (0.16.1 and later): this version's section of the English changelog
           if [ -z "$notes" ] || [ ! -s "$notes" ]; then
-            awk -v v="${tag#v}" 'index($0, "## " v " ") == 1 { on = 1; print "## " v; next } on && /^## / { exit } on' docs/CHANGELOG.md > release-notes.md
+            awk -v v="${tag#v}" 'index($0, "## " v " ") == 1 { on = 1; print "## " v; next } on && /^## / { exit } on' docs/CHANGELOG.en.md > release-notes.md
             notes=release-notes.md
           fi
-          [ -s "$notes" ] || { echo "Release highlights missing: $notes and no changelog section for ${tag#v}" >&2; exit 1; }
+          [ -s "$notes" ] || { echo "Release highlights missing: $notes and no English changelog section for ${tag#v}" >&2; exit 1; }
+          # the installer shows them as «RELEASE HIGHLIGHTS (English)»: strictly English (the owner, 2026-11-20)
+          if LC_ALL=C.UTF-8 grep -nP '\p{Cyrillic}' "$notes"; then echo "Release highlights must be English: $notes" >&2; exit 1; fi
           cp "$notes" release-assets/HIGHLIGHTS.txt
           # the release page: the English highlights, then this version's Russian changelog section (the owner,
           # 2026-11-20: «хайлайты на англ и описание на русском»); HIGHLIGHTS.txt stays the highlights alone
           ru=$(awk -v v="${tag#v}" 'index($0, "## " v " ") == 1 { on = 1; next } on && /^## / { exit } on' docs/CHANGELOG.md |
                sed '/^Стендовая сборка:/d')
           cp "$notes" release-body.md
-          if [ -n "$ru" ] && [ "$notes" != release-notes.md ]; then
+          if [ -n "$ru" ]; then
             printf '\n---\n\n## По-русски\n%s\n' "$ru" >> release-body.md
           fi
           echo "RELEASE_NOTES=release-body.md" >> "$GITHUB_ENV"
@@ -154,7 +157,7 @@ jobs:
           mkdir -p downloaded
           gh release download "$tag" --dir downloaded --pattern '*.tar.gz' --pattern SHA256SUMS --pattern HIGHLIGHTS.txt
           [ -s downloaded/HIGHLIGHTS.txt ] || { echo "Missing uploaded release highlights" >&2; exit 1; }
-          [ "$(find downloaded -maxdepth 1 -name '*.tar.gz' | wc -l)" -eq 6 ] ||
-            { echo "Expected exactly six uploaded archives" >&2; exit 1; }
+          [ "$(find downloaded -maxdepth 1 -name '*.tar.gz' | wc -l)" -eq 8 ] ||
+            { echo "Expected exactly eight uploaded archives" >&2; exit 1; }
           (cd downloaded && sha256sum -c SHA256SUMS)
           gh release edit "$tag" --draft=false --prerelease=true

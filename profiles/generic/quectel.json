@@ -26,6 +26,10 @@
       "mbim"
     ]
   },
+  "sim_slots": {
+    "via": "quectel",
+    "source": "AT+QUIMSLOT (Quectel's AT reference; the modem zoo, AT-REFERENCE.md)"
+  },
   "radio": {
     "dialect": "quectel",
     "status": "field-reported",

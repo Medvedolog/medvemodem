@@ -146,6 +146,10 @@
       "No automatic writes to RFNV/EFS, DIAG, FTM, USB compositions, SAR power configuration or identity"
     ]
   },
+  "sim_slots": {
+    "via": "foxconn-plus",
+    "source": "AT+SWITCH_SLOT? (SIM1=0, SIM2/eSIM=1; the T99W640 AT reference, docs/modem-zoo/modems/foxconn-t99w640-at-diag.md)"
+  },
   "recovery": {
     "status": "field-reported",
     "session_restart": true,

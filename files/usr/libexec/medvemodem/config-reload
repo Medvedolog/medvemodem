@@ -44,7 +44,8 @@ if [ "$1" = qmodem-stale ]; then
 		zones=$($UCI -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p')
 		for i in "$@"; do
 			[ "$($UCI -q get "network.$i.modem_config")" ] || continue	# QModem's only
-			ifdown "$i" >/dev/null 2>&1
+			# down through netifd's object: /sbin/ifdown reloads the whole network on 25.12
+			ubus call "network.interface.$i" down >/dev/null 2>&1
 			$UCI -q delete "network.$i"
 			$UCI -q delete "dhcp.$i"
 			for z in $zones; do
@@ -54,7 +55,8 @@ if [ "$1" = qmodem-stale ]; then
 		$UCI -q commit network
 		$UCI -q commit dhcp
 		$UCI -q commit firewall
-		ubus call network reload >/dev/null 2>&1
+		# no network reload (the project's rule; an external audit of r18): the interfaces are down, netifd drops
+		# their removed sections at its next config reload, whoever makes it
 		[ -x "$INITD/firewall" ] && "$INITD/firewall" reload >/dev/null 2>&1
 	fi
 	[ -x "$INITD/qmodem_network" ] && "$INITD/qmodem_network" reload >/dev/null 2>&1
@@ -209,6 +211,9 @@ if [ "$1" = qmodem-alias ]; then
 	qm_apply "$2"
 	exit $?
 fi
+# A committed transaction that changed the network package: netifd learns a new, changed or removed interface section
+# only from a config reload (/sbin/ifup makes the same one on 25.12). The one place the engine reloads it, and only when
+# its own interface's section was written (QModem 3.3.0 does the same); recovery, failover and «Сделать основным» never.
 rc=0
 for pkg in "$@"; do
 	case "$pkg" in

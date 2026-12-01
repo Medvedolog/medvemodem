@@ -279,6 +279,8 @@ static const char *cause_words(const char *c, bool ru)
 	return NULL;
 }
 
+/* the channel's name always in the nominative, before a dash: «на модем X» and «на дача» broke on any name that is not
+ * masculine (the owner's proofreading, 2026-11-27) */
 void mm_alert_text(json_object *notice, json_object *names, const char *host, bool ru, char *out, size_t size)
 {
 	const char *kind = str(notice, "kind"), *link = name_of(names, str(notice, "link"));
@@ -291,21 +293,21 @@ void mm_alert_text(json_object *notice, json_object *names, const char *host, bo
 	if (n < 0 || (size_t)n >= sizeof(head))
 		snprintf(head, sizeof(head), "%s: ", ru ? "МедвеМодем" : "MedveModem");
 	if (is(kind, "whitelist"))
-		snprintf(out, size, ru ? "%sбелые списки на %s уже %s" : "%s%s whitelist-only for %s", head, link, d);
+		snprintf(out, size, ru ? "%s%s — только белые списки уже %s" : "%s%s: whitelist-only for %s", head, link, d);
 	else if (is(kind, "whitelist-end"))
-		snprintf(out, size, ru ? "%sбелые списки на %s сняты, длились %s" : "%s%s full access restored (whitelisted %s)",
+		snprintf(out, size, ru ? "%s%s — белые списки сняты, длились %s" : "%s%s: full access restored (whitelisted %s)",
 			 head, link, d);
 	else if (is(kind, "down"))
 		snprintf(out, size, ru ? "%sнет интернета уже %s" : "%sno internet for %s", head, d);
 	else if (is(kind, "down-end"))
 		snprintf(out, size, ru ? "%sинтернет восстановлен, не было %s" : "%sinternet restored after %s", head, d);
 	else if (is(kind, "switch") && cause_words(str(notice, "cause"), ru))
-		snprintf(out, size, ru ? "%sтрафик перешёл с %s на %s: %s" : "%straffic switched from %s to %s: %s", head, from, to,
+		snprintf(out, size, ru ? "%sтрафик переключён — %s → %s (%s)" : "%straffic switched: %s -> %s (%s)", head, from, to,
 			 cause_words(str(notice, "cause"), ru));
 	else if (is(kind, "switch"))
-		snprintf(out, size, ru ? "%sтрафик перешёл с %s на %s" : "%straffic switched from %s to %s", head, from, to);
+		snprintf(out, size, ru ? "%sтрафик переключён — %s → %s" : "%straffic switched: %s -> %s", head, from, to);
 	else if (is(kind, "switch-back"))
-		snprintf(out, size, ru ? "%sтрафик вернулся на %s спустя %s" : "%straffic returned to %s after %s", head, to, d);
+		snprintf(out, size, ru ? "%s%s — трафик вернулся спустя %s" : "%s%s: traffic back after %s", head, to, d);
 	else
 		snprintf(out, size, ru ? "%sпроверка SMS-оповещений" : "%sSMS alert test", head);
 }

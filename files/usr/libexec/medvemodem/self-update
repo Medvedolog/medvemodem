@@ -90,6 +90,14 @@ needs_update() {
 	component_needs_update "$1" medvemodem luci-app-medvemodem medvemodem-bot luci-app-medvemodem-bot
 }
 
+# apk add of the downloaded files without the network first: with their dependencies installed nothing is fetched, and on
+# a whitelisted default route apk's index fetch never gave up (a field report in another modem manager 4.1.x, 2026-11-28);
+# a missing dependency falls back to the usual add. opkg installs a local file without the lists already.
+apk_add() {
+	apk add --no-network --allow-untrusted "$@" 2>&1 && return 0
+	apk add --allow-untrusted "$@" 2>&1
+}
+
 # $1 url, $2 file: straight (curl, then uclient-fetch), then through the local proxies; the log says which way worked.
 # curl first: a release asset redirects to a storage host whose answer headers pass 4 KB, where uclient-fetch is
 # reported to hang (a field report, 2026-11-14); uclient-fetch stays for a router without curl, bounded by its timeout
@@ -315,14 +323,14 @@ addon() {
 	say "$(T "Checking package dependencies (dry run)" "Проверка зависимостей пакетов")"
 	pm_lock || fail "$(T "another package installation is running" "уже выполняется другая установка пакетов")"
 	case "$PM" in
-		apk) out=$(cd "$RUN/work" && apk add --simulate --allow-untrusted $pkgs 2>&1); rc=$? ;;
+		apk) out=$(cd "$RUN/work" && { apk add --simulate --no-network --allow-untrusted $pkgs 2>&1 || apk add --simulate --allow-untrusted $pkgs 2>&1; }); rc=$? ;;
 		opkg) out=$(cd "$RUN/work" && opkg install --noaction $pkgs 2>&1); rc=$? ;;
 	esac
 	printf '%s\n' "$out" | sed 's/^/    /'
 	[ "$rc" -eq 0 ] || fail "$(T "dependencies are missing or package versions conflict" "не хватает зависимостей или версии пакетов несовместимы")"
 	say "$(T "Installing: $kind" "Установка: $kind")"
 	case "$PM" in
-		apk) out=$(cd "$RUN/work" && apk add --allow-untrusted $pkgs 2>&1); rc=$? ;;
+		apk) out=$(cd "$RUN/work" && apk_add $pkgs); rc=$? ;;
 		opkg) out=$(cd "$RUN/work" && opkg install $pkgs 2>&1); rc=$? ;;
 	esac
 	printf '%s\n' "$out" | sed 's/^/    /'
@@ -373,7 +381,7 @@ run() {
 	say "$(T "Installing:" "Установка:") $(echo $pkgs)"
 	pm_lock || fail "$(T "another package installation is running" "уже выполняется другая установка пакетов")"
 	case "$PM" in
-		apk) out=$(cd "$RUN/work" && apk add --allow-untrusted $pkgs 2>&1); rc=$? ;;
+		apk) out=$(cd "$RUN/work" && apk_add $pkgs); rc=$? ;;
 		opkg) out=$(cd "$RUN/work" && opkg install --force-reinstall $pkgs 2>&1); rc=$? ;;
 	esac
 	printf '%s\n' "$out" | sed 's/^/    /'

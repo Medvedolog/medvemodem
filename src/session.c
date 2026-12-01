@@ -190,6 +190,11 @@ json_object *mm_session_assess(json_object *main, json_object *children)
 	/* false after an operator's ifdown: a session someone took down on purpose */
 	if (get(main, "autostart"))
 		json_object_object_add(out, "autostart", json_object_get(get(main, "autostart")));
+	/* with them, an operator's ifdown told from netifd's give-up (r33: operator_down in the engine) */
+	if (get(main, "proto"))
+		json_object_object_add(out, "proto", json_object_get(get(main, "proto")));
+	if (get(main, "pending"))
+		json_object_object_add(out, "pending", json_object_get(get(main, "pending")));
 	json_object_object_add(out, "errors", errors);
 	return out;
 }

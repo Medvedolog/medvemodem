@@ -42,7 +42,13 @@ static json_object *sim_section(const char *key)
 		return NULL;
 	json_object_object_foreach(img, sec, s) {
 		(void)sec;
-		if (!strcmp(jstr(s, ".type") ? jstr(s, ".type") : "", "sim") && jstr(s, "key") && !strcmp(jstr(s, "key"), key))
+		char old[MM_IMEI_KEY_SIZE];
+
+		if (strcmp(jstr(s, ".type") ? jstr(s, ".type") : "", "sim"))
+			continue;
+		/* by its key, or still by its ICCID (a config the rekey has not rewritten yet: sim_label reads both) */
+		if ((jstr(s, "key") && !strcmp(jstr(s, "key"), key)) ||
+		    (jstr(s, "iccid") && sim_label_key_of(jstr(s, "iccid"), old) && !strcmp(old, key)))
 			return s;
 	}
 	return NULL;

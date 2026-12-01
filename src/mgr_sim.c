@@ -261,6 +261,8 @@ static void sim_exited(struct uloop_process *p, int ret)
 		mm_history_add(&history, j->device_id, (long long)time(NULL), now_mono_ms(), "sim-slot", j->ok ? "done" : "failed");
 		history_dirty = true;
 		mm_reread();
+		if (j->ok)
+			simwatch_begin(j->device_id, "slot", NULL, NULL);	/* r33: how the modem comes back on it */
 		sim_reply(j, NULL);
 		memset(j, 0, sizeof(*j));
 		j->out.fd = -1;
@@ -340,6 +342,9 @@ int m_sim_unlock(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_
 		return sim_refuse(ctx, req, id, puk ? "the new PIN: 4 to 8 digits" : "the PIN: 4 to 8 digits", NULL);
 	if (puk && !digits(puk, 8, 8))
 		return sim_refuse(ctx, req, id, "the PUK: exactly 8 digits", NULL);
+	/* «Заморозить»: no PIN to the modem either, as the slot and the re-register already refuse (Gemini, after r20) */
+	if (frozen(id))
+		return sim_refuse(ctx, req, id, "the modem is frozen by the operator", NULL);
 
 	srv = served(rec);
 	control = jstr(json_object_object_get(srv, "owner"), "control");
@@ -413,18 +418,19 @@ const struct blobmsg_policy sim_slot_policy[__SLOT_MAX] = {
 /*
  * The SIM slot ModemManager uses (the owner, 2026-10-27): `mmcli -m N
  * --set-primary-sim-slot=S`, the way ModemManager itself offers it, so no second client opens the port. The modem
- * is probed again: its connection goes down for that time and comes back with the other SIM.
+ * is probed again: its connection goes down for that time and comes back with the other SIM. A modem ModemManager does
+ * not hold, with a slot command in its profile, goes to mgr_simslot.c.
  */
 int m_sim_slot(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 	       const char *method, struct blob_attr *msg)
 {
 	struct blob_attr *tb[__SLOT_MAX];
 	json_object *rec, *srv, *mm = NULL, *slots;
-	const char *id, *control;
+	const char *id, *control, *via;
 	char modem[16], arg[40];
 	struct sim_job *j = NULL;
 	int slot, i;
-	bool held;
+	bool held, native;
 
 	(void)obj; (void)method;
 	blobmsg_parse(sim_slot_policy, __SLOT_MAX, tb, blob_data(msg), blob_len(msg));
@@ -438,7 +444,12 @@ int m_sim_slot(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_re
 	control = jstr(json_object_object_get(srv, "owner"), "control");
 	held = control && !strcmp(control, "modemmanager") && strcmp(mmcli_path, "none") &&
 	       mm_devices && json_object_object_get_ex(mm_devices, id, &mm);
+	via = jstr(json_object_object_get(json_object_object_get(srv, "profile"), "sim_slots"), "via");
+	native = !held && via && strcmp(via, "none");
 	json_object_put(srv);
+	/* a modem the engine holds: its vendor's AT command (mgr_simslot.c, r30) */
+	if (native)
+		return simslot_switch(ctx, req, rec, slot);
 	if (!held || !path_index(jstr(mm, "object"), modem, sizeof(modem)))
 		return sim_refuse(ctx, req, id, "the slot is switched through ModemManager, which does not hold this modem", NULL);
 	slots = json_object_object_get(mm, "sim_slots");
@@ -585,6 +596,7 @@ int m_fplmn(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_reque
 	struct blob_attr *tb[__FP_MAX];
 	json_object *rec, *srv, *cmds;
 	const char *id, *node, *why = NULL;
+	char port[64];
 	bool clear;
 	int rc;
 
@@ -601,8 +613,13 @@ int m_fplmn(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_reque
 	if (clear && (rec_busy(id) || bringup_busy(id)))
 		return sim_refuse(ctx, req, id, "a recovery or a connection of this modem is running", NULL);
 	srv = served(rec);
+	/* the port's name copied before the served record goes: it lives in that record (ASan, 2026-11-30: at_begin read
+	 * it freed; the owner's engine died by SIGSEGV over and over that day) */
 	node = engine_at_port(srv, &why);
+	if (node)
+		snprintf(port, sizeof(port), "%s", node);
 	json_object_put(srv);
+	node = node ? port : NULL;
 	if (!node)
 		return sim_refuse(ctx, req, id, why ? why : "the SIM's files are read over the engine's AT port, which this modem has not", NULL);
 	cmds = json_object_new_array();

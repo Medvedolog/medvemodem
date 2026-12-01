@@ -176,6 +176,34 @@ static const char *storage_guard(const char *ctl)
 	return why[0] ? why : NULL;
 }
 
+/* the paused («Заморозить») modems among `devs` (devices_on), or (devs NULL: a power line that may feed any port)
+ * anywhere, by name: they go down with the rest. Not a refusal (the owner, 2026-11-23: a paused modem keeps its pause
+ * through a replug, the operator confirms knowingly); the confirmation names them (an external audit of r18 found it
+ * silent) */
+static json_object *paused_on(json_object *devs)
+{
+	json_object *out = json_object_new_array();
+	size_t i;
+
+	if (devs) {
+		for (i = 0; i < json_object_array_length(devs); i++) {
+			json_object *d = json_object_array_get_idx(devs, i);
+			const char *id = jstr(d, "device_id");
+
+			if (id && frozen(id))
+				json_object_array_add(out, json_object_new_string(jstr(d, "name") ? jstr(d, "name") : id));
+		}
+	} else if (registry.devices) {
+		json_object_object_foreach(registry.devices, id, rec)
+			if (json_object_get_boolean(json_object_object_get(rec, "present")) && frozen(id)) {
+				const char *name = daemon_modem_name(id);
+
+				json_object_array_add(out, json_object_new_string(name && *name ? name : id));
+			}
+	}
+	return out;
+}
+
 /* the board's GPIO lines that look like USB or modem power: their names only (gpio-export in the board's device tree) */
 static json_object *power_gpios(void)
 {
@@ -257,8 +285,10 @@ static json_object *view(const char *id, const char **err)
 	else if (!json_object_object_get(json_object_object_get(o, "controller"), "driver"))
 		json_object_object_add(o, "blocked", json_object_new_string("the controller has no driver to unbind"));
 	json_object_object_add(o, "gpios", power_gpios());
-	if (storage_guard(NULL))
-		json_object_object_add(o, "gpio_blocked", json_object_new_string(storage_guard(NULL)));
+	if ((guard = storage_guard(NULL)))
+		json_object_object_add(o, "gpio_blocked", json_object_new_string(guard));
+	json_object_object_add(o, "paused", paused_on(json_object_object_get(o, "devices")));
+	json_object_object_add(o, "gpio_paused", paused_on(NULL));
 	fp = json_object_new_array();
 	json_object_array_add(fp, json_object_new_string(ctl));
 	json_object_array_add(fp, json_object_get(json_object_object_get(o, "devices")));
@@ -272,6 +302,9 @@ static json_object *view(const char *id, const char **err)
 			json_object_array_add(names, json_object_get(json_object_object_get(json_object_array_get_idx(g, i), "name")));
 		json_object_array_put_idx(fp, 2, names);
 	}
+	/* a modem paused after the operator looked: the confirmation did not name it */
+	json_object_array_add(fp, json_object_get(json_object_object_get(o, "paused")));
+	json_object_array_add(fp, json_object_get(json_object_object_get(o, "gpio_paused")));
 	fingerprint(fp, fps, sizeof(fps));
 	json_object_put(fp);
 	json_object_object_add(o, "confirm", json_object_new_string(fps));

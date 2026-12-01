@@ -31,6 +31,10 @@
     ],
     "at_source": "05c6:90d5: 00 ff/ff/30 DIAG, 01 ff/42/01 ADB, 02-03 MBIM, 04 ff/ff/ff, 05 ff/ff/40 (bench report 2026-10-28, OPi Zero 3, no driver on any); the modem port by its protocol as in 1e2d:00b3 (HANDOFF 238). ModemManager ignores this modem's ttys (mm_ports control), so the engine needs the number"
   },
+  "sim_slots": {
+    "via": "foxconn",
+    "source": "Foxconn's AT^SWITCH_SLOT (field reports: «SIM1 ENABLE»/«SIM2 ENABLE», =0/=1 switches within seconds; refused with an ERROR on the owner's DW5821e-eSIM GCF firmware, 2026-11-27)"
+  },
   "recovery": {
     "status": "field-reported",
     "radio_cycle": true,

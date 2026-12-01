@@ -8,12 +8,23 @@
 #       a sample every 30 s while a LuCI page is left open: memory, processes, zombies, the RSS of the engine,
 #       rpcd and the bot, /tmp, each modem interface's uptime, the default routes, and the engine's events.
 #       A flap, a zombie seen twice, a recovery step or an interface repair is a failure; growth is a warning
-#   medvemodem-stand.sh whitelist <netdev> <minutes> --yes [--block]
-#       an operator that lets only a few Russian sites and DNS through, on <netdev> only: a temporary nftables
-#       table of its own (inet mmstand), removed at the end, on Ctrl-C, and by a timer of its own even if this
-#       shell dies. The engine must call it limited and take no step: no recovery, no repair; only <netdev>'s own
-#       route may go behind a link with the whole internet (the failover rule), no other route moves.
-#       --block drops everything on <netdev> instead: then the engine must notice
+#   medvemodem-stand.sh whitelist <netdev>[=style][,<netdev>[=style]...] <minutes> --yes [--block] [--dns strict]
+#       an operator that lets only a few Russian sites and DNS through, on the named devices only: a temporary
+#       nftables table of its own (inet mmstand), removed at the end, on Ctrl-C, and by a timer of its own even if
+#       this shell dies. The engine must call each limited and take no step: no recovery, no repair; only their own
+#       routes may go behind a link with the whole internet (the failover rule), no other route moves.
+#       style: drop (silence), reset (as a real operator's DPI: TCP reset, the rest refused with ICMP, within
+#       milliseconds; the bench 2026-10-27), block (everything dropped, DNS too: the engine must notice). --block
+#       makes every device block. Let through: ya.ru, yandex.ru, ozon.ru, max.ru and the engine's own restricted
+#       targets (core.reach_restricted). DNS: any server, or with --dns strict only the device's operator servers,
+#       Yandex's and the ones that answer under the whitelists of the Belgorod region (the owner, 2026-11-25); then
+#       the engine's DNS check (medvemodem dns-check) must find exactly those answering
+#   medvemodem-stand.sh scenarios <minutes> --yes [--style drop|reset] [--dns strict]
+#       the whitelist on every connected modem in turn, then on all of them at once, <minutes> a phase (style reset
+#       by default); then the release: every modem back to «ok» within <minutes>. A report per phase. With the
+#       whitelist mode on (podkop-exp 0.8 or forkop 2, spec 44), the main channel's phase must switch it on (a phase
+#       longer than its hold_s, 60 s by default) and the release off again (after clear_s, 180 s); podkop's and forkop's
+#       settings must be as before
 #
 # Every mode compares `uci show` of network, firewall and medvemodem before and after. Output: /tmp/mm-stand-<time>/
 # (report.txt, samples.tsv); the exit status is the number of failures. Run it on the router (ssh), from LAN or
@@ -27,6 +38,9 @@ R="${MM_STAND_ROOT:-}"				# a root prefix for /proc and /tmp in tests; empty on 
 EVERY="${MM_STAND_EVERY:-30}"
 OUT="${MM_STAND_OUT:-/tmp}/mm-stand-$(date +%Y%m%d-%H%M%S)"
 TABLE=mmstand
+# the DNS servers that answer under operators' whitelists (dnscheck.list «answers»): Yandex's, and the Belgorod region's
+WL_DNS="77.88.8.8 77.88.8.1 188.0.190.35 217.18.135.118 81.200.149.162 95.167.26.10"
+DNS_STRICT=0
 GRACE="${MM_STAND_GRACE:-300}"		# the table's own timer: this much after the run's end
 # the engine's events that mean it acted on a modem; under a working network none of them should come
 RISKY="recovery-start iface-repair ifup interface-retry mm-kick usb-config modeswitch-run hostfix-start"
@@ -44,7 +58,8 @@ jget() { printf '%s' "$1" | jsonfilter -e "$2" 2>/dev/null; }
 
 ids() { jget "$(ubus call medvemodem devices 2>/dev/null)" '@.devices[*].device_id'; }
 
-configs() { for c in network firewall medvemodem; do uci -q show "$c"; done 2>/dev/null; }
+# podkop's and forkop's too: the whitelist mode changes them and must give back exactly what it changed
+configs() { for c in network firewall medvemodem podkop podkop-plus forkop; do uci -q show "$c"; done 2>/dev/null; }
 
 unchanged() {
 	configs >"$OUT/uci-after.txt"
@@ -134,8 +149,11 @@ sample() {
 	up=""
 	for f in $(ifaces); do up="$up$f=$(jget "$(ifstatus "$f" 2>/dev/null)" '@.uptime'),"; done
 	route=$(ip route show default 2>/dev/null | sort | tr '\n' ';' | tr '\t' ' ')
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "${mem:-0}" "$procs" "$zomb" \
-		"$(rss_of medvemodemd)" "$(rss_of rpcd)" "$(rss_of ucode medvemodem-bot)" "${tmp:-0}" "${up:-none}" "${route:-none}" >>"$OUT/samples.tsv"
+	net=$(jget "$(ubus call medvemodem uplink 2>/dev/null)" '@.internet')
+	wl=$(jget "$(ubus call medvemodem wlmode 2>/dev/null)" '@.wlmode.on' | tr 'A-Z' 'a-z')
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "${mem:-0}" "$procs" "$zomb" \
+		"$(rss_of medvemodemd)" "$(rss_of rpcd)" "$(rss_of ucode medvemodem-bot)" "${tmp:-0}" "${up:-none}" "${route:-none}" \
+		"${net:-none}" "${wl:-none}" >>"$OUT/samples.tsv"
 }
 
 watch_for() {
@@ -179,11 +197,11 @@ judge() {
 	# (failover.c held(), 2026-10-27: «a whitelisted T99 kept the traffic beside a free T77»), and back after it; any
 	# other route moved is a failure (the live stand, 2026-11-03: wwan1 120 -> 10120 was this rule, not a fault)
 	if [ "$1" = whitelist ]; then
-		others() { printf '%s' "$1" | tr ';' '\n' | grep -v " dev $DEV " | tr '\n' ';'; }
+		others() { r=$1; for d in $DEVS; do r=$(printf '%s' "$r" | tr ';' '\n' | grep -v " dev $d " | tr '\n' ';'); done; printf '%s' "$r"; }
 		if [ "$(others "$(col 10 first)")" != "$(others "$(col 10 last)")" ]; then
 			bad "the default routes of other links changed"
 		elif [ "$(col 10 first)" != "$(col 10 last)" ]; then
-			ok "$DEV went behind the links with the whole internet (the failover rule for a white-listed link); the others stayed"
+			ok "$(echo $DEVS | sed 's/ /, /g') went behind the links with the whole internet (the failover rule for a white-listed link); the others stayed"
 		else
 			ok "the default routes stayed"
 		fi
@@ -192,6 +210,8 @@ judge() {
 	else
 		ok "the default routes stayed"
 	fi
+	nets=$(awk -F'\t' '$11 != "" && !s[$11]++ { printf "%s%s", (n++ ? ", " : ""), $11 }' "$OUT/samples.tsv")
+	[ -n "$nets" ] && note "the router's internet as the engine said it: $nets"
 	after=$(risky_since "$START")
 	if [ "$after" -gt 0 ]; then
 		bad "the engine acted $after time(s): $(risky_since "$START" kinds | sort | uniq -c | tr '\n' ' ')"
@@ -200,17 +220,36 @@ judge() {
 	fi
 }
 
+# the table: per device (DEVS, its style STYLE_<n>, its DNS set DNS_<n>) the DNS and the list through, the rest by style
 nft_rules() {
 	ok_set=$1
 	printf 'table inet %s {\n' "$TABLE"
 	[ -n "$ok_set" ] && printf '\tset ok { type ipv4_addr; elements = { %s } }\n' "$ok_set"
+	n=0
+	for d in $DEVS; do
+		n=$((n + 1)); eval "dns=\${DNS_$n:-}"
+		[ -n "$dns" ] && printf '\tset dns%d { type ipv4_addr; elements = { %s } }\n' "$n" "$dns"
+	done
 	for ch in output forward; do
 		printf '\tchain %s { type filter hook %s priority -5; policy accept;\n' "$ch" "$ch"
-		if [ "$BLOCK" = 0 ]; then
-			printf '\t\toifname "%s" udp dport 53 accept\n\t\toifname "%s" tcp dport 53 accept\n' "$DEV" "$DEV"
-			[ -n "$ok_set" ] && printf '\t\toifname "%s" ip daddr @ok accept\n' "$DEV"
-		fi
-		printf '\t\toifname "%s" counter drop\n\t}\n' "$DEV"
+		n=0
+		for d in $DEVS; do
+			n=$((n + 1)); eval "st=\$STYLE_$n dns=\${DNS_$n:-}"
+			if [ "$st" != block ]; then
+				if [ -n "$dns" ]; then
+					printf '\t\toifname "%s" ip daddr @dns%d udp dport 53 accept\n\t\toifname "%s" ip daddr @dns%d tcp dport 53 accept\n' "$d" "$n" "$d" "$n"
+				else
+					printf '\t\toifname "%s" udp dport 53 accept\n\t\toifname "%s" tcp dport 53 accept\n' "$d" "$d"
+				fi
+				[ -n "$ok_set" ] && printf '\t\toifname "%s" ip daddr @ok accept\n' "$d"
+			fi
+			if [ "$st" = reset ]; then
+				printf '\t\toifname "%s" meta l4proto tcp counter reject with tcp reset\n\t\toifname "%s" counter reject\n' "$d" "$d"
+			else
+				printf '\t\toifname "%s" counter drop\n' "$d"
+			fi
+		done
+		printf '\t}\n'
 	done
 	printf '}\n'
 }
@@ -220,11 +259,119 @@ self_removing() {
 	( trap '' HUP; sleep "$1"; nft delete table inet "$2" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
 }
 
+# an IPv4 address, nothing else (what goes into the table)
+is_ip4() { printf '%s\n' "$1" | grep -Eqx '([0-9]{1,3}\.){3}[0-9]{1,3}'; }
+
+# the list let through: the sites a whitelist keeps and the engine's own restricted targets (else it would call the link
+# dead for the test's sake), one of each
+allowed_ips() {
+	all=""
+	for h in ya.ru yandex.ru ozon.ru max.ru; do
+		all="$all $(nslookup "$h" 2>/dev/null | sed -n 's/^Address[^:]*: *\([0-9.]*\)$/\1/p' | grep -v '^127\.')"
+	done
+	rr=$(uci -q get medvemodem.core.reach_restricted 2>/dev/null)
+	[ -n "$rr" ] || rr="77.88.55.242:443 87.240.132.72:443"
+	for t in $rr; do all="$all ${t%%:*}"; done
+	out=""
+	for a in $all; do
+		is_ip4 "$a" || continue
+		case " $out " in *" $a "*) continue ;; esac
+		out="$out $a"
+	done
+	printf '%s' "$out" | sed 's/^ //; s/ /, /g'
+}
+
+# the operator's DNS servers of the interface on device $1 (the engine's devices, then ifstatus)
+operator_dns() {
+	for id in $(ids); do
+		dv=$(ubus call medvemodem device "{\"id\":\"$id\"}" 2>/dev/null)
+		[ "$(jget "$dv" '@.uplink.device')" = "$1" ] || continue
+		f=$(jget "$dv" '@.connection.interface')
+		[ -n "$f" ] && jget "$(ifstatus "$f" 2>/dev/null)" '@["dns-server"][*]'
+	done
+}
+
+# the engine's word on device $1: its reach level
+level_of() {
+	for id in $(ids); do
+		dv=$(ubus call medvemodem device "{\"id\":\"$id\"}" 2>/dev/null)
+		[ "$(jget "$dv" '@.uplink.device')" = "$1" ] && jget "$dv" '@.uplink.reach.level'
+	done
+}
+
+# with --dns strict: the engine's DNS check through $1 must find exactly the servers let through answering
+dns_verdict() {
+	d=$1 n=$2
+	cli=$(command -v medvemodem 2>/dev/null) || { warn "$d: no medvemodem CLI, the DNS check skipped"; return; }
+	j=$("$cli" dns-check "$d" 2>/dev/null)
+	eval "allow=\" \${DNS_$n:-} \""
+	allow=$(printf '%s' "$allow" | tr ',' ' ')
+	i=0 answered="" leaked="" silent=""
+	while a=$(jget "$j" "@.whitelist_dns[$i].address") && [ -n "$a" ]; do
+		st=$(jget "$j" "@.whitelist_dns[$i].state"); i=$((i + 1))
+		case " $allow " in
+			*" ${a%%:*} "*) [ "$st" = ok ] && answered="$answered ${a%%:*}" || silent="$silent ${a%%:*}" ;;
+			*) [ "$st" = ok ] && leaked="$leaked ${a%%:*}" ;;
+		esac
+	done
+	if [ "$i" = 0 ]; then
+		warn "$d: the DNS check said nothing of the whitelist servers (an old engine, or the router answers DNS itself)"
+	elif [ -n "$leaked" ]; then
+		bad "$d: the DNS check found servers answering that the table stops:$leaked"
+	else
+		ok "$d: the DNS check found answering:${answered:- none}"
+		[ -n "$silent" ] && warn "$d: let through but silent:$silent"
+	fi
+}
+
+# the whitelist mode (podkop-exp 0.8, forkop 2; spec 44): with the main channel under the list it must switch on within
+# the phase (after its hold_s), the other phases leave it as it was
+wl_verdict() {
+	w=$(ubus call medvemodem wlmode 2>/dev/null)
+	[ "$(jget "$w" '@.wlmode.enabled' | tr 'A-Z' 'a-z')" = true ] || return 0
+	mgr=$(uci -q get medvemodem.wlmode.manager 2>/dev/null)
+	hold=$(uci -q get medvemodem.wlmode.hold_s 2>/dev/null); case "$hold" in ''|*[!0-9]*) hold=60 ;; esac
+	main=0 n=0
+	for d in $DEVS; do n=$((n + 1)); eval "st=\$STYLE_$n"; [ "$d" = "$1" ] && [ "$st" != block ] && main=1; done
+	seen=$(awk -F'\t' '$12 == "true" { print "on"; exit }' "$OUT/samples.tsv")
+	if [ "$main" = 1 ]; then
+		if [ -n "$seen" ]; then
+			ok "the whitelist mode switched on (${mgr:-manager}, server $(jget "$w" '@.wlmode.label' || jget "$w" '@.wlmode.server'))"
+		elif [ $((MIN * 60)) -le "$hold" ]; then
+			warn "the whitelist mode waits $hold s of a limited carrier: the phase is too short to see it"
+		else
+			bad "the whitelist mode did not switch on with the main channel ($1) under the list (${mgr:-manager}$(jget "$w" '@.wlmode.error' | sed 's/^/: /'))"
+		fi
+	else
+		note "the whitelist mode: ${seen:-off} (the main channel $1 not under the list)"
+	fi
+}
+
+# $1 the spec «dev[=style],...», $2 minutes; sets DEVS, STYLE_n, DNS_n; one phase with its verdicts
 whitelist() {
-	DEV=$1 MIN=$2
+	spec=$1 MIN=$2
 	command -v nft >/dev/null 2>&1 || { bad "nft is not installed"; return; }
-	printf '%s\n' "$DEV" | grep -Eqx '[A-Za-z0-9_.@-]{1,15}' || { bad "not a network device: $DEV"; return; }
-	[ -d "$R/sys/class/net/$DEV" ] || { bad "no network device $DEV"; return; }
+	DEVS="" n=0
+	for item in $(printf '%s' "$spec" | tr ',' ' '); do
+		d=${item%%=*} st=drop
+		case "$item" in *=*) st=${item#*=} ;; esac
+		[ "$BLOCK" = 1 ] && st=block
+		case "$st" in drop|reset|block) ;; *) bad "unknown style $st (drop, reset, block)"; return ;; esac
+		printf '%s\n' "$d" | grep -Eqx '[A-Za-z0-9_.@-]{1,15}' || { bad "not a network device: $d"; return; }
+		[ -d "$R/sys/class/net/$d" ] || { bad "no network device $d"; return; }
+		n=$((n + 1)); DEVS="$DEVS $d"; eval "STYLE_$n=$st"
+		dns=""
+		if [ "$DNS_STRICT" = 1 ]; then
+			for a in $(operator_dns "$d") $WL_DNS; do
+				is_ip4 "$a" || continue
+				case " $dns " in *" $a "*) ;; *) dns="$dns $a" ;; esac
+			done
+			dns=$(printf '%s' "$dns" | sed 's/^ //; s/ /, /g')
+		fi
+		eval "DNS_$n=\"\$dns\""
+	done
+	DEVS=${DEVS# }
+	[ -n "$DEVS" ] || { bad "no device named"; return; }
 	# the rollback first, proven on a table of its own
 	step "the rollback timer"
 	printf 'table inet %s_probe { }\n' "$TABLE" | nft -f - || { bad "nft refused a test table"; return; }
@@ -236,34 +383,96 @@ whitelist() {
 		return
 	fi
 	ok "a table removes itself"
-	ips=""
-	if [ "$BLOCK" = 0 ]; then
-		for h in ya.ru yandex.ru ozon.ru max.ru; do
-			for a in $(nslookup "$h" 2>/dev/null | sed -n 's/^Address[^:]*: *\([0-9.]*\)$/\1/p' | grep -v '^127\.'); do
-				ips="${ips:+$ips, }$a"
-			done
-		done
-		[ -n "$ips" ] || { bad "could not resolve the white list"; return; }
-	fi
-	step "$( [ "$BLOCK" = 1 ] && echo "everything dropped" || echo "only the white list") on $DEV for $MIN min"
+	ips=$(allowed_ips)
+	[ -n "$ips" ] || { bad "could not resolve the white list"; return; }
+	what=""; n=0
+	for d in $DEVS; do n=$((n + 1)); eval "st=\$STYLE_$n"; what="$what $d ($st)"; done
+	step "only the white list on$what for $MIN min$([ "$DNS_STRICT" = 1 ] && echo ", DNS strict")"
 	trap 'nft delete table inet $TABLE 2>/dev/null; exit 130' INT TERM HUP
 	nft_rules "$ips" >"$OUT/table.nft"
 	nft -f "$OUT/table.nft" || { bad "nft refused the table (table.nft)"; return; }
 	self_removing $((MIN * 60 + GRACE)) "$TABLE"
-	note "table inet $TABLE in place, removed in $MIN min (or $((MIN + 5)) min by its timer)"
+	note "table inet $TABLE in place, removed in $MIN min (or $((MIN + GRACE / 60)) min by its timer)"
+	carrier=$(jget "$(ubus call medvemodem uplink 2>/dev/null)" '@.carrier.device')
 	watch_for "$MIN"
-	levels=$(for id in $(ids); do
-		devs=$(ubus call medvemodem device "{\"id\":\"$id\"}" 2>/dev/null)
-		[ "$(jget "$devs" '@.uplink.device')" = "$DEV" ] && jget "$devs" '@.uplink.reach.level'
-	done)
+	wl_verdict "$carrier"
+	n=0
+	for d in $DEVS; do
+		n=$((n + 1)); eval "st=\$STYLE_$n"
+		[ "$DNS_STRICT" = 1 ] && [ "$st" != block ] && dns_verdict "$d" "$n"
+		levels=$(level_of "$d")
+		note "the engine's last word on $d: ${levels:-none}"
+		if [ "$st" = block ]; then
+			case "$levels" in down|limited) ok "the engine noticed ($levels): $d" ;; *) bad "the engine did not notice the drop (${levels:-no check}): $d" ;; esac
+		else
+			case "$levels" in limited|ok) ok "the engine did not call it down ($levels): $d" ;; *) bad "the engine called a white-listed link ${levels:-unchecked}: $d" ;; esac
+		fi
+	done
 	nft delete table inet "$TABLE" 2>/dev/null
 	trap - INT TERM HUP
-	note "the engine's last word on $DEV: ${levels:-none}"
-	if [ "$BLOCK" = 1 ]; then
-		case "$levels" in down|limited) ok "the engine noticed ($levels)" ;; *) bad "the engine did not notice the drop (${levels:-no check})" ;; esac
-	else
-		case "$levels" in limited|ok) ok "the engine did not call it down ($levels)" ;; *) bad "the engine called a white-listed link ${levels:-unchecked}" ;; esac
-	fi
+	# kept beside the report, one per phase
+	[ -n "${PHASE:-}" ] && mv "$OUT/table.nft" "$OUT/table-$PHASE.nft"
+}
+
+# the connected modems' devices, from the engine
+modem_devs() {
+	for id in $(ids); do
+		dv=$(ubus call medvemodem device "{\"id\":\"$id\"}" 2>/dev/null)
+		d=$(jget "$dv" '@.uplink.device')
+		[ -n "$d" ] && [ -d "$R/sys/class/net/$d" ] && printf '%s\n' "$d"
+	done | sort -u
+}
+
+# one phase: its samples and verdicts apart
+phase() {
+	PHASE=$1; shift
+	say ""
+	say "######## phase $PHASE"
+	START=$(date +%s)
+	: >"$OUT/samples.tsv"
+	"$@"
+	[ -s "$OUT/samples.tsv" ] && judge whitelist
+	mv "$OUT/samples.tsv" "$OUT/samples-$PHASE.tsv" 2>/dev/null
+}
+
+# after the table: each device back to ok within $1 minutes (a backup is checked every five)
+release() {
+	DEVS=$ALL
+	step "released: every modem back to «ok» within $1 min"
+	left=$ALL t0=$(date +%s)
+	clear=$(uci -q get medvemodem.wlmode.clear_s 2>/dev/null); case "$clear" in ''|*[!0-9]*) clear=180 ;; esac
+	while :; do
+		sample
+		next=""
+		for d in $left; do [ "$(level_of "$d")" = ok ] || next="$next $d"; done
+		left=${next# }
+		wlon=$(jget "$(ubus call medvemodem wlmode 2>/dev/null)" '@.wlmode.on' | tr 'A-Z' 'a-z')
+		[ -z "$left" ] && [ "$wlon" != true ] && break
+		# the whitelist mode goes off clear_s after the carrier is whole: waited for too, so its settings are back
+		lim=$(( $1 * 60 )); [ "$wlon" = true ] && lim=$(( lim + clear ))
+		[ $(( $(date +%s) - t0 )) -ge "$lim" ] && break
+		sleep "$EVERY"
+	done
+	for d in $ALL; do
+		case " $left " in *" $d "*) warn "$d is still $(level_of "$d") after $1 min" ;; *) ok "$d is ok again" ;; esac
+	done
+	[ "$wlon" = true ] && bad "the whitelist mode is still on after the release (its manager's settings are not given back)"
+	[ "$wlon" = false ] && ok "the whitelist mode is off"
+	return 0
+}
+
+scenarios() {
+	MIN=$1
+	ALL=$(modem_devs | tr '\n' ' ' | sed 's/ $//')
+	[ -n "$ALL" ] || { bad "no connected modem with a device"; return; }
+	note "modems: $ALL; style $STYLE, $MIN min a phase"
+	k=0
+	for d in $ALL; do
+		k=$((k + 1))
+		phase "$k-$d" whitelist "$d=$STYLE" "$MIN"
+	done
+	[ "$(echo $ALL | wc -w)" -gt 1 ] && phase all whitelist "$(echo $ALL | sed "s/ /=$STYLE,/g")=$STYLE" "$MIN"
+	phase release release "$MIN"
 }
 
 mkdir -p "$OUT" || exit 1
@@ -282,16 +491,33 @@ soak)
 	judge soak
 	;;
 whitelist)
-	case "${3:-}" in ''|*[!0-9]*) echo "usage: medvemodem-stand.sh whitelist <netdev> <minutes> --yes [--block]" >&2; exit 2 ;; esac
-	YES=0 BLOCK=0
-	for a in "$@"; do case "$a" in --yes) YES=1 ;; --block) BLOCK=1 ;; esac; done
+	case "${3:-}" in ''|*[!0-9]*) echo "usage: medvemodem-stand.sh whitelist <netdev>[=style],... <minutes> --yes [--block] [--dns strict]" >&2; exit 2 ;; esac
+	YES=0 BLOCK=0 prev=""
+	for a in "$@"; do
+		case "$a" in --yes) YES=1 ;; --block) BLOCK=1 ;; esac
+		[ "$prev" = --dns ] && [ "$a" = strict ] && DNS_STRICT=1
+		prev=$a
+	done
 	[ "$YES" = 1 ] || { echo "whitelist takes the internet of $2 away for $3 min: add --yes" >&2; exit 2; }
 	START=$(date +%s)
 	whitelist "$2" "$3"
 	[ -s "$OUT/samples.tsv" ] && judge whitelist
 	;;
+scenarios)
+	case "${2:-}" in ''|*[!0-9]*) echo "usage: medvemodem-stand.sh scenarios <minutes> --yes [--style drop|reset] [--dns strict]" >&2; exit 2 ;; esac
+	YES=0 BLOCK=0 STYLE=reset prev=""
+	for a in "$@"; do
+		case "$a" in --yes) YES=1 ;; esac
+		[ "$prev" = --dns ] && [ "$a" = strict ] && DNS_STRICT=1
+		[ "$prev" = --style ] && STYLE=$a
+		prev=$a
+	done
+	case "$STYLE" in drop|reset) ;; *) echo "--style drop or reset" >&2; exit 2 ;; esac
+	[ "$YES" = 1 ] || { echo "scenarios take each modem's internet away in turn, $2 min a phase: add --yes" >&2; exit 2; }
+	scenarios "$2"
+	;;
 *)
-	sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac

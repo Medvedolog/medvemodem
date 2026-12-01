@@ -67,7 +67,7 @@ async function run() {
         } catch (err) { return {mode: failureMode, compileError: String(err), failures}; }
         const fakeNode = () => E('section', {}, 'panel');
         view.makeHero = function () { return {node: E('section', {class: 'mm-hero'}, 'hero'), title: E('h2')}; };
-        for (const name of ['overview', 'radio', 'smsTab', 'esimCard', 'settingsTab', 'atTab', 'service']) {
+        for (const name of ['overview', 'radio', 'smsTab', 'esimCard', 'simTab', 'settingsTab', 'atTab', 'service']) {
           view[name] = () => fakeNode();
         }
         view.esimShow = () => {};
@@ -201,7 +201,7 @@ async function run() {
       String.prototype.format = function (...a) { let i = 0; return this.replace(/%[sd]/g, () => String(a[i++] ?? '')); };
       const _ = value => value;
       const mm = {
-        VERSION: '0.16.0-alpha1-r14', LANG: 'en',
+        VERSION: '0.16.0-alpha1-r33', LANG: 'en',
         text: (node, value) => { node.textContent = value == null ? '' : String(value); }
       };
       let view;

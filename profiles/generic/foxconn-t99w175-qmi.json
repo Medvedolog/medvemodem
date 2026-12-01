@@ -23,6 +23,10 @@
     "at_interface_numbers": [2],
     "at_source": "05c6:9025 composition DIAG(0) ADB(1) MODEM(2) NMEA(3) QMI(4) (Modem Zoo foxconn-t99w175, 4PDA); field UART 2026-10-12: ttyUSB2 = 1-1.4:1.2. ModemManager ignores this modem's ttys (mm_ports control), so the engine needs the number"
   },
+  "sim_slots": {
+    "via": "foxconn",
+    "source": "Foxconn's AT^SWITCH_SLOT (field reports: «SIM1 ENABLE»/«SIM2 ENABLE», =0/=1 switches within seconds; refused with an ERROR on the owner's DW5821e-eSIM GCF firmware, 2026-11-27)"
+  },
   "bind": {
     "status": "bench-validated",
     "serial": { "driver": "option", "usb_serial_driver": "option1", "interfaces": ["00", "02", "03"] },

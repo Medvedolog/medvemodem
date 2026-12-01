@@ -356,6 +356,12 @@ int mm_usb_power_events(const char *log, const char *usb_path, double now_s, dou
 					count++;
 					if (last && size)
 						snprintf(last, size, "%s", buf);
+				} else if (strstr(buf, "New USB device found")) {
+					/* the device enumerated after the trouble: what came before is over (the owner, 2026-11-30: a
+					 * T77 came back after a bus reset, «Сбой питания USB» stayed 10 min and held its recovery) */
+					count = 0;
+					if (last && size)
+						*last = 0;
 				}
 			}
 		}

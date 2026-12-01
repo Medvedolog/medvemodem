@@ -67,6 +67,107 @@ static struct sms_job {
 static json_object *sms_cache;		/* device_id -> {messages, at, read_ms, error} */
 static json_object *sms_rx_seen;	/* "device|index" -> monotonic ms first seen in `receiving` */
 static json_object *ussd_states;	/* device_id -> {state, code, reply, error, session, at} */
+/* r31: USSD goes to the engine's own AT port first (never ModemManager's: engine_at_port gives none it holds), one request
+ * only, no second try on the other path (the owner, 2026-11-30; another modem manager's ussd.md: a second +CUSD on LTE costs a
+ * CSFB and half a minute of registration). A request the modem's AT failed sends this attachment's next one to
+ * ModemManager, where it has the modem; an answer on the AT port takes that back. */
+static json_object *ussd_mm_first;	/* device_id -> generation */
+
+static long long ussd_gen(const char *id)
+{
+	json_object *rec = mm_registry_find(&registry, id);
+
+	return rec ? json_object_get_int64(json_object_object_get(rec, "generation")) : -1;
+}
+
+/*
+ * r33: a USSD on LTE/5G makes the modem fall back to 3G for it (CSFB); networks that refuse the SIM on UMTS drop its data
+ * and leave it searching (the owner's Tele2 modem and T99, 2026-11-30: the bot's USSD, then «searching» for good). The
+ * engine watches the modem for USSD_LTE_WATCH_MS after such a request: a loss of registration then marks the attachment,
+ * the watch re-registers it at once (srv.ussd_fallback, watch.c), and its next USSD on LTE is refused unless forced.
+ */
+#define USSD_LTE_WATCH_MS 120000LL
+static json_object *ussd_lte;	/* device_id -> {t: mono ms of the request, gen, broke: bool, broke_at: epoch} */
+
+static bool ussd_tech_lte(json_object *rec)
+{
+	json_object *srv = served(rec);
+	json_object *tech = json_object_object_get(json_object_object_get(srv, "modemmanager"), "access_tech");
+	size_t i, n = json_object_is_type(tech, json_type_array) ? json_object_array_length(tech) : 0;
+	bool lte = false;
+
+	for (i = 0; i < n && !lte; i++) {
+		const char *t = json_object_get_string(json_object_array_get_idx(tech, i));
+
+		lte = t && (!strcmp(t, "lte") || !strcmp(t, "5gnr"));
+	}
+	json_object_put(srv);
+	return lte;
+}
+
+static json_object *ussd_lte_of(const char *id)
+{
+	json_object *e = ussd_lte ? json_object_object_get(ussd_lte, id) : NULL;
+
+	if (e && json_object_get_int64(json_object_object_get(e, "gen")) != ussd_gen(id)) {
+		json_object_object_del(ussd_lte, id);	/* another attachment: the modem starts afresh */
+		e = NULL;
+	}
+	return e;
+}
+
+/* the last USSD on LTE of this attachment cost its registration */
+static bool ussd_lte_broke(const char *id)
+{
+	return json_object_get_boolean(json_object_object_get(ussd_lte_of(id), "broke"));
+}
+
+static void ussd_lte_started(const char *id)
+{
+	json_object *e = ussd_lte_of(id);
+
+	if (!ussd_lte)
+		ussd_lte = json_object_new_object();
+	if (!e) {
+		e = json_object_new_object();
+		json_object_object_add(e, "gen", json_object_new_int64(ussd_gen(id)));
+		json_object_object_add(ussd_lte, id, e);
+	}
+	json_object_object_add(e, "t", json_object_new_int64(now_mono_ms()));
+}
+
+/* each watch pass (medvemodemd.c, before mm_watch_step): srv.ussd_fallback while a USSD on LTE just cost the registration */
+void ussd_watch_mark(const char *id, json_object *srv)
+{
+	json_object *e = ussd_lte_of(id), *mm = json_object_object_get(srv, "modemmanager"), *f;
+	const char *r = jstr(mm, "registration"), *s = jstr(mm, "state");
+	long long t = json_object_get_int64(json_object_object_get(e, "t"));
+	bool reg;
+
+	if (!e || !t || !mm)
+		return;
+	if (now_mono_ms() - t > USSD_LTE_WATCH_MS) {
+		json_object_object_add(e, "t", json_object_new_int64(0));	/* the watch is over; «broke» stays */
+		return;
+	}
+	reg = (r && (!strcmp(r, "home") || !strcmp(r, "roaming"))) ||
+	      (s && (!strcmp(s, "registered") || !strcmp(s, "connecting") || !strcmp(s, "connected")));
+	if (reg) {
+		if (!json_object_get_boolean(json_object_object_get(e, "lost")))
+			return;
+		json_object_object_add(e, "t", json_object_new_int64(0));	/* back: no re-registration needed */
+		return;
+	}
+	if (!json_object_get_boolean(json_object_object_get(e, "lost"))) {
+		ULOG_WARN("ussd %s: the modem lost its registration after a USSD on LTE (a fallback to 3G the network refused)\n", id);
+		json_object_object_add(e, "lost", json_object_new_boolean(1));
+		json_object_object_add(e, "broke", json_object_new_boolean(1));
+		json_object_object_add(e, "broke_at", json_object_new_int64((long long)time(NULL)));
+	}
+	f = json_object_new_object();
+	json_object_object_add(f, "since_s", json_object_new_int64((now_mono_ms() - t) / 1000));
+	json_object_object_add(srv, "ussd_fallback", f);
+}
 /*
  * Messages sent over the AT port: AT+CMGS keeps nothing in the modem, so the
  * conversation would lose the operator's side (field 2026-10-13). Kept in RAM
@@ -408,8 +509,21 @@ static void sms_arch_ram(void)
 
 	snprintf(path, sizeof(path), "%s/sms-archive.json", run_dir);
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	int fd;
+
 	mkdir(run_dir, 0755);
-	if (json_object_to_file_ext(tmp, sms_arch_all(), JSON_C_TO_STRING_PLAIN) || chmod(tmp, 0600) || rename(tmp, path))
+	/* readable by root only from its first byte: written before a chmod, the texts were open to anyone for a moment
+	 * (an external audit of r18) */
+	unlink(tmp);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return;
+	if (json_object_to_fd(fd, sms_arch_all(), JSON_C_TO_STRING_PLAIN)) {
+		close(fd);
+		unlink(tmp);
+		return;
+	}
+	if (close(fd) || rename(tmp, path))
 		unlink(tmp);
 }
 
@@ -434,7 +548,8 @@ static bool sms_arch_save(void)
 	snprintf(path, sizeof(path), "%s/sms-archive.json", state_dir);
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 	mkdir(state_dir, 0755);
-	if ((fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)) < 0)
+	unlink(tmp);	/* a leftover keeps its own mode through O_TRUNC */
+	if ((fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0)
 		return false;
 	while (off < len) {
 		ssize_t n = write(fd, text + off, len - off);
@@ -1033,12 +1148,94 @@ static void sms_forward(const char *id, json_object *fwd)
 	uloop_process_add(proc);
 }
 
+/*
+ * The SMS already announced as new (forwarded, sent to the bot), by a salted fingerprint of the sender, the time and the
+ * text: never the number nor the text itself (the owner, 2026-11-24: «добавь страховку»: an EP06's old SMS came to
+ * Telegram three times; the engine's other rules lost their footing whenever its SMS cache was made anew). Kept on
+ * flash, the newest SMS_FWD_KEEP, for the same message through any path, modem or restart.
+ */
+#define SMS_FWD_KEEP 400
+static json_object *sms_fwd;	/* fingerprint -> when it was announced */
+
+static json_object *sms_fwd_map(void)
+{
+	char path[PATH_MAX];
+
+	if (!sms_fwd) {
+		snprintf(path, sizeof(path), "%s/sms-announced.json", state_dir);
+		sms_fwd = json_object_from_file(path);
+		if (!json_object_is_type(sms_fwd, json_type_object)) {
+			json_object_put(sms_fwd);
+			sms_fwd = json_object_new_object();
+		}
+	}
+	return sms_fwd;
+}
+
+static void sms_fwd_save(void)
+{
+	char path[PATH_MAX], tmp[PATH_MAX + 8];
+	int fd;
+
+	/* nothing noted (the new ones had no time to fingerprint): nothing to write; it was never even read */
+	if (!sms_fwd)
+		return;
+	/* the oldest out past the limit */
+	while (json_object_object_length(sms_fwd) > SMS_FWD_KEEP) {
+		const char *old = NULL;
+		long long at = 0;
+
+		json_object_object_foreach(sms_fwd, k, v)
+			if (!old || json_object_get_int64(v) < at) {
+				old = k;
+				at = json_object_get_int64(v);
+			}
+		if (!old)
+			break;
+		json_object_object_del(sms_fwd, old);
+	}
+	snprintf(path, sizeof(path), "%s/sms-announced.json", state_dir);
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	mkdir(state_dir, 0755);
+	unlink(tmp);
+	if ((fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0)
+		return;
+	if (json_object_to_fd(fd, sms_fwd, JSON_C_TO_STRING_PLAIN) || close(fd) || rename(tmp, path))
+		unlink(tmp);
+}
+
+/* true when this message was announced before; else it is noted as announced now */
+static bool sms_fwd_seen(json_object *m)
+{
+	char key[MM_IMEI_KEY_SIZE], *line;
+	const char *num = jstr(m, "number"), *text = jstr(m, "text");
+	long long epoch = json_object_get_int64(json_object_object_get(m, "epoch"));
+	int n;
+
+	/* a message without a time or a text is told by nothing stable: left to the rules above */
+	if (!json_object_object_get(m, "epoch") || !text)
+		return false;
+	n = asprintf(&line, "sms|%s|%lld|%s", num ? num : "", epoch, text);
+	if (n < 0)
+		return false;
+	if (!salted_key_of(line, key)) {
+		free(line);
+		return false;
+	}
+	explicit_bzero(line, (size_t)n);
+	free(line);
+	if (json_object_object_get(sms_fwd_map(), key))
+		return true;
+	json_object_object_add(sms_fwd, key, json_object_new_int64((long long)time(NULL)));
+	return false;
+}
+
 /* the messages of a read (owned), with what they replace: new received ones are journalled as a count */
 static void sms_cache_put(const char *id, json_object *msgs, const char *path, const char *fallback, json_object *store)
 {
 	json_object *c, *old;
 	long long now = now_mono_ms();
-	int added = 0;
+	int added = 0, fwd_dup = 0;
 	size_t i, k;
 	json_object *fwd = json_object_new_array();
 
@@ -1048,6 +1245,10 @@ static void sms_cache_put(const char *id, json_object *msgs, const char *path, c
 		c = json_object_new_object();
 		json_object_object_add(sms_cache, id, c);
 	}
+	/* when this modem was first read well: what is dated before is the SIM's past, never news (below). Set on the first
+	 * list, not with the cache: a failed first read made the cache without it (Gemini, after r20) */
+	if (!json_object_object_get(c, "first"))
+		json_object_object_add(c, "first", json_object_new_int64((long long)time(NULL)));
 	old = json_object_object_get(c, "messages");
 	/* the first read of a modem is no news; a path change neither (other ids) */
 	for (i = 0; json_object_object_get(c, "at") && jstr(c, "path") && !strcmp(jstr(c, "path"), path) &&
@@ -1065,8 +1266,20 @@ static void sms_cache_put(const char *id, json_object *msgs, const char *path, c
 		if (!strcmp(path, "web") && json_object_object_get(m, "epoch") &&
 		    (long long)time(NULL) - json_object_get_int64(json_object_object_get(m, "epoch")) > 86400)
 			continue;
+		/* nor one dated before this modem was first read, whatever the path: ModemManager lists nothing for a moment after
+		 * a modem comes up, then the whole SIM, and the bot forwarded an old SMS when an EP06 was connected (the owner's
+		 * r19 bench, 2026-11-23); 10 minutes for the modem's clock against the router's. Not a web modem's: its dates come
+		 * without a zone, read in the router's (hours off for a stick on UTC: Gemini, after r20); the day above is its rule */
+		if (strcmp(path, "web") && json_object_object_get(m, "epoch") && json_object_object_get(c, "first") &&
+		    json_object_get_int64(json_object_object_get(m, "epoch")) < json_object_get_int64(json_object_object_get(c, "first")) - 600)
+			continue;
 		if (!known && jstr(m, "state") && !strcmp(jstr(m, "state"), "received") &&
 		    jstr(m, "type") && !strcmp(jstr(m, "type"), "deliver")) {
+			/* announced before, by any path or modem: not again */
+			if (sms_fwd_seen(m)) {
+				fwd_dup++;
+				continue;
+			}
 			added++;
 			json_object_array_add(fwd, json_object_get(m));
 		}
@@ -1086,6 +1299,10 @@ static void sms_cache_put(const char *id, json_object *msgs, const char *path, c
 		sms_seen_mark(id, all);
 		json_object_put(all);
 	}
+	if (added)
+		sms_fwd_save();
+	if (fwd_dup)
+		ULOG_INFO("sms %s: %d message%s announced before, not again\n", id, fwd_dup, fwd_dup == 1 ? "" : "s");
 	if (added) {
 		char detail[48];
 
@@ -1866,6 +2083,15 @@ void sms_at_exited(struct at_job *j, json_object *r, const char *error)
 			}
 			json_object_object_add(st, "state", json_object_new_string(err ? "failed" : "done"));
 			json_object_object_add(st, "reply", !err && u ? json_object_new_string(jstr(u, "reply") ? jstr(u, "reply") : "") : NULL);
+			/* r31: the AT port failed the request: ModemManager's turn next time (one request each time); an answer
+			 * takes that back */
+			if (err && !strcmp(verb, "start")) {
+				if (!ussd_mm_first)
+					ussd_mm_first = json_object_new_object();
+				json_object_object_add(ussd_mm_first, j->device_id, json_object_new_int64(ussd_gen(j->device_id)));
+			} else if (!err && ussd_mm_first) {
+				json_object_object_del(ussd_mm_first, j->device_id);
+			}
 			json_object_object_add(st, "error", err ? json_object_new_string(err) : NULL);
 			/* no answer: the network may still hold the session; end it so the next request starts clean */
 			if (err && !u)
@@ -2097,6 +2323,9 @@ static void sms_exited(struct uloop_process *p, int ret)
 
 			json_object_object_add(st, "state", json_object_new_string(jstr(r, "reply") ? "done" : "failed"));
 			json_object_object_add(st, "reply", jstr(r, "reply") ? json_object_new_string(jstr(r, "reply")) : NULL);
+			/* r31: ModemManager failed too: the AT port's turn again next time */
+			if (!jstr(r, "reply") && ussd_mm_first)
+				json_object_object_del(ussd_mm_first, j->device_id);
 			json_object_object_add(st, "error", e ? json_object_new_string(late ? "no answer from the network in time" : e) : NULL);
 			json_object_object_add(st, "via", json_object_new_string("modemmanager"));
 			if (!jstr(r, "reply") && (late || open)) {
@@ -2667,11 +2896,12 @@ int m_sms(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request
 	return UBUS_STATUS_OK;
 }
 
-enum { USSD_ID, USSD_CODE, USSD_REPLY, __USSD_MAX };
+enum { USSD_ID, USSD_CODE, USSD_REPLY, USSD_FORCE, __USSD_MAX };
 const struct blobmsg_policy ussd_policy[__USSD_MAX] = {
 	[USSD_ID] = { .name = "id", .type = BLOBMSG_TYPE_STRING },
 	[USSD_CODE] = { .name = "code", .type = BLOBMSG_TYPE_STRING },
 	[USSD_REPLY] = { .name = "reply", .type = BLOBMSG_TYPE_STRING },
+	[USSD_FORCE] = { .name = "force", .type = BLOBMSG_TYPE_BOOL },
 };
 
 /* USSD is asynchronous (U2): start answers at once, the page asks ussd_status */
@@ -2754,6 +2984,8 @@ int m_ussd(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_reques
 		value = tb[USSD_CODE] ? blobmsg_get_string(tb[USSD_CODE]) : NULL;
 		if (!mm_ussd_code_ok(value))
 			return sms_refuse(ctx, req, id, "the code: digits, *, # and + only, 2 to 32 characters");
+		if (ussd_lte_broke(id) && !(tb[USSD_FORCE] && blobmsg_get_bool(tb[USSD_FORCE])) && ussd_tech_lte(rec))
+			return sms_refuse(ctx, req, id, MM_USSD_LTE_BROKE);
 		kind = USSD_START;
 	} else if (!strcmp(method, "ussd_respond")) {
 		value = tb[USSD_REPLY] ? blobmsg_get_string(tb[USSD_REPLY]) : NULL;
@@ -2763,8 +2995,13 @@ int m_ussd(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_reques
 	} else {
 		kind = USSD_CANCEL;
 	}
-	/* a session the AT port carries stays there; a new one goes to ModemManager first */
-	at = !idx[0] || (kind != USSD_START && st && jstr(st, "via") && !strcmp(jstr(st, "via"), "at") && node[0]);
+	/* r31: a new request goes to the engine's own AT port first; ModemManager when the engine has none, or when the AT
+	 * port failed this attachment's last request. A session stays on the path that carries it. */
+	if (kind == USSD_START)
+		at = node[0] && (!idx[0] || !(ussd_mm_first && json_object_object_get(ussd_mm_first, id) &&
+					       json_object_get_int64(json_object_object_get(ussd_mm_first, id)) == ussd_gen(id)));
+	else
+		at = !idx[0] || (st && jstr(st, "via") && !strcmp(jstr(st, "via"), "at") && node[0]);
 	/* a model whose network refuses ModemManager's USSD on LTE but answers it on the AT port: straight there (the
 	 * owner's T77 on MegaFon, 2026-11-02: ModemManager gave up after 41 s each time, the AT port answered) */
 	if (!at && kind == USSD_START && node[0]) {
@@ -2799,15 +3036,18 @@ int m_ussd(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_reques
 		return sms_refuse(ctx, req, id, "a USSD request is running on this modem");
 	if (rec_busy(id))
 		return sms_refuse(ctx, req, id, "a recovery is running on this modem");
-	if (at) {
-		if (!sms_at_ussd(id, node, kind == USSD_START ? "start" : kind == USSD_RESPOND ? "respond" : "cancel", value, &why))
+	/* the port could not be had (busy, leased, frozen): nothing reached the network, so ModemManager may take it */
+	if (at && !sms_at_ussd(id, node, kind == USSD_START ? "start" : kind == USSD_RESPOND ? "respond" : "cancel", value, &why)) {
+		if (kind != USSD_START || !idx[0])
 			return sms_refuse(ctx, req, id, why);
-	} else {
+		at = false;
+	}
+	if (!at) {
+		/* no at_node: ModemManager's failure is the answer, no second try on the AT port (one request only) */
 		struct sms_job *j = sms_spawn(kind, id, idx, value, NULL, kind == USSD_CANCEL ? 15000 : MM_USSD_MS);
 
 		if (!j)
 			return sms_refuse(ctx, req, id, "too many SMS/USSD jobs are running");
-		snprintf(j->at_node, sizeof(j->at_node), "%s", node);
 		j->value = value ? strdup(value) : NULL;
 	}
 	if (kind != USSD_CANCEL) {
@@ -2819,6 +3059,8 @@ int m_ussd(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_reques
 			json_object_object_add(st, "code", json_object_new_string(value));
 		json_object_object_add(st, "started_at", json_object_new_int64((long long)time(NULL)));
 		json_object_object_add(ussd_states, id, st);
+		if (kind == USSD_START && ussd_tech_lte(rec))
+			ussd_lte_started(id);
 	}
 started:
 	o = json_object_new_object();

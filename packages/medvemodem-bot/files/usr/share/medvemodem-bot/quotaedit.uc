@@ -54,8 +54,8 @@ function page(id, note) {
     let lines = ['📊 ' + ui.B(T('Traffic limit', 'Лимит трафика')) + ' · ' + ui.esc(ui.shortName(d?.name))];
     push(lines, q.limit_bytes ? ui.quotaWords(q) : T('No limit is set for the SIM in this modem.', 'Для SIM в этом модеме лимит не задан.'));
     if (note) push(lines, '', note);
-    push(lines, '', ui.I(T('A limit per month from the 1st (the day, the warning and «backup» are in LuCI: «Modem» → «Settings» → «SIM card»). Another value too.',
-                           'Лимит считается с 1-го числа месяца. День начала, порог предупреждения, уход в резерв и любое другое значение — в LuCI: «Модем» → «Настройки» → «SIM-карта».')));
+    push(lines, '', ui.I(T('Monthly limit starting on the 1st. Start day, warning threshold, backup fallback, and custom values can be set in LuCI: Modem → SIM.',
+                           'Лимит считается с 1-го числа месяца. День начала, порог предупреждения, уход в резерв и любое другое значение — в LuCI: «Модем» → «SIM».')));
     let rows = [], row = [];
     for (let gb in PRESETS) {
         push(row, {text:gb + T(' GB', ' ГБ'), callback_data:'qs:' + key + ':' + gb + ':' + st});

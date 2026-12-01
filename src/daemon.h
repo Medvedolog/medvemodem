@@ -30,6 +30,7 @@
 
 /* the refusal for a firmware that never answers USSD (the profile's hints.ussd) */
 #define MM_USSD_UNSUPPORTED "this modem's firmware does not answer USSD (known for the FM350: the network never replies)"
+#define MM_USSD_LTE_BROKE "the last USSD on LTE cost this modem its registration (the network refused its fallback to 3G); send force to try again"
 
 extern struct mm_registry registry;
 bool kernel_has_driver(const char *driver);	/* medvemodemd.c: the kernel registers this USB driver */
@@ -63,7 +64,8 @@ extern const char *mmcli_path;
 extern int budget_override_ms;		/* -B, tests: every job's budget */
 const char *core_opt(const char *name, const char *dflt);	/* UCI medvemodem.core */
 void helper_path(const char *name, char *buf, size_t size);	/* <libexec>/medvemodem/<name>, beside route-metric */
-const char *ledger_backend(const char *id);	/* who owns the modem by the ledger, or NULL */
+const char *ledger_backend(const char *id);
+const char *ledger_interface(const char *id);	/* the modem's interface by the ledger, or NULL */	/* who owns the modem by the ledger, or NULL */
 bool rec_busy(const char *id);		/* a recovery attempt runs on the device */
 bool frozen(const char *id);		/* «Заморозить»: no service touches the modem */
 bool bringup_busy(const char *id);	/* a bring-up or a release of the device runs */
@@ -96,7 +98,7 @@ extern json_object *uplinks;
 /* AT workers (spec 11.5, 11.6): one job per device and kind */
 #define MM_AT_RADIO_MS 3000
 #define MM_RADIO_MAX_AGE_MS 600000
-enum at_kind { AT_CONSOLE, AT_METRICS, AT_PROBE, AT_DIAL, AT_HANGUP, AT_SMS, AT_RADIO, AT_CELLS, AT_SIM };
+enum at_kind { AT_CONSOLE, AT_METRICS, AT_PROBE, AT_DIAL, AT_HANGUP, AT_SMS, AT_RADIO, AT_CELLS, AT_SIM, AT_SLOT };
 struct at_job {
 	bool active, deferred, eof, exited, killed;
 	enum at_kind kind;
@@ -200,9 +202,10 @@ void sms_mgr_stop(void);
 json_object *sms_badge(const char *id);	/* the dashboard's envelope, or NULL */
 bool sms_capable(const char *id, json_object *srv, const char **why);	/* SMS/USSD reach the modem now; else why */
 const char *sms_center_of(const char *id);
+void ussd_watch_mark(const char *id, json_object *srv);	/* mgr_sms.c: srv.ussd_fallback after a USSD on LTE */
 bool ussd_running(const char *id);	/* a USSD request of the modem is on its way: background reads wait */	/* the SMS centre of the SIM's label (config sim, by ICCID), or NULL */
 void sms_at_exited(struct at_job *j, json_object *r, const char *error);	/* an AT_SMS job ended */
-extern const struct blobmsg_policy sms_policy[6], ussd_policy[3];
+extern const struct blobmsg_policy sms_policy[6], ussd_policy[4];
 int m_sms(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 	  const char *method, struct blob_attr *msg);
 int m_ussd(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
@@ -243,6 +246,25 @@ int m_sim_unlock(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_
 extern const struct blobmsg_policy sim_slot_policy[2];
 int m_sim_slot(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 	       const char *method, struct blob_attr *msg);	/* the SIM slot ModemManager uses */
+/* ---- mgr_simslot.c: the SIM slot of a modem the engine holds, by its vendor's AT command (r30) ----
+ * Owns: the slot readings per device (RAM). A read on the operator's look, a switch only on the confirmed button,
+ * checked by a read-back; only this modem's session is redialled after it (simslot.h names the dialects). */
+void simslot_mgr_start(void);
+void simslot_mgr_stop(void);
+extern const struct blobmsg_policy sim_slots_policy[2];
+int m_sim_slots(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
+		const char *method, struct blob_attr *msg);	/* the slots of a modem the engine holds */
+int simslot_switch(struct ubus_context *ctx, struct ubus_request_data *req, json_object *rec, int slot);
+void simslot_at_exited(struct at_job *j, json_object *responses, const char *error, json_object *reply);
+void session_redial(json_object *rec);
+/* ---- mgr_simslot.c (also): how a modem comes back after its SIM changed (r33) ----
+ * Owns: one watch per device (RAM): the verdict (simwatch.h) to the journal, ubus medvemodem.simwatch and `sim_watch`. */
+void simwatch_mgr_start(void);
+void simwatch_mgr_stop(void);
+void simwatch_begin(const char *id, const char *kind, const char *label, const char *prev);	/* kind: esim | slot */
+extern const struct blobmsg_policy sim_watch_policy[1];
+int m_sim_watch(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
+		const char *method, struct blob_attr *msg);	/* the modem's session dials again (after a radio or a slot change) */
 extern const struct blobmsg_policy reregister_policy[1];
 int m_reregister(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 		 const char *method, struct blob_attr *msg);	/* register in the network again (operator's step) */
@@ -425,6 +447,8 @@ void kfault_stop(void);
 json_object *kfault_status(void);	/* {kinds, previous_boot?} (a new object) */
 /* the salted label key of a SIM by its ICCID (config sim / option key): false with no salt or no ICCID (r12) */
 bool sim_label_key_of(const char *iccid, char out[MM_IMEI_KEY_SIZE]);
+/* the router's salted hash of any text (the IMEI key's own): what the engine keeps instead of the text */
+bool salted_key_of(const char *text, char out[MM_IMEI_KEY_SIZE]);
 
 /* the USB rescue job stopped with the service (mgr_usbrescue.c) */
 void usbrescue_stop(void);
@@ -436,6 +460,7 @@ void usbrescue_stop(void);
  * removed by itself, said in the modem's history; the operator removes any one at once. */
 const char *failover_cause_of(const char *key);	/* medvemodemd.c: why failover moved this uplink away, or NULL */
 json_object *ledger_devices(void);	/* medvemodemd.c: {device_id: ledger} (borrowed) */
+json_object *session_states(void);	/* medvemodemd.c: {device_id: session state, netifd: its last reading} (borrowed, may be NULL) */
 json_object *iface_drop(const char *id, const char *iface, bool whole);	/* medvemodemd.c: the release (a new object) */
 void orphans_start(void);
 void orphans_stop(void);

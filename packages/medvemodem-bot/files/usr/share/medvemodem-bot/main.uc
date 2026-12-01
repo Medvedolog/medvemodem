@@ -54,8 +54,13 @@ function tick() {
                         smsFromAllowed(data.device_id))
                         push(state.smsNew, {id:data.device_id, ids:filter(slice(data.ids, 0, 20), (v) => type(v) == 'int')});
                     let id = data && (data.device_id || data.id);
-                    if (type(id) == 'string' && length(id) <= 192 && length(keys(state.pendingIds)) < 64)
+                    if (type(id) == 'string' && length(id) <= 192 && length(keys(state.pendingIds)) < 64) {
                         state.pendingIds[id] = true;
+                        // the watch after a SIM change is told as it ends, not after the journal's minute between reads
+                        // (the external audit of r33, #16)
+                        if (event == 'medvemodem.simwatch' && state.last?.events)
+                            state.last.events[id] = 0;
+                    }
                 });
                 /* rpcd adds ubus_rpc_session to every call from LuCI, and the pinned ucode refuses a key the method does not
                  * declare (INVALID_ARGUMENT): the bot page read «не отвечает» while the shell's call worked (HANDOFF 199
@@ -123,10 +128,10 @@ function tick() {
     prune();
     if (time() >= state.quietUntil) {
         if (state.restartInfo && state.bus && live.notices.enabled == '1' && live.mode != 'off' && live.mode != 'critical' && noticeOn('restart')) {
-            let up = 0, carrier = state.uplinks.carrier;
-            for (let id in state.deviceIds) if (state.deviceSafe[id].session.state == 'connected') up++;
+            let up = 0, carrier = state.uplinks.carrier, shown = ui.visibleIds({ids:state.deviceIds, devices:state.deviceSafe});
+            for (let id in shown) if (state.deviceSafe[id].session.state == 'connected') up++;
             enqueue(ui.restartText({updated:state.restartInfo.updated, version:state.restartInfo.version, up,
-                                    total:length(state.deviceIds), via:carrier ? (carrier.name || carrier.device) : null,
+                                    total:length(shown), via:carrier ? (carrier.name || carrier.device) : null,
                                     internet:state.uplinks.internet}), 'info', {silent:true});
         }
         state.restartInfo = null;

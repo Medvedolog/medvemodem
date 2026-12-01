@@ -21,6 +21,7 @@
 | Темы LuCI / LuCI themes | [LUCI-THEMES.ru.md](LUCI-THEMES.ru.md) | [LUCI-THEMES.md](LUCI-THEMES.md) |
 | История / Changelog | [CHANGELOG.md](CHANGELOG.md) | [CHANGELOG.en.md](CHANGELOG.en.md) (through Alpha 1 r14) |
 | Telegram-бот / Telegram bot | [README](../packages/medvemodem-bot/README.md) · [Архитектура и макеты экранов](BOT-ARCHITECTURE.md) | [README.en.md](../packages/medvemodem-bot/README.en.md) · [Architecture and Telegram screen wireframes (RU)](BOT-ARCHITECTURE.md) |
+| Поддерживаемые модемы / Supported modems | [SUPPORTED-MODEMS.md](SUPPORTED-MODEMS.md) | [SUPPORTED-MODEMS.md](SUPPORTED-MODEMS.md) (in Russian: the tables are USB IDs and model names) |
 | Modem Zoo / Зоопарк модемов | [modem-zoo/README.md](modem-zoo/README.md) | [Original field notes](modem-zoo/README.md) |
 
 ## eSIM — возможности Alpha 1 / Alpha 1 capabilities

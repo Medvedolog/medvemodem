@@ -2,6 +2,229 @@
 
 Newest changes first. For acceptance checks specific to a build, see its release description in [GitHub Releases](https://github.com/Medvedolog/medvemodem/releases). This English history follows the [Russian changelog](CHANGELOG.md); earlier pre-release and source-only notes below are retained as historical snapshots.
 
+## 0.16.0-alpha1-r33 — 2026-11-30
+Bench build: `bench-v0.16.0_alpha1-r33-c025b39`.
+
+- **A "SIM" tab on the modem page:** SIM state, slots, PIN/PUK, label, SMSC, data cap, eSIM, the eSIM check and forbidden
+  networks in one place (previously spread across Settings and Diagnostics).
+- **What became of the modem after an eSIM profile or SIM slot change:** a toast at once ("checking the network
+  registration, up to 3 minutes…"), then the outcome: online with the operator and generation, 2G only without internet,
+  registered without internet, refused by the network, no SIM. When the modem is not online, "Switch back" is offered
+  (the service never switches back by itself). The Telegram bot sends the same outcome. The SIM is read again afterwards,
+  so "MegaFon on the Beeline network" no longer sticks after a profile change.
+- **2G in words:** a registration in 2G only is explained on "Network and signal".
+- **A modem that finds no network can be reached again:** an interface taken down by hand is no longer raised by the
+  service, and a dial still running is stopped; after "no network registration" the next dial waits 30 s, 1, 2, then 5 min,
+  leaving the AT port free in between (the console, eSIM and slot switch used to get "busy").
+- **"Reconnect the modem over USB" with a hung port:** the modem's AT jobs are stopped instead of blocking the reconnect.
+- **Dell DW5821e / T77W968, as other projects treat it:** this family's AT is fragile, so the service reads signal, cells
+  and settings only once the connection is up, one command at a time; choosing direct control (QMI/MBIM) shows that
+  ModemManager is more reliable for this model. The T77's signal in native mode is back (its GCF firmware ignores the
+  identity queries, and the reading stopped before the levels).
+- **Handing a modem back to ModemManager:** ports withdrawn from ModemManager are reported back at once, not after a minute
+  or more.
+- **"Ports and devices":** a modem offers "Reconnect the modem over USB" and "Restart the USB controller", a controller its
+  restart, each confirmed with what goes down.
+- **Small things:** no lone dash after the operator badge; "Direct management unavailable" no longer appears while a
+  modem reconnects; the service's English phrases on the modem page are in Russian; "Interfaces without a modem" with a
+  normal-width button; proofread r33 texts.
+- **Publishing:** the public build expects eight archives (with mipsel_24kc), not six, otherwise no release was made.
+- **After the external audit of r33:** a paused modem is no longer raised a minute after "Pause management"; the service no
+  longer leaks memory on every SIM slot read (since r30); the check after a SIM change no longer says "online" from the old
+  profile's connection or reads levels of before the change; the DW5821e's fragile AT waits only while connecting, so a modem
+  without a SIM or with a wrong APN is read again; the pause between dials starts over after a SIM change; a USB reset no
+  longer runs a port rebind beside it; the page offers one "Switch back" for the latest change, stops its checks when left
+  and does not lock the slot button after a failed request; the bot sends the outcome at once.
+- **USSD on LTE:** any modem on LTE asks before a USSD, in LuCI and in the bot: it may fall back to 3G for it, where the
+  network may refuse the SIM. A modem that lost its registration after a USSD is re-registered at once (it used to wait for
+  the modem to find the network, and the T99 stayed searching until reconnected by hand); its next USSD on LTE is sent only
+  after a second confirmation.
+
+## 0.16.0-alpha1-r32 — 2026-11-30
+Bench build: `bench-v0.16.0_alpha1-r32-0eac453`.
+
+- **Fixed service crash with a modem page open:** in r30–r31, MedveModem crashed roughly once a minute while viewing an FM350 or T77 managed natively by MedveModem (caused by SIM slot queries on profiles without slot labels), eventually staying down until restarted.
+- **Use-after-free fix:** reading and clearing a SIM's forbidden networks (FPLMN) accessed freed memory (present since November 6).
+- **Native signal metrics:** T77, T99, Quectel, SIMCom, Telit, and Sierra modems in native mode now report RSRP, RSRQ, and SINR from their serving-cell commands when standard commands return none.
+- **No duplicate operator names:** "MegaFon in the MegaFon MegaFon network" → "MegaFon"; the network code is now read from the serving cell.
+- **No stale USB power warning after a bus reset:** the kernel's "unable to enumerate" lines from the reset itself counted as a power failure for 10 minutes, even once the modem had enumerated and was working; the card kept the warning and recovery was held. A successful enumeration of the same device now clears it.
+- **Pre-build checks:** added automated tests covering every modem page call across all real profiles, sustained open-page polling, and AddressSanitizer on every package build.
+
+## 0.16.0-alpha1-r31 — 2026-11-30
+Bench build: `bench-v0.16.0_alpha1-r31-d953d2d` (initial build `bench-v0.16.0_alpha1-r31-56c9f24` lacked English highlights).
+
+- **USSD via MedveModem's AT port first:** requests use MedveModem's free AT port and fall back to ModemManager only when none is available. Always sends a single request without automatically retrying on the alternate path (extra LTE requests temporarily knocked the modem off the network). If the AT port fails, the next request uses ModemManager, and vice versa. ModemManager's port is never hijacked.
+- **Telegram bot USSD timeout handling:** increased wait from 90 s to 100 s before informing the user that a late reply will still be appended to the message. Failure reasons are now shown explicitly ("The modem rejected the request (+CME ERROR: N)", "USSD is not supported by the operator or the modem").
+- **Dashboard table parity with cards:** added SMS/web icons, high-temperature indicators, recovery step status, live throughput and last speed test (row-menu tests were previously invisible), and "Remove from the list" for unplugged modems; expanded rows show radio details, SIM/APN, data cap, and notes.
+
+## 0.16.0-alpha1-r30 — 2026-11-29
+Bench build: `bench-v0.16.0_alpha1-r30-8f5168d` (initial build `bench-v0.16.0_alpha1-r30-1d5447e` lacked English highlights and the whitelist guide).
+
+- **SIM slot switching without ModemManager:** natively managed modems can now switch between SIM and eSIM slots via Settings → SIM card → SIM slot using vendor commands (Foxconn T77W968, T99W175, T99W373, T99W640, Thales MV32-W, Fibocom FM350, Quectel). Requires confirmation; the service verifies the active slot and reconnects only that modem. Firmware rejections are reported as failures, and the service never reverts slots automatically.
+
+## 0.16.0-alpha1-r29 — 2026-11-29
+Bench build: `bench-v0.16.0_alpha1-r29-bcd9f0a`.
+
+- **Stopped reset loops on missing SIM:** natively managed modems (QMI/MBIM, FM350 under MedveModem) no longer escalate through recovery steps to a USB reset when no SIM is present; verified on a T77W968 switched to an empty eSIM slot.
+- **Safer AT port rebind:** an unresponsive AT port is rebound only while it still belongs to the same modem, preventing interference if the modem was unplugged and another device took its `ttyUSB`.
+- **Bot modem list:** shows connected USB modems and those unplugged within the last 30 minutes, flagging flapping modems as "unstable USB"; unified counts across the list, cards, `/modemN`, and restart summaries.
+- **Bot proxy display and IPv4 filtering:** proxy addresses display cleanly ("SOCKS5: 192.168.10.1:18080" instead of "SOCKS[hidden]"); IPv4 addresses are preserved in labels too while phone numbers remain redacted.
+- **Bot fixes:** restored the "Router hardware" toggle in settings; fixed crash if a modem disconnects mid-action; fixed sequential numbering in data caps; widened modem button labels.
+- **Bot Telegram routing:** learned Telegram IPs are restricted to Telegram subnets; custom SOCKS proxies that fail hostname lookup fall back to Telegram's direct IP.
+- **Updates under whitelists:** downloaded packages install offline first instead of hanging on remote package lists.
+- **ZTE web login:** no longer sends credentials when the modem returns a malformed response.
+- **AT port hints:** updated navigation hints to point to Settings → AT port.
+
+## 0.16.0-alpha1-r28 — 2026-11-27
+Bench build: `bench-v0.16.0_alpha1-r28-d715053`.
+
+- **Failover out of whitelisted channels:** when the primary channel hits a whitelist and another channel has full internet access, traffic moves to it (otherwise, whitelist mode activates). Bench finding: a stale channel record left after a brief session drop previously hid the whitelist, leaving traffic stuck on the T99 while LAN, VLESS, and Tailscale lost internet.
+- **Backup-channel whitelist alerts in bot:** reports whitelists on backup channels after the configured SMS delay ("Limited internet access (whitelists) · modem FM350 (backup), for 15 min") and notifies with total duration once cleared; configurable under "Whitelists on backup channels". Failover alerts now include the reason ("T99 → FM350 (T99: whitelists only)").
+- **SMS alert formatting:** places the channel name first before a dash so any custom name reads naturally.
+- **Post-emulation status:** whitelist emulation now displays live recheck status ("still yes", then "no: full access restored") instead of stale green status; the alerts line applies to any channel.
+- **Service handover indicator:** switching a modem's manager (e.g., ModemManager to MedveModem) shows "The previous service is releasing the modem…" for the first minute instead of a conflict error; real conflicts are explained clearly.
+
+## 0.16.0-alpha1-r27 — 2026-11-27
+Bench build: `bench-v0.16.0_alpha1-r27-f004155`.
+
+- **Reliable modem bring-up:** dial attempts rejected while a modem is busy (AT job, recovery, or ModemManager probing) are retried by `netifd` instead of staying blocked; interfaces for natively managed modems (FM350, router-mode sticks) retry automatically on the standard backoff schedule (30 s, 1, 2, 5, then every 10 min). Bench finding: an FM350 previously stayed down after an upgrade until manually reconnected.
+- **Unresponsive AT port recovery:** three consecutive AT timeouts over a minute trigger up to two interface rebinds followed by a USB reset via recovery; timeouts on an already-connected modem are only logged.
+- **Huawei HiLink automatic subnet switch:** automatically changes the modem's subnet via its web UI on conflict with LAN or another modem (matching MF150-4 behavior) and brings the interface back up.
+- **No ghost cards after bus reset:** modems briefly enumerating on a companion USB 1.1 controller are no longer recorded as unplugged devices.
+- **MT7621 build (`mipsel_24kc`):** added OpenWrt 24.10 and 25.12 targets for Xiaomi R3G and similar devices (without QModem).
+- **Whitelist emulation clarity:** explains on backup channels that whitelist mode, tunnel checks, and alerts apply only to the primary channel; after page reload, the Channel selector keeps the modem name instead of raw `eth1`.
+- **Whitelist SMS recipients:** selectable directly in the Whitelists → Notifications card using the same address book as Settings → Notifications.
+
+## 0.16.0-alpha1-r26 — 2026-11-26
+Bench build: `bench-v0.16.0_alpha1-r26-6e5ba57`.
+
+- **Whitelist emulation on the "Whitelists" page:** single-channel readiness test — for 5–30 minutes only whitelisted destinations (allowed sites and the community list) pass through while all other traffic is blocked like an operator whitelist. Displays live detection, whitelist mode activation, and tunnel reachability. Stops automatically on timeout, via "Stop now", or on reboot, without reloading the network or firewall; start/stop events are logged to syslog.
+- **Mobile layout fix on "Whitelists":** DNS tables now scroll horizontally inside their card after "Check DNS" instead of overflowing the page on narrow screens (since r25).
+
+## 0.16.0-alpha1-r25 — 2026-11-25
+Bench build: `bench-v0.16.0_alpha1-r25-f5245aa`.
+
+Everything of r24 and the one service check.
+
+- **One service check instead of five places**: LuCI's «Channel check» moved from Settings → Diagnostics into «Whitelists → Service check», which now has «Check DNS» too, through one channel or all of them in turn (modems, a wired WAN, Wi-Fi). The bot has one «🧪 Check the services» on «Network» and «Whitelists»: «All channels» or any channel, a wired one too; the «Blocking test» became «All channels».
+- **The operator's own site**: of MTS, T2, MegaFon and Beeline the check asks only the site of this modem's SIM operator (Yota as MegaFon; T-Mobile, Rostelecom, SberMobile as T2); Wikipedia and Microsoft left the list. The table of all channels shows every modem's operator site.
+- **The tunnel in the bot**: while a channel is limited the bot shows the service's own tunnel check and asks podkop.fyi no more.
+- The bot's confirmation lost the «<» of «<1 MB»: «under 1 MB» now.
+
+## 0.16.0-alpha1-r24 — 2026-11-25
+Bench build: `bench-v0.16.0_alpha1-r24-2d283d5`.
+
+- **The SIM slot of a T77W968 (DW5821e-eSIM) or T99W373 can be switched from the AT console**: `AT^SWITCH_SLOT=1` (the second slot, the eSIM) and `=0` (back) are no longer refused as hazards; the console asks first (the link drops, the choice stays in the modem). ModemManager and QMI see only one slot on these modems, so the modem page has no slot picker. With no eSIM profile in the second slot the modem is left without a SIM: switch back with `AT^SWITCH_SLOT=0`.
+- **The dashboard no longer says «the MedveModem service does not answer»** when a modem's route was steered to another channel with a reason (since r14): the page failed on that card.
+- **Modems moved between ports no longer mix up interfaces**: a router-mode modem (E3372, UFI) that leaves takes its interface down and brings it up when it is back (its old `mm13` came up beside the new one, one address twice); a modem behind a hub in an absent modem's port no longer «repairs» that modem's interface nor reloads the network; a ZTE put back waits for its IMEI from its web instead of getting a new interface.
+- **DNS under whitelists**: four DNS servers of the Belgorod region and Yandex's two are named in LuCI's tips, and «Check DNS» asks each through the modem and says which answered.
+- **Modem page**: «Measure the speed» from «More options» measures in place with the result in the head card (every card went hidden before); menu items no longer break words; FCC unlock, the USB composition and the eSIM check moved to «Settings».
+- **The dashboard head** counts the modems on USB, not those kept after an unplug.
+- **Bench**: `medvemodem-stand whitelist` simulates whitelists on several modems at once, with an operator-like reset, strict DNS and podkop 0.8 / forkop 2's whitelist mode; `scenarios` runs the modems in turn, all, then the release.
+
+## 0.16.0-alpha1-r23 — 2026-11-24
+Bench build: `bench-v0.16.0_alpha1-r23-25b3c62`.
+
+- **The detailed modem card on the dashboard is laid out by meaning**, without extra lines: RSRP and SINR as bright numbers with muted labels, the RSRP coloured by the bars' scale (fair amber, weak red), the signal words left to «Basic» and the bars' tooltip; the receive and send speeds right after «● Internet · 73 ms», dimmed on an idle channel; the modem's temperature right after the state pill (quiet below 70 °C, amber to 80, red above); the APN on the SIM's line; gaps instead of «·», so no dot hangs at a line's end; a reply over 500 ms in amber with the dot still green; «LTE» no longer said twice.
+- **The update card on the router and in the bot** shows each of the r15–r18 builds on its own again, and a long line is no longer cut in the middle of a letter.
+
+## 0.16.0-alpha1-r22 — 2026-11-24
+Bench build: `bench-v0.16.0_alpha1-r22-b743602` (the first, `bench-v0.16.0_alpha1-r22-ccfc5c3`, without the bot's change).
+
+- **The cards on a modem's page can be reordered**: «Change the order» under a tab's cards shows ↑ and ↓ in their heads, e.g. to lift «Traffic and speed» to the top of «Network and signal». The order is kept in this browser per tab, one for all modems; «Restore the order» brings the usual one back.
+- **The cards of the FM350, the E3372-325 and other modems not under ModemManager no longer grey out** with «Modem data is stale» every other minute: a fresh reading counted as stale before the dashboard asked for the next one.
+- **The active modem's card on the dashboard keeps its height** while the receive and send speeds change: the «↓ … · ↑ …» line keeps one width.
+- **The bot's status names the proxy Telegram goes through**: its kind and address, e.g. «via proxy “backup1” (SOCKS5 127.0.0.1:2080)», never the login. While the internet is being checked, it says what it was before: «⏳ checking, before: 🟢 available».
+
+## 0.16.0-alpha1-r21 — 2026-11-23
+Bench build: `bench-v0.16.0_alpha1-r21-1f6b1e2`.
+
+- **«Fix» on a modem card fixes in place** instead of opening the modem page: it runs the next recovery step the service takes for this trouble (reconnect, network search, re-register…), with a confirmation when the link breaks; the step's name is in the button's tooltip. With no step (SIM, the modem's configuration, the operator's refusal, all steps done, a last resort needed) the button opens the modem page as before. While the step runs, the card names it.
+- **One SMS reaches Telegram and the forwarding once**, however the service reads it: under another storage index, after a reconnect or a restart (on the bench an EP06's old SMS came three times). The service remembers the ones sent by a salted fingerprint of the sender, time and text — the number and text themselves are not kept.
+
+From the fifth external code review (after r20, Gemini), each confirmed by a test:
+
+- **«Fix» never runs a step the service does not take for this trouble**: the service names the next step itself.
+- **«Forget the modem saved for this port» takes the interface down in the router's network at once** and does not say «done» when something failed: an interface not released stops it; names and settings not deleted are said so.
+- **Nobody touches a frozen modem here either**: the subnet move on a clash, the PIN entry, the USB mode switch; a band rollback on it is refused openly.
+- **A SIM's old SMS are not forwarded even when the first SMS read failed**; a router-mode modem's fresh SMS are not lost to its clock's time zone.
+- The free subnet hint no longer counts an unplugged modem's network as taken; a router-mode modem's parked interface takes its new key in another port too.
+
+## 0.16.0-alpha1-r20 — 2026-11-23
+Bench build: `bench-v0.16.0_alpha1-r20-bd0d391`.
+
+From the first bench of r19 (Orange Pi Zero 3, upgraded from r12):
+
+- **A router-mode modem (HiLink, UFI) no longer loses its interface 20 seconds after the start.** Such a modem is known by its USB identity first and by the IMEI from its web once the service reads it; its name and pause moved to the new key, its interface's record did not, and the service took its own modem for another. An interface already parked that way comes back by itself.
+- **«Forget the modem saved for this port»** — in «More options» on the modem page. The name, settings, interface and pause of this port's modem and of those that stood in it before are deleted; the modem in the port starts afresh. For when one modem took another's place and the service cannot tell them apart: an EP06 in a dongle's place got the dongle's pause set by r12 and never connected.
+- **A hint on the modem page** when the pause was set by an older version (before r15): it may come from the modem that stood in this port before.
+- **The modem page's «More options» has the main page's card actions**: set as primary, pin as the only channel, disconnect or switch on, pause management, measure the speed.
+- **The bot no longer forwards a SIM's old SMS when a modem is connected.** Right after a modem comes up ModemManager lists nothing for a moment, then everything, and the SIM's messages looked just received (an EP06's «Вижу»). An SMS dated before the service first read the modem is not news.
+- **The subnet clash advice names a free subnet** instead of «for example 192.168.8.1»: for two Huawei sticks that was their shared network.
+
+## 0.16.0-alpha1-r19 — 2026-11-23
+Bench build: `bench-v0.16.0_alpha1-r19-a5332db`.
+
+Fix from the fourth external code review (r18, Gemini), confirmed by a test:
+
+- **A modem put into a port where another maker's frozen modem stood (or a modem under the service itself, QModem, a router-mode modem) no longer gets a parked freeze that is not its own.** The service took the leaving modem's freeze and interface for the new one's, did not wait for its IMEI and gave it back a same-maker modem's freeze; ModemManager stayed inhibited on it for good.
+
+From the broad external code review (r18, Gemini: untrusted input and the project's rules across the whole code):
+
+- **Nobody touches a frozen modem in these places either**: the service no longer applies the USB configuration chosen in the settings (the write re-enumerated the modem), no longer changes or rolls back bands and network mode when ModemManager or QModem drives the modem, and no longer reads its eSIM. «Restart the USB controller» and port power warn in their confirmation that a modem whose management is paused switches off too (it stays paused).
+- **The service no longer hangs on a broken QModem SMS list** (a huge part count of a long SMS) and no longer crashes on an impossible SMS date from a Huawei or ZTE web.
+- **Cleaning up QModem's old interfaces no longer reloads the whole network**: they are taken down one by one.
+- The in-memory SMS archive's temporary file is readable by root only from its first byte.
+
+## 0.16.0-alpha1-r18 — 2026-11-23
+Bench build: `bench-v0.16.0_alpha1-r18-f503d94`.
+
+Fixes from the third external code review (r17, Gemini), each confirmed by a test:
+
+- **The r17 protection also works right after the router boots.** While ModemManager had not answered yet after the service started, or started later than it, the service did not wait for the IMEI: a modem with two compositions could lose `mm0` again, and a modem of the same maker could get another's parked freeze. The IMEI is now awaited whatever ModemManager's state, as long as it is installed, not switched off, and the modem is its to hold (the T99W175's profile is known only from ModemManager's answer, so the wait no longer depends on the profile).
+- **Two modems of one maker pushed out in turn by a keyless modem of another maker each keep their own interface** — the second no longer leaves its `mmN` to that modem.
+- **The interface of a modem whose IMEI turned out to be on two modems returns to it by its maker**, like its name and freeze, instead of staying parked for good.
+- A maker record without a VID in `managed.json` (edited by hand) can no longer crash the service.
+
+## 0.16.0-alpha1-r17 — 2026-11-22
+Bench build: `bench-v0.16.0_alpha1-r17-1eda2e7`.
+
+Fixes from the second external code review (r16, Gemini), each confirmed by a test:
+
+- **A modem with two compositions no longer loses its interface right after it connects.** In r16 the maker guard acted in the first second, before ModemManager had read the IMEI: a T99W175 switched from QMI to MBIM (another VID) got a new `mm1` and its `mm0` was put aside for good. While a modem's IMEI is still being read, maker decisions now wait, and an interface put aside returns to its modem by IMEI even under another VID.
+- **Another modem of the same maker does not get a parked freeze**, so it is not blocked for good.
+- **Two modems of one maker swapped between ports each get their own interface back** — one of them used to stay on the other's.
+- **The modem journal no longer loses a move** when settings are merged, and the modem no longer shows twice on the dashboard.
+- **A returning modem does not carry its settings over to another modem** after a merge with a section of unknown maker.
+
+## 0.16.0-alpha1-r16 — 2026-11-22
+Bench build: `bench-v0.16.0_alpha1-r16-f9a9e0c`.
+
+Fixes from an external code review of r15 (Gemini), each confirmed by a test:
+
+- **The service no longer crashes when a modem moves to a port where it already has that modem's section.** The name and settings were merged into the new port's section and writing that to the journal crashed the service (also in r14: seen with a router-mode ZTE after a reboot on another port). The merge is now one "from port …" entry in the modem's journal.
+- **Name, interface and freeze no longer bounce back and forth forever.** The maker guard (r15) and the IMEI follow disagreed: one parked the section, the other brought it back, each pass writing to flash and briefly unfreezing a frozen modem. The IMEI key now outranks the maker: a modem with the same IMEI under another VID (another composition, e.g. T99W175 `05c6:9025` and `1e2d:00b7`) keeps its name, settings and interface instead of getting a new `mmN`.
+- **A freeze is never dropped while modems are swapped**: the other modem's is put aside first, then the returning one's comes back.
+- **A modem back in its own port does not take the name** of a section created while it was away.
+- **Rolling back settings no longer undoes another modem's configuration** after the previous modem's interface was put aside.
+- **No junk in the modem journal**: field values are no longer logged in place of a port during a merge.
+- **Wired WAN**: a disabled one says "interface down", not "no session"; one carrying traffic before the first check is the primary channel, not "standing by"; the "checking" role is translated on Status → Overview.
+- **Status → Overview no longer breaks** when the browser still caches r14's LuCI files.
+- **Two frozen modems swapped between ports both stay frozen.** The returning modem's freeze could be lost for good (also in r14; found by a new end-to-end test).
+- **A new modem in another modem's port does not inherit its manual-only recovery lock** and cooldown.
+- **Names and settings follow a modem right after a swap**, before the service acts on it: connection and freeze used to run on the old bindings first.
+- **A settings edit is not missed** on flash with one-second timestamps (jffs2); the rollback log keeps more entries; data caps work on a config whose SIM label is still keyed by ICCID.
+
+## 0.16.0-alpha1-r15 — 2026-11-22
+Bench build: `bench-v0.16.0_alpha1-r15-12caaca` (the same packages as the first build, `bench-v0.16.0_alpha1-r15-d2e91d0`; rebuilt with the documentation for the public release).
+
+- **A modem without a serial number no longer hands its name and interface to another modem in the same port.** Such a modem is known by its USB port, and another modem plugged into that port took its name, connection settings and interface: a MegaFon M150-4 in the FM350's port showed as “FM350 under MedveModem”, the FM350 in an MTS stick's port took its `mm7`. The name, settings, interface and freeze now remember the modem's maker (USB VID). Another maker's modem in that port is a new device; everything of the previous one is put aside until it is back in that port, and the modem's journal says so.
+- **Quectel EP06: “Restart network search” and “Reboot modem” go through ModemManager**, as on the T99W175; driver rebind and USB reconnect are off, the port's power cycle stays a button. A recovery step that already succeeded no longer shows “Condition not met: ModemManager did not regain control”.
+- **The wired WAN is always a row of the channels table**, standing by without checks or down (no cable or address) included; Status → Overview lists wired channels (WAN, PPPoE, L2TP) beside the modems by metric. The latency column is called “Latency”.
+- **Card and modem page menus stay on the screen** on a phone; a narrow traffic card puts its period on the left, as the signal card does.
+- **“Send to GitHub” in the modem report opens the public repository's “New modem” form**, bench builds included.
+- Release highlights are strictly English, in the installer and on the public release page.
+
 ## 0.16.0-alpha1-r14 — 2026-11-20
 Published release: `v0.16.0-alpha1-r14`.
 

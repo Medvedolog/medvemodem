@@ -428,10 +428,30 @@ static bool has_default(json_object *i)
 	return false;
 }
 
-/* the channels a manual check may use: interfaces up with a default route, their device and DNS servers */
+/* the SIM operator (MCC+MNC) of the modem behind a channel: its session's device, or its interface; NULL for a wired
+ * one or a SIM not read. The service check asks only that operator's own site (the owner, 2026-11-25) */
+static const char *channel_operator(json_object *devs, const char *iface, const char *dev)
+{
+	for (size_t i = 0; devs && json_object_is_type(devs, json_type_array) && i < json_object_array_length(devs); i++) {
+		json_object *d = json_object_array_get_idx(devs, i), *so = json_object_object_get(d, "sim_operator");
+		const char *sdev = json_object_get_string(json_object_object_get(json_object_object_get(d, "session"), "device"));
+		const char *ci = json_object_get_string(json_object_object_get(json_object_object_get(d, "connection"), "interface"));
+		const char *code = json_object_get_string(json_object_object_get(so, "code"));
+
+		if (code && ((sdev && dev && !strcmp(sdev, dev)) || (ci && iface && !strcmp(ci, iface))))
+			return code;
+	}
+	return NULL;
+}
+
+/* the channels a manual check may use: interfaces up with a default route, their device and DNS servers, and the
+ * SIM operator of a modem's */
 static json_object *channels(void)
 {
-	json_object *list = netifd_dump(), *out = json_object_new_array();
+	json_object *list = netifd_dump(), *out = json_object_new_array(), *res = NULL, *devs = NULL;
+
+	if (ask_daemon("devices", NULL, NULL, &res) != CALL_OK || !json_object_object_get_ex(res, "devices", &devs))
+		devs = NULL;
 
 	for (size_t i = 0; list && i < json_object_array_length(list); i++) {
 		json_object *x = json_object_array_get_idx(list, i), *c, *dns;
@@ -445,9 +465,13 @@ static json_object *channels(void)
 		json_object_object_add(c, "proto", json_object_get(json_object_object_get(x, "proto")));
 		dns = json_object_object_get(x, "dns-server");
 		json_object_object_add(c, "dns", dns ? json_object_get(dns) : json_object_new_array());
+		const char *op = channel_operator(devs, json_object_get_string(json_object_object_get(x, "interface")), dev);
+		if (op)
+			json_object_object_add(c, "operator", json_object_new_string(op));
 		json_object_array_add(out, c);
 	}
 	json_object_put(list);
+	json_object_put(res);
 	return out;
 }
 

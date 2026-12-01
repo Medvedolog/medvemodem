@@ -410,7 +410,7 @@ Options:
 | | `timeout_seconds` | `50` | Long-poll length (`poll` only) |
 | | `bind_interface` | — | Kernel interface for direct requests (e.g. `wwan0`) |
 | `notifications 'events'` | `enabled`, `mode` | `1`, `smart` | Notifications and their mode |
-| | `backup`, `services`, `kernel`, `quota`, `restart` | `1` | Kinds: backup modems, ModemManager/QModem restarts, router trouble in the kernel's words, limits, MedveModem restarted |
+| | `backup`, `whitelist`, `services`, `kernel`, `quota`, `restart` | `1` | Kinds: backup modems, whitelists on backup channels (after the SMS alerts' `whitelist_min`), ModemManager/QModem restarts, router trouble in the kernel's words, limits, MedveModem restarted |
 | | `quiet`, `quiet_from`, `quiet_to` | `0`, `23:00`, `07:00` | Quiet hours: notifications without sound, none dropped |
 | | `quiet_urgent` | `1` | «No internet» and a used-up limit still ring in quiet hours |
 | `proxy 'backup1'` … | `enabled`, `role`, `priority`, `endpoint` | `0`, `fallback`, `50`, `socks5h://127.0.0.1:2080` | A backup route to Telegram (SOCKS: `socks5h` only) |

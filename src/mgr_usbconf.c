@@ -108,6 +108,11 @@ static void usbconf_one(const char *id, json_object *rec, long long now)
 		say(e, "refused", "a usb-mode.json rule sets configuration 0 for this ID");
 		return;
 	}
+	/* «Заморозить»: nobody touches the modem on USB, a configuration write re-enumerates it (an external audit of r18) */
+	if (frozen(id)) {
+		say(e, "waiting", "the modem is frozen by the operator");
+		return;
+	}
 	if (rec_busy(id) || bringup_busy(id)) {
 		say(e, "waiting", "a recovery or a connection of the modem runs");
 		return;

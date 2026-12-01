@@ -55,11 +55,12 @@ function htmlBudget(s, budget) {
     return '…';
 }
 
+function ipv4(m) { let q = match(m, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/); return !!q && length(filter(q, (x, i) => i && int(x) > 255)) == 0; }
 // Device names are untrusted: no raw phone numbers, terminal escapes, HTML or URLs.
 function label(value) {
     let s = type(value) == 'string' ? value : '';
     s = replace(s, /[\x01-\x1f\x7f<>]/g, ' ');
-    s = replace(s, /\+?[0-9][0-9 \t().-]{7,}[0-9]/g, '[hidden]');
+    s = replace(s, /\+?[0-9][0-9 \t().-]{7,}[0-9]/g, (m) => ipv4(m) || ipv4(match(m, /^[0-9]{1,4}[ \t]+([0-9.]+)$/)?.[1] || '') ? m : '[hidden]');
     s = replace(s, /[a-fA-F0-9]{15,}/g, '[hidden]');
     s = replace(s, /(https?|socks5h?):\/\/[^ \t\r\n]+/g, '[hidden]');
     return cut(s, 64);
@@ -80,7 +81,8 @@ function message(value, allow, limit) {
     // ss://, trojan:// carry their keys (the router's whole log, the owner 2026-11-02)
     s = replace(s, /[0-9]{5,12}:[A-Za-z0-9_-]{30,}/g, '[hidden]');
     s = replace(s, /[A-Za-z][A-Za-z0-9+.-]{1,15}:\/\/[^ \t\r\n]+/g, '[hidden]');
-    s = replace(s, /\+?[0-9][0-9 \t().-]{7,}[0-9]/g, (m) => own[m] ? m : '[hidden]');
+    // an IPv4 address is no phone number, after a name's last digit too («SOCKS5 10.0.0.1», «WAN2 192.168.1.1»; 2026-11-28)
+    s = replace(s, /\+?[0-9][0-9 \t().-]{7,}[0-9]/g, (m) => own[m] || ipv4(m) || ipv4(match(m, /^[0-9]{1,4}[ \t]+([0-9.]+)$/)?.[1] || '') ? m : '[hidden]');
     s = replace(s, /[a-fA-F0-9]{15,}/g, '[hidden]');
     // an HTML page is cut later, after its marks became tags (htmlBudget): a bound only against a runaway string here
     return cut(s, type(limit) == 'int' && limit > 0 ? limit : 3500);
@@ -177,6 +179,9 @@ function modem(raw, key) {
         name: label(niceName(raw, mm)),
         port: usbChain(raw),
         present: raw.present == true,
+        // when it left USB and how it holds on the bus: the list's hysteresis (the owner, 2026-11-28)
+        gone_at: raw.present != true && type(raw.last_change) == 'int' && raw.last_change > 0 ? raw.last_change : null,
+        stability: label((raw.stability || {}).state),
         // «Приостановить управление»: the engine's services leave it alone; who froze it is not carried
         frozen: type(raw.frozen) == 'object' || raw.frozen == true,
         // what the bot may send through it (r184): SMS when the engine's SMS path is open; USSD as the modem page offers it
@@ -239,8 +244,7 @@ function uplink(raw) {
     for (let p in (type(raw.paths) == 'array' ? raw.paths : [])) {
         if (length(r.paths) >= 16) break;
         // the modem's id, to name the channel as the modem list does; a wired WAN's interface (wan, wwan)
-        // why a backup has no internet when its own web said so (r154: a stick without a SIM), from a closed list; the
-        // operator's priority (the configured route metric) to list the backups in order
+        // why a backup has no internet as its web said (r154, a closed list); the route metric to order the backups
         let err = type(p.reach) == 'object' && type(p.reach.error) == 'string' ? p.reach.error : '';
         push(r.paths, {device: label(p.device), name: label(p.name), role: label(p.role),
                       reach: reachWord(p.reach), id: type(p.device_id) == 'string' ? label(p.device_id) : null,
@@ -291,9 +295,8 @@ const STEP_WORDS = {observe:['refreshing modem info', 'обновление да
 function stepWordKey(v) { return type(v) == 'string' && STEP_WORDS[v] ? v : null; }
 function stepWord(v) { return STEP_WORDS[v] ? W(STEP_WORDS[v]) : null; }
 
-// the journal's line for an engine event: [en, ru] with its why in words, from the engine's closed lists only (the
-// owner 2026-10-28: «события без подробностей»); null for a kind the journal does not show. A detail outside the lists
-// is never shown: it may carry anything
+// the journal's line for an engine event: [en, ru], its why from the engine's closed lists only (2026-10-28); null for a
+// kind the journal does not show; a detail outside the lists is never shown: it may carry anything
 const FOUND_WHY = {start:['on service startup', 'при запуске службы'], uevent:['USB event', 'событие USB'],
     'rescan request':['rescan', 'повторный поиск модемов'], returned:['disconnected and reconnected', 'отключался и подключился снова']};
 const NET_WHY = {ok:['full internet access', 'полный доступ в интернет'], limited:['whitelist only', 'только белый список'], down:['no internet', 'интернета нет']};
@@ -348,8 +351,7 @@ function stateWord(value) {
     return W(STATE_WORDS[value]) || T('no data', 'нет данных');	// a new engine word must not reach Telegram raw
 }
 // the engine's quota.state (UBUS-API: none | ok | warn | exceeded)
-// after the numbers, of «Лимит трафика» (masculine): «1,0 МБ из 4,0 ГБ · в норме» (the owner 2026-10-28: «в пределах ужасно
-// звучит» for Russian)
+// after the numbers, of «Лимит трафика»: «1,0 МБ из 4,0 ГБ · в норме» (the owner 2026-10-28: «в пределах ужасно звучит»)
 const QUOTA_WORDS = {none:['not set', 'не задан'], ok:['OK', 'в норме'], warn:['near cap', 'почти исчерпан'],
     exceeded:['cap reached', 'исчерпан']};
 function quotaWord(value) {
@@ -359,17 +361,15 @@ function quotaWord(value) {
 const ROLE_WORDS = {carrying:['Primary uplink', 'Основной канал'], backup_ready:['Backup uplink (ready)', 'Резервный канал, готов'],
     backup_not_ready:['Backup channel, not ready', 'Резервный канал, не готов'],
     backup_limited:['Backup channel, limited access', 'Резервный канал, только белый список'],
-    no_internet:['No internet access', 'Нет доступа в интернет'], limited:['Whitelist only', 'Ограниченный доступ (белый список)'],
-    checking:['Checking connectivity', 'Проверка связи'], down:['Not connected', 'Не подключён']};
+    no_internet:['No internet access', 'Нет доступа в интернет'], limited:['Whitelist only', 'Ограниченный доступ (белые списки)'],
+    checking:['Checking connectivity', 'Проверка связи'], down:['Not connected', 'Не подключён'], standby:['Standing by', 'В резерве, без проверки']};
 function roleWord(value) {
     return W(ROLE_WORDS[value]) || T('Internet uplink', 'Канал доступа в интернет');
 }
 
 // ucode as pinned by OpenWrt 24.10 and 25.12 does not parse `export function` declarations
-// A modem ModemManager does not run (the engine's own AT port, QModem, a HiLink's or ZTE's web): its signal, operator and
-// network from the engine's last reading (metrics, kept), as LuCI's cards show them (common.js atAsMm; the owner,
-// 2026-11-15: «почему не видно уровень приема в ТГ» for the FM350, the HiLink, the E3372). Only what ModemManager did not
-// give is filled; the same closed fields as modem(): levels in range, the network's code digits only.
+// A modem ModemManager does not run (AT port, QModem, a router's web): signal, operator and network from the engine's last
+// reading, as LuCI's cards (2026-11-15); only what ModemManager did not give, levels in range, code digits only.
 const AT_TECH = {lte:['lte'], 'nr-nsa':['lte', '5gnr'], nr:['5gnr'], 'nr-sa':['5gnr'], umts:['umts'], hspa:['hspa'],
                  gsm:['gsm'], edge:['edge']};
 function reading(safe, m) {

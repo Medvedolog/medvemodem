@@ -102,6 +102,7 @@ return view.extend({
 		o.depends('enabled', '1');
 		o.description = _('Frequent modem and uplink flaps are grouped to prevent alert spam.');
 		[['backup', _('Backup modem alerts'), _('When off, backup modem events are suppressed while another uplink provides internet.')],
+		 ['whitelist', _('Whitelists on backup channels'), _('Alerts when an operator whitelist starts or ends on a backup channel, using the same delay as SMS alerts (MedveModem → Whitelists).')],
 		 ['services', _('ModemManager and QModem restarts'), null],
 		 ['kernel', _('Router hardware faults: USB controller, power, hangs'), null],
 		 ['quota', _('Data caps'), null],

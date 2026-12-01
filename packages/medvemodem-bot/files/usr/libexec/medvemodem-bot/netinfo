@@ -2,9 +2,10 @@
 # What the bot's «🌍 Сеть» page shows (the owner, 2026-10-28):
 #   netinfo addr                the default route's device and source address, every device's IPv4
 #   netinfo public <dev|->...   the public IPv4 seen through each device ('-': the default route)
-#   netinfo tunnel              podkop, podkop-plus, forkop, netshift: installed, version, enabled, running;
+#   netinfo tunnel [local]      podkop, podkop-plus, forkop, netshift: installed, version, enabled, running;
 #                               whether the router's DNS goes through its sing-box (FakeIP) and the tunnel's exit address;
-#                               podkop 0.8 (sing-box inside it) answers by its own checks, «builtin»
+#                               podkop 0.8 (sing-box inside it) answers by its own checks, «builtin»; local: no
+#                               request outside (the engine's fresh look at the tunnel stands for it)
 # One JSON object on stdout. Read only: nothing is configured, started or stopped.
 # The public addresses come from api.ipify.org, then icanhazip.com, then ifconfig.me,
 # the tunnel's checks from podkop's own (fakeip.podkop.fyi, ip.podkop.fyi: podkop routes them through its outbound).
@@ -122,7 +123,7 @@ tunnel)
 	fi
 	sb=false; running sing-box && sb=true
 	printf '],"sing_box":%s' "$sb"
-	if [ "$sep" ] && command -v curl >/dev/null 2>&1; then
+	if [ "$sep" ] && [ "$2" != local ] && command -v curl >/dev/null 2>&1; then
 		f=$(curl -4 -s --connect-timeout 4 --max-time 6 "$PODKOP_CHECK" 2>/dev/null)
 		case "$f" in *'"fakeip":true'*|*'"fakeip": true'*) printf ',"fakeip":true' ;;
 			*'"fakeip"'*) printf ',"fakeip":false' ;; esac

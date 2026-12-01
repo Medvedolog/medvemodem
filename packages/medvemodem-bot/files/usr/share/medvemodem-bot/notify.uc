@@ -51,12 +51,35 @@ function incidentMessage(action, kind, id, count, level) {
     let critical = !quiet && action != 'recovery' && (kind == 'reach' || kind == 'engine') && (!id || id == '-');
     if (text) enqueue(text, action == 'recovery' ? 'info' : 'warning', quiet ? {silent:true} : critical ? {critical:true} : null);
 }
-function report(kind, id, previous, current) {
+// r33: the engine's watch after an eSIM profile or a SIM slot change ("sim-watch", its closed list: a state and a generation);
+// the way back stays on the modem page, the bot never switches
+const SIMWATCH = {online:['After the SIM change the modem is online%s.', 'После смены SIM модем в сети%s, интернет есть.'],
+    'no-data-2G':['After the SIM change the modem found only 2G and has no internet: the profile or the SIM may have no data service, or there is no 4G here.',
+                  'После смены SIM модем подключился только к 2G, интернета нет. Возможно, на SIM-карте или в профиле не подключена передача данных либо здесь нет покрытия 4G.'],
+    'no-data':['After the SIM change the modem is registered%s but has no internet: the profile or the SIM may have no data service, or the APN is wrong.',
+               'После смены SIM модем зарегистрирован в сети%s, но интернета нет. Возможно, на SIM-карте или в профиле не подключена передача данных либо указана неверная точка доступа (APN).'],
+    denied:['After the SIM change the network refused the registration: the profile or the SIM may be blocked or not activated.',
+            'После смены SIM сеть отказала в регистрации — возможно, SIM-карта или профиль заблокированы либо не активированы.'],
+    'no-sim':['After the SIM change the modem does not see a SIM: the slot may be empty or the eSIM has no active profile.',
+              'После смены SIM модем не видит SIM-карту — возможно, слот пуст или на eSIM нет активного профиля.'],
+    searching:['After the SIM change the modem has not found a network in 3 minutes.', 'После смены SIM модем за 3 минуты не нашёл сеть.'],
+    unknown:['After the SIM change the modem\'s state after 3 minutes is unknown.', 'После смены SIM за 3 минуты не удалось определить состояние модема.']};
+function simwatchText(detail) {
+    let m = match(type(detail) == 'string' ? detail : '', /^(online|no-data|denied|searching|no-sim|unknown)( (2G|3G|LTE|5G))?$/);
+    if (!m) return null;
+    let w = SIMWATCH[m[1] == 'no-data' && m[3] == '2G' ? 'no-data-2G' : m[1]], tech = m[3] ? ' (' + m[3] + ')' : '';
+    let text = sprintf(lang.T(w[0], w[1]), tech);
+    return m[1] == 'online' ? text : text + lang.T(' The previous profile or slot can be restored on the modem page under the “SIM” tab.',
+                                                   ' Вернуть прежний профиль или слот можно на странице модема во вкладке «SIM».');
+}
+function report(kind, id, previous, current, why) {
     if (!state.baseline || live.notices.enabled != '1' || live.mode == 'off') return;
     // the first 2 min after the engine (re)started: every modem comes up again, one summary says it (plan step 3)
     // the restart's quiet holds the messages, not the accounting (audit r101 R01): an outage that begins in it and goes on
     // is told when it ends
     let quietNow = time() < state.quietUntil;
+    // a backup's whitelist is told by its own notice (wlbackup, after the SMS alerts' minutes), not as a reach episode too
+    if (kind == 'reach' && id && id != '-' && current == 'limited' && isBackup(id)) current = 'unknown';
     if (kind == 'present' || kind == 'session' || kind == 'reach' || kind == 'engine') {
         updateEpisode(state.episodes, id || '-', kind, previous, current, time(), live.mode, quietNow ? () => null : incidentMessage);
         return;
@@ -66,6 +89,19 @@ function report(kind, id, previous, current) {
         enqueue(ui.wlmodeText(current), 'warning', null);
         return;
     }
+    // a backup channel under a whitelist, told as the SMS alerts are (the owner, 2026-11-27); quietly: the internet works
+    if (kind == 'wlbackup') {
+        if (quietNow || live.mode == 'critical' || !noticeOn('whitelist')) return;
+        enqueue(ui.backupWlText(current, !!(id && state.deviceSafe[id])), current.on ? 'warning' : 'info', {silent:true});
+        return;
+    }
+    // after a SIM change the admin made: told even in the restart's quiet, quietly when the modem is online
+    if (kind == 'simwatch') {
+        let msg = live.mode == 'critical' ? null : simwatchText(current), name = id && state.deviceSafe[id] ? state.deviceSafe[id].name : null;
+        let ok = match(current, /^online/) != null;
+        if (msg) enqueue(name ? msg + ' · ' + name : msg, ok ? 'info' : 'warning', ok ? {silent:true} : null);
+        return;
+    }
     if (quietNow && kind == 'failover') return;
     // critical: the internet as a whole and a used-up quota only (plan step 7; audit r101 R02)
     if (live.mode == 'critical' && kind == 'failover') return;
@@ -73,7 +109,7 @@ function report(kind, id, previous, current) {
     if (kind == 'quota' && !noticeOn('quota')) return;
     if (kind == 'quota') msg = current == 'warn' ? lang.T('Data cap warning', 'Лимит трафика: предупреждение') :
                                current == 'exceeded' ? lang.T('Data cap reached', 'Лимит трафика исчерпан') : null;
-    if (kind == 'failover') msg = ui.failoverText(previous, current);
+    if (kind == 'failover') msg = ui.failoverText(previous, current, why);
     if (!msg) return;
     if (live.mode == 'critical' && kind == 'quota' && current != 'exceeded') return;
     let fingerprint = opaque(key, kind + ':' + (id || '-') + ':' + current);

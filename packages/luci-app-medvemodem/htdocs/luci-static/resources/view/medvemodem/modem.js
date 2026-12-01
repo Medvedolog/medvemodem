@@ -24,6 +24,78 @@ function dialWords(x) {
 		(steps.length ? '. ' + _('Steps: %s').format(steps.join(' → ')) : '');
 }
 var CSS_VERSION = mm.VERSION, cutsOf = mm.cutsOf, zoneOf = mm.zoneOf, fillOf = mm.fillOf, sinrOf = mm.sinrOf, TECH_WORDS = mm.TECH_WORDS, text = mm.text, failText = mm.failText, duration = mm.duration, bytes = mm.bytes, techWords = mm.techWords, signalIcon = mm.signalIcon, opBadge = mm.opBadge, level = mm.level, CHEV = mm.CHEV, chev = mm.chev, pageHead = mm.pageHead, barsNode = mm.barsNode, setBars = mm.setBars, TONE_PILL = mm.TONE_PILL, secOpen = mm.secOpen, secRemember = mm.secRemember, num = mm.num, LANG = mm.LANG, secret = mm.secret, privacy = mm.privacy, ncRows = mm.ncRows, ncSummary = mm.ncSummary, ncTable = mm.ncTable, NC_ERROR = mm.NC_ERROR, dnsRows = mm.dnsRows, dnsSummary = mm.dnsSummary, dnsTable = mm.dnsTable, CHAIN_LINKS = mm.CHAIN_LINKS, CHAIN_WHY = mm.CHAIN_WHY, dnsDetail = mm.dnsDetail, cacheGet = mm.cacheGet, cacheSet = mm.cacheSet, knownLess = mm.knownLess, bannerShow = mm.bannerShow;
+/* the cards of a tab in the operator's order, kept in this browser per tab for every modem (the owner, 2026-11-24: «передвигать
+ * вверх вниз и запоминать в браузере»). A tab's top-level card, or a row of two (mm-grid2), moves as one; what is not a card
+ * (notes, banners) keeps its place. A card the saved order does not name (a new version's) stays after the card it follows
+ * by default. */
+function orderKey(n) {
+	if (n.mmKey) return n.mmKey;
+	if (!n.classList || !n.classList.contains('mm-grid2')) return null;
+	var ks = Array.prototype.filter.call(n.children, function(c) { return c.mmKey; }).map(function(c) { return c.mmKey; });
+	return ks.length ? ks.join('+') : null;
+}
+function orderSaved(name) {
+	try { var v = JSON.parse(localStorage.getItem('mm:order:' + name) || 'null'); return Array.isArray(v) ? v : null; } catch (e) { return null; }
+}
+function orderMerge(dflt, saved) {
+	if (!saved) return dflt.slice();
+	var out = saved.filter(function(k, i) { return dflt.indexOf(k) >= 0 && saved.indexOf(k) === i; });
+	dflt.forEach(function(k, i) {
+		if (out.indexOf(k) >= 0) return;
+		var at = 0;
+		for (var j = i - 1; j >= 0; j--) { var p = out.indexOf(dflt[j]); if (p >= 0) { at = p + 1; break; } }
+		out.splice(at, 0, k);
+	});
+	return out;
+}
+function orderPanel(name, panel) {
+	var kids = Array.prototype.slice.call(panel.children), items = {}, slots = [], dflt = [];
+	kids.forEach(function(n, i) { var k = orderKey(n); if (k && !items[k]) { items[k] = n; slots.push(i); dflt.push(k); } });
+	if (dflt.length < 2) return;
+	var place = function(order) {
+		var seq = kids.slice();
+		order.forEach(function(k, i) { seq[slots[i]] = items[k]; });
+		seq.forEach(function(n) { panel.appendChild(n); });
+		panel.appendChild(bar);
+	};
+	var current = function() { return Array.prototype.map.call(panel.children, orderKey).filter(function(k) { return k && items[k]; }); };
+	var shown = function(n) { return !n.hidden && (!n.mmKey ? Array.prototype.some.call(n.children, function(c) { return c.mmKey && !c.hidden; }) : true); };
+	var save = function(order) {
+		try { if (order.join('|') === dflt.join('|')) localStorage.removeItem('mm:order:' + name); else localStorage.setItem('mm:order:' + name, JSON.stringify(order)); }
+		catch (e) { /* no storage: the order holds for this view */ }
+		reset.hidden = order.join('|') === dflt.join('|');
+	};
+	var move = function(k, by) {
+		var order = current(), i = order.indexOf(k), j = i + by;
+		while (j >= 0 && j < order.length && !shown(items[order[j]])) j += by;	/* a hidden card is passed over */
+		if (i < 0 || j < 0 || j >= order.length) return;
+		order.splice(i, 1); order.splice(j, 0, k);
+		place(order); save(order);
+	};
+	Object.keys(items).forEach(function(k) {
+		var n = items[k], secs = n.mmKey ? [n] : Array.prototype.filter.call(n.children, function(c) { return c.mmKey; });
+		secs.forEach(function(sec) {
+			var row = sec.querySelector('.mm-sec-h > .mm-row');
+			if (!row) return;
+			row.insertBefore(E('span', { 'class': 'mm-row mm-move' }, [
+				E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-move-up', title: _('Move up: %s').format(sec.mmTitle),
+					'aria-label': _('Move up: %s').format(sec.mmTitle), click: function(ev) { ev.stopPropagation(); move(k, -1); } }, '↑'),
+				E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-move-down', title: _('Move down: %s').format(sec.mmTitle),
+					'aria-label': _('Move down: %s').format(sec.mmTitle), click: function(ev) { ev.stopPropagation(); move(k, 1); } }, '↓')]), row.firstChild);
+		});
+	});
+	var edit = E('button', { type: 'button', 'class': 'mm-link mm-order-edit', 'aria-pressed': 'false', click: function() {
+		var on = !panel.classList.contains('mm-ordering');
+		panel.classList.toggle('mm-ordering', on);
+		edit.setAttribute('aria-pressed', String(on));
+		edit.textContent = on ? _('Finish ordering') : _('Change the order');
+	} }, _('Change the order'));
+	var reset = E('button', { type: 'button', 'class': 'mm-link mm-order-reset', hidden: '', click: function() { place(dflt); save(dflt); } }, _('Restore the order'));
+	var bar = E('p', { 'class': 'mm-row mm-faint mm-order-bar' }, [edit, reset]);
+	var order = orderMerge(dflt, orderSaved(name));
+	place(order);
+	reset.hidden = order.join('|') === dflt.join('|');
+}
 var smsLinked = mm.smsLinked, smsCode = mm.smsCode, copyText = mm.copyText, smsMatches = mm.smsMatches, smsOperator = mm.smsOperator;
 
 var getDevice = rpc.declare({ object: 'medvemodem', method: 'device', params: ['id'], reject: true });
@@ -32,6 +104,10 @@ var recover = rpc.declare({ object: 'medvemodem', method: 'recover', params: ['i
 /* the last resort by hand (the owner, 2026-11-09): the USB controller restarted, or a board's power line off and on */
 var usbRescue = rpc.declare({ object: 'medvemodem', method: 'usb_rescue', params: ['id'], reject: true });
 var usbRescueRun = rpc.declare({ object: 'medvemodem', method: 'usb_rescue_run', params: ['id', 'what', 'gpio', 'confirm'], reject: true });
+/* the paused modems a controller restart or a power cut takes down too: said, not refused (the owner, 2026-11-23) */
+function pausedWarn(names) {
+	return _('Modems whose management is paused will switch off too: %s. They stay paused. If something is being done with them now (a firmware update, another program), wait until it ends.').format(names.map(function(n) { return words(n) || n; }).join(', '));
+}
 var readRadio = rpc.declare({ object: 'medvemodem', method: 'radio', params: ['id', 'refresh'], reject: true });
 var setRadio = rpc.declare({ object: 'medvemodem', method: 'radio_set', params: ['id', 'modes', 'bands', 'wait_s', 'cell_lock'], reject: true });
 var confirmRadio = rpc.declare({ object: 'medvemodem', method: 'radio_confirm', params: ['id', 'action'], reject: true });
@@ -56,6 +132,14 @@ var modeswitchFix = rpc.declare({ object: 'medvemodem', method: 'modeswitch_fix'
 var modeswitchRun = rpc.declare({ object: 'medvemodem', method: 'modeswitch_run', params: ['id'], reject: true });
 var fccUnlock = rpc.declare({ object: 'medvemodem', method: 'fcc_unlock', params: ['id', 'enable'], reject: true });
 var freezeModem = rpc.declare({ object: 'medvemodem', method: 'freeze', params: ['id', 'on', 'who'], reject: true });
+/* the main page's card actions here too (the owner, 2026-11-23: «в карточку модема зашёл внутрь по кнопке Ещё — надо всё то же
+ * иметь, что и на главной странице. Действия») */
+var listDevices = rpc.declare({ object: 'medvemodem', method: 'devices', params: ['absent'], reject: true });
+var getUplinkState = rpc.declare({ object: 'medvemodem', method: 'uplink', reject: true });
+var setPriorityOrder = rpc.declare({ object: 'medvemodem', method: 'priority', params: ['order', 'set'], reject: true });
+var pinModem = rpc.declare({ object: 'medvemodem', method: 'pin', params: ['id', 'pin', 'who'], reject: true });
+/* «Забыть сохранённый для этого порта модем» (the owner, 2026-11-23) */
+var forgetModem = rpc.declare({ object: 'medvemodem', method: 'forget', params: ['id', 'confirm'], reject: true });
 var webOpen = rpc.declare({ object: 'medvemodem', method: 'web_open', params: ['id'], reject: true });
 var webInfo = rpc.declare({ object: 'medvemodem', method: 'web_info', params: ['id'], reject: true });
 var webDo = rpc.declare({ object: 'medvemodem', method: 'web_do', params: ['id', 'op', 'mode', 'lte_band'], reject: true });
@@ -74,6 +158,12 @@ function atRisk(cmd, preset) {
 	String(cmd || '').toUpperCase().replace(/^\s*AT/, '').split(';').forEach(function(p) {
 		p = p.trim().replace(/^AT/, '');
 		if (!p) return;
+		/* the SIM slot switch: the link drops and the choice stays in the modem (the owner, 2026-11-25) */
+		if (/^[+^]SWITCH_SLOT=\d|^\+CEISWITCHSIM=\d/.test(p)) {
+			r.risk = 'persistent';
+			['drops_connection', 'writes_nvram'].forEach(function(e) { if (r.effects.indexOf(e) < 0) r.effects.push(e); });
+			return;
+		}
 		if (/^\+CFUN=[04](,|$)|^\+COPS=2$|^\+CGATT=0$|^\+CGACT=0(,|$)/.test(p)) {
 			if (r.risk === 'read_only') r.risk = 'disruptive';
 			if (r.effects.indexOf('drops_connection') < 0) r.effects.push('drops_connection');
@@ -97,13 +187,18 @@ var smsDelete = rpc.declare({ object: 'medvemodem', method: 'sms_delete', params
 var smsStorage = rpc.declare({ object: 'medvemodem', method: 'sms_storage', params: ['id'], reject: true });
 var smsClear = rpc.declare({ object: 'medvemodem', method: 'sms_clear', params: ['id'], reject: true });
 var smsCenter = rpc.declare({ object: 'medvemodem', method: 'sms_center', params: ['id', 'number'], reject: true });
-var ussdStart = rpc.declare({ object: 'medvemodem', method: 'ussd_start', params: ['id', 'code'], reject: true });
+var ussdStart = rpc.declare({ object: 'medvemodem', method: 'ussd_start', params: ['id', 'code', 'force'], reject: true });
 var ussdRespond = rpc.declare({ object: 'medvemodem', method: 'ussd_respond', params: ['id', 'reply'], reject: true });
 var ussdCancel = rpc.declare({ object: 'medvemodem', method: 'ussd_cancel', params: ['id'], reject: true });
 var ussdStatus = rpc.declare({ object: 'medvemodem', method: 'ussd_status', params: ['id'], reject: true });
 /* the SIM's PIN, or its PUK and a new PIN: sent through ModemManager, never kept by the engine */
 var simUnlock = rpc.declare({ object: 'medvemodem', method: 'sim_unlock', params: ['id', 'pin', 'confirm'], reject: true });
 var simSlot = rpc.declare({ object: 'medvemodem', method: 'sim_slot', params: ['id', 'slot'], reject: true });
+/* r30: the slots of a modem MedveModem holds, by its vendor's AT command (mgr_simslot.c) */
+var simSlots = rpc.declare({ object: 'medvemodem', method: 'sim_slots', params: ['id', 'refresh'], reject: true });
+var simWatch = rpc.declare({ object: 'medvemodem', method: 'sim_watch', params: ['id'], reject: true });
+/* the latest SIM-change watch of each modem, across loads of this view (LuCI evaluates it again): an older look stops */
+var simWatchGen = window.mmSimWatchGen || (window.mmSimWatchGen = {});
 /* «Перерегистрация в сети» (the owner, 2026-11-06): ModemManager's register-home, or AT+COPS=2/0 over the engine's port */
 var reregister = rpc.declare({ object: 'medvemodem', method: 'reregister', params: ['id'], reject: true });
 /* the SIM's forbidden networks (EF_FPLMN), read or cleared over the engine's AT port (the owner, 2026-11-06) */
@@ -541,10 +636,17 @@ var STABILITY = { stable: _('Stable'), degraded: _('Failures recorded'), flappin
 var REC_STATE = { idle: _('Not running'), running: _('A step is running'), cooldown: _('A pause after an error'), manual_required: _('A check by hand is needed') };
 /* the engine's reasons (recovery.c) stay English in logs and the CLI; the page says them in Russian */
 var WHY = [
+	/* r33, the owner's T77 page (2026-11-30): the engine's words shown in English */
+	[/netifd reports the interface down/, _('the network interface is down')],
+	[/ModemManager is running but has not taken this modem/, _('ModemManager has not claimed the modem yet; MedveModem is waiting so the modem does not end up with two managers')],
+	/* r33: a modem whose AT is fragile (profile radio.at_fragile) */
+	[/AT is fragile: it is read once its connection is set up/, _('this modem is sensitive to AT commands: its signal and settings are read once the connection is set up')],
+	[/takes one AT job at a time/, _('the modem takes one AT request at a time: try again in a few seconds')],
 	/* netifd's NO_DEVICE: its interface has no device in its settings, or not the one the modem has now; the modem itself
 	 * may well be on the USB (the owner, 2026-11-19: «не надо писать no device если на порту он есть») */
 	[/netifd: NO_DEVICE/, _('the network interface is not linked to the modem (its device setting does not match the modem)')],
 	[/does not answer USSD/, _('the modem\'s firmware does not answer USSD')],
+	[/cost this modem its registration/, _('the last USSD on LTE cost this modem its network registration (the network refused its switch to 3G)')],
 	/* r94: the cell lock, the FM350's GTACT and a HiLink's SMS through its web */
 	[/cell lock could not be read/, _('this modem\'s cell lock could not be read')],
 	[/a technology this modem cannot lock/, _('this modem cannot lock a cell of this kind')],
@@ -554,6 +656,15 @@ var WHY = [
 	[/the modem does not offer this combination/, _('the modem does not support this combination of technologies')],
 	[/did not answer AT\+GTACT/, _('the modem did not answer AT+GTACT?')],
 	[/the modem has no SIM card/, _('there is no SIM card in the modem')],
+	/* r30: the SIM slot of a modem MedveModem holds (mgr_simslot.c) */
+	[/firmware refused the switch/, _('modem firmware rejected the request')],
+	[/did not confirm the new slot/, _('the modem did not confirm the new slot')],
+	[/stayed on the other slot/, _('the modem stayed on the previous slot')],
+	[/answered ERROR to the slot query/, _('the modem does not report its active slot')],
+	[/the answer did not name the slot/, _('modem response does not include a slot number')],
+	[/this slot is in use already/, _('this slot is already in use')],
+	[/a SIM slot operation of this modem is running/, _('slot switch is already in progress')],
+	[/names no SIM slot command/, _('MedveModem does not support SIM slot switching on this modem')],
 	/* the last resort (mgr_usbrescue.c, r180) */
 	[/the router's own storage \((\S+) on/, _('the router\'s own storage (%s) is on this controller: restarting it would take the system down')],
 	[/a mounted disk \((\S+) on (\S+)\)/, _('a disk is mounted from USB (%s): unmount it first, or its data may be lost')],
@@ -587,6 +698,9 @@ var WHY = [
 	[/has not left the USB bus and come back/, _('the modem has not come up on USB yet')],
 	[/QModem has a section for this modem again \(([^)]*)\); its dial may run/, _('QModem has created a section for this modem again (%s) and may connect it itself: MedveModem manages the modem, better delete QModem\'s section in QModem')],
 	[/QModem has a section for this modem again \(([^)]*)\)/, _('QModem has created a section for this modem again (%s); MedveModem manages the modem, QModem\'s section does not get in the way')],
+	/* a modem moved from ModemManager to MedveModem: ModemManager holds it until the engine lets it go (the owner's T77W968,
+	 * 2026-11-27: the engine's English shown under a Russian title) */
+	[/ModemManager took a modem configured for native netifd/, _('ModemManager is still holding the control port of a modem now managed by MedveModem. This usually resolves within a minute as MedveModem takes over.')],
 	[/QModem owns this modem/, _('QModem manages the modem; use QModem\'s tools')],
 	[/frozen by the operator/, _('the modem management is paused: resume it first')],
 	[/QModem still has a section for this modem/, _('the modem is set up in QModem (not MedveModem): delete it there or choose “QModem”')],
@@ -633,7 +747,7 @@ var WHY = [
 	[/a USSD request is running/, _('a USSD request is already running')],
 	[/the AT port belongs to ModemManager/, _('this modem\'s AT port is ModemManager\'s; the console is unavailable (through ModemManager: mmcli)')],
 	[/QModem owns this modem's AT ports/, _('QModem manages the modem\'s AT ports')],
-	[/no AT port is known/, _('the modem\'s AT port is not known: “Diagnostics” → “AT port” → “Find the AT port” (the “Detailed” level)')],
+	[/no AT port is known/, _('modem AT port is unknown: Settings → AT port → “Find the AT port” (Detailed view)')],
 	[/^identity writes are never sent/, _('identifiers (IMEI and so on) are never written')],
 	[/^modem restarts belong to the recovery ladder/, _('a modem restart only as a recovery step on the “Diagnostics” tab')],
 	[/^composition changes run only as a validated recipe/, _('a USB composition change only by a tested recipe, not from the console')],
@@ -651,6 +765,8 @@ var WHY = [
 	[/^the SIM asks for neither/, _('the SIM card asks for neither the PIN nor the PUK any more')],
 	[/^the SIM is unlocked through ModemManager/, _('the SIM card is unlocked through ModemManager, and it does not manage this modem')],
 	[/^ModemManager reports no SIM/, _('ModemManager does not see the SIM card in the modem')],
+	[/^no SIM card in the modem: a reset brings none/, _('No SIM card in the modem — a reset will not help')],
+	[/^the modem reports no SIM card$/, _('the modem reports no SIM card')],
 	[/^an unlock of this SIM is running/, _('an unlock of this SIM card is already running')],
 	[/^too many unlocks are running/, _('too many unlocks are running')],
 	[/^cannot start mmcli/, _('mmcli could not be started')],
@@ -658,7 +774,7 @@ var WHY = [
 	[/IncorrectPassword|Incorrect password/, _('wrong code')],
 	/* why a session cannot be set up (netcfg.c): what to do, not the engine's words (an FM350 tester, r135) */
 	[/backend native: the modem has no network device/, _('MedveModem cannot connect the modem itself: the modem has no network interface, its network driver is not loaded. Install it in “Drivers and services” on the “Diagnostics” tab (an FM350 needs kmod-usb-net-rndis), then choose “Automatically”.')],
-	[/backend native: the modem's AT port is not known yet/, _('MedveModem cannot connect the modem itself yet: its AT port is not found. Wait a minute or press “Find the AT port” on the “Diagnostics” tab.')],
+	[/backend native: the modem's AT port is not known yet/, _('MedveModem cannot connect this modem yet: AT port not found. Wait a minute or click “Find the AT port” in Settings → AT port (Detailed view).')],
 	[/backend native: no QMI\/MBIM control port and no AT dial recipe/, _('MedveModem cannot connect this modem itself: it has no QMI/MBIM control port and its profile has no AT dial. Choose “Automatically”.')],
 	/* netifd's protocol handler gave up (session.reason): ModemManager's failure in words (an LN960 without its SIM, r135) */
 	[/gave up; netifd: MM_FAILED_REASON_SIM_MISSING/, _('ModemManager does not see a SIM card in the modem; the connection waits for one')],
@@ -760,7 +876,7 @@ var OWNERS = { modemmanager: 'ModemManager', 'netifd-qmi': 'MedveModem · QMI', 
 
 /* the hash: #<device_id>, or #svc:<device_id> from a tile's «Исправить» (opens «Сервис») */
 function deviceId() {
-	try { return decodeURIComponent(String(location.hash || '').replace(/^#/, '').replace(/^(svc|sms|radio|set|rescue):/, '')); } catch (e) { return ''; }
+	try { return decodeURIComponent(String(location.hash || '').replace(/^#/, '').replace(/^(svc|sms|radio|set|sim|rescue):/, '')); } catch (e) { return ''; }
 }
 function wantsService() { return /^#(svc|rescue):/.test(String(location.hash || '')); }
 /* the dashboard's «крайние меры» (#rescue:<id>; the owner, 2026-11-09: «иногда оправдано направить пользователя») */
@@ -771,6 +887,8 @@ function wantsSms() { return /^#sms:/.test(String(location.hash || '')); }
 function wantsRadio() { return /^#radio:/.test(String(location.hash || '')); }
 /* the modem's own settings (#set:<id>; UX audit 2026-10-17) */
 function wantsSettings() { return /^#set:/.test(String(location.hash || '')); }
+/* r33: the SIM tab (#sim:<id>) */
+function wantsSim() { return /^#sim:/.test(String(location.hash || '')); }
 /* one scale for words, bar fill and colour (one scale everywhere): four zones, quarter by quarter */
 /* the cuts and the fill come from the shared scale (common.js, per technology); here the words */
 var SCALES = {
@@ -999,7 +1117,7 @@ var SEC_CLOSED = { events: 1, stab: 1, neigh: 1, ant: 1, rset: 1, netcheck: 1, r
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r14';
+var VIEW_VERSION = '0.16.0-alpha1-r33';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -1062,11 +1180,12 @@ return view.extend({
 		var strip = E('div', { 'class': 'mm-tabs', role: 'tablist' });
 		/* «Настройки» gathers what was spread over four tabs (UX audit 2026-10-17); built after «Сеть и сигнал», whose band card it takes */
 		var panels = [['overview', _('Overview'), this.overview()], ['radio', _('Network and signal'), this.radio()], ['sms', 'SMS', this.smsTab()],
-			['esim', 'eSIM', [this.esimCard()]], ['settings', _('Settings'), this.settingsTab()], ['at', 'AT', this.atTab()], ['service', _('Diagnostics'), this.service()]].map(function(t) {
+			['sim', 'SIM', this.simTab()], ['settings', _('Settings'), this.settingsTab()], ['at', 'AT', this.atTab()], ['service', _('Diagnostics'), this.service()]].map(function(t) {
 			var panel = E('section', { 'class': 'mm-section mm-panel', role: 'tabpanel', id: 'mm-tab-' + t[0] }, t[2]);
 			var tab = E('button', { type: 'button', role: 'tab', 'class': 'mm-tab', 'aria-controls': 'mm-tab-' + t[0],
 				click: function() { self.show(t[0]); } }, t[1]);
 			self.tabs[t[0]] = { tab: tab, panel: panel };
+			orderPanel(t[0], panel);
 			strip.appendChild(tab);
 			return panel;
 		});
@@ -1084,7 +1203,7 @@ return view.extend({
 			this.tabsWrap = E('div', { 'class': 'mm-tabs-wrap' }, strip)
 		].concat(panels));
 		this.radioNote = this.root.querySelector('[data-ref="r_note"]');
-		this.show(wantsService() ? 'service' : wantsSms() ? 'sms' : wantsRadio() ? 'radio' : wantsSettings() ? 'settings' : 'overview');
+		this.show(wantsService() ? 'service' : wantsSms() ? 'sms' : wantsRadio() ? 'radio' : wantsSettings() ? 'settings' : wantsSim() ? 'sim' : 'overview');
 		text(this.hero.title, this.id ? _('Modem') : _('No modem chosen'));
 		this.pollFn = this.update.bind(this);
 		poll.add(this.pollFn, 5);
@@ -1919,17 +2038,22 @@ return view.extend({
 	},
 
 	/* USSD: start answers at once, the result is polled (U2); a menu waits for the operator's reply */
-	ussd: function(what) {
+	ussd: function(what, force) {
 		var self = this, s = this.smsUi, call;
 		if (what === 'start') {
 			var code = s.ussdCode.value.trim();
 			if (!/^[0-9*#+]{2,32}$/.test(code)) { this.say(_('USSD code: digits, “*”, “#” and “+”, for example *100#.')); return Promise.resolve(); }
 			/* a model whose USSD on LTE falls back to 3G and can drop the data session (bench 2026-10-16, the T99): asked first */
 			var d = this.data || {}, tech = String((d.modemmanager || {}).access_tech || '');
-			if ((((d.profile || {}).radio || {}).ussd_cs_fallback) && /lte|5gnr/i.test(tech) &&
+			if (!force && (((d.profile || {}).radio || {}).ussd_cs_fallback) && /lte|5gnr/i.test(tech) &&
 				!window.confirm(_('Sending USSD over LTE switches this modem to 3G temporarily. Internet access may drop during the request and will recover automatically afterward. Send %s?').format(code)))
 				return Promise.resolve();
-			call = ussdStart(this.id, code);
+			/* r33: any other modem on LTE/5G may fall back to 3G too; some networks then refuse the SIM (the owner's Tele2 modem,
+			 * 2026-11-30) */
+			else if (!force && !(((d.profile || {}).radio || {}).ussd_cs_fallback) && /lte|5gnr/i.test(tech) &&
+				!window.confirm(_('On LTE the modem may switch to 3G for USSD, and some networks drop the connection then. Send %s?').format(code)))
+				return Promise.resolve();
+			call = force ? ussdStart(this.id, code, true) : ussdStart(this.id, code);
 		} else if (what === 'respond') {
 			var reply = s.ussdReply.value.trim();
 			if (!reply || /['"]/.test(reply)) { this.say(_('Reply: up to 64 characters, without quotes.')); return Promise.resolve(); }
@@ -1940,7 +2064,14 @@ return view.extend({
 		s.ussdGo.disabled = true;
 		return call.then(function(r) {
 			r = r || {};
-			if (r.refused) { s.ussdGo.disabled = false; self.say('USSD: ' + why(r.refused)); return; }
+			if (r.refused) {
+				s.ussdGo.disabled = false;
+				/* r33: the last USSD on LTE cost the registration: sent again only when asked */
+				if (what === 'start' && !force && /cost this modem its registration/.test(r.refused) &&
+					window.confirm(_('The last USSD on LTE cost this modem its network registration. Send it anyway?')))
+					return self.ussd('start', true);
+				self.say('USSD: ' + why(r.refused)); return;
+			}
 			if (what === 'respond') s.ussdReply.value = '';
 			self.say('');
 			s.ussdOut.hidden = false;
@@ -2014,12 +2145,30 @@ return view.extend({
 		h.check = E('button', { type: 'button', 'class': 'mm-btn mm-check-now', click: mm.busy(function() { return self.checkNow(); }) }, _('Check the connection'));
 		/* the fix by one button (the owner, 2026-10-17: an E171 with no interface stayed «Нет соединения» until «Сохранить и подключить») */
 		h.connect = E('button', { type: 'button', 'class': 'mm-btn is-primary mm-hero-connect', hidden: '', click: mm.busy(function() { return self.connectNow(); }) }, _('Connect'));
-		var menu = E('details', { 'class': 'mm-menu' }), sum = E('summary', { 'class': 'mm-btn', 'aria-label': _('Other actions') }, [_('More options') + ' ']);
+		var menu = E('details', { 'class': 'mm-menu', toggle: function() { if (menu.open) self.menuState(h); } }),
+			sum = E('summary', { 'class': 'mm-btn', 'aria-label': _('Other actions') }, [_('More options') + ' ']);
 		sum.appendChild(chev());
-		h.reconnect = E('button', { type: 'button', 'class': 'mm-btn is-quiet', click: function() { menu.removeAttribute('open'); self.run('session'); } }, _('Reconnect internet'));
+		var item = function(cls, label, fn) {
+			return E('button', { type: 'button', 'class': 'mm-btn is-quiet ' + cls, click: mm.busy(function() { menu.removeAttribute('open'); return fn(); }) }, label);
+		};
+		h.reconnect = item('mm-hero-reconnect', _('Reconnect internet'), function() { return self.run('session'); });
+		/* as on the main page's card: priority, pin, the connection, the pause, the speed (dashboard.js makeCard) */
+		h.main = item('mm-make-main', _('Set as primary modem'), function() { return self.makeMain(); });
+		h.pin = item('mm-pin', _('Pin as the only channel'), function() { return self.togglePin(h); });
+		h.pause = item('mm-pause', _('Disconnect'), function() { return self.toggleConnection(); });
+		h.freeze = item('mm-freeze', _('Pause management'), function() { return self.toggleFreeze(); });
+		/* measured where it was asked: the result and its advice in this card (the owner's r23 bench: «Измерить скорость»
+		 * opened a tab that does not exist, every card below went hidden and nothing showed) */
+		h.speed = item('mm-speed', _('Measure the speed'), function() { return self.runSpeed(); });
+		h.sp = { say: E('p', { 'class': 'mm-faint mm-sp-say', role: 'status' }), verdict: E('div', { 'class': 'mm-callout is-info mm-sp-verdict', hidden: '' }),
+			bars: E('div', { 'class': 'mm-sp-bars', 'aria-hidden': 'true' }), tips: E('ul', { 'class': 'mm-sp-tips', hidden: '' }) };
+		h.speedBox = E('div', { 'class': 'mm-hero-speed', hidden: '' }, [h.sp.verdict, h.sp.bars, h.sp.tips, h.sp.say]);
+		h.forget = item('mm-forget', _('Forget the modem saved for this port'), function() { return self.forget(); });
+		[h.main, h.pin, h.pause, h.freeze, h.speed, h.forget].forEach(function(b) { b.hidden = true; });
 		menu.appendChild(sum);
-		menu.appendChild(E('div', { 'class': 'mm-pop' }, [h.reconnect,
-			E('button', { type: 'button', 'class': 'mm-btn is-quiet', click: function() { menu.removeAttribute('open'); self.show('service'); } }, _('Recovery steps →'))]));
+		menu.appendChild(E('div', { 'class': 'mm-pop' }, [h.reconnect, h.main, h.pin, h.pause, h.freeze, h.speed,
+			E('button', { type: 'button', 'class': 'mm-btn is-quiet', click: function() { menu.removeAttribute('open'); self.show('service'); } }, _('Recovery steps →')),
+			h.forget]));
 		/* the modem's own web through the router, as on the main page's card (the owner, 2026-10-30: «ярлык ВЕБ морды на
 		 * карточке модема есть только на главной странице, при заходе в сам модем уже нет») */
 		h.web = E('a', { 'class': 'mm-web-chip mm-hero-web', target: '_blank', rel: 'noopener noreferrer', hidden: true }, _('🌐 Web'));
@@ -2048,6 +2197,7 @@ return view.extend({
 					E('dt', {}, _('Signal')), E('dd', {}, [h.bars, h.sig, h.ca])]),
 				E('dl', { 'class': 'mm-kv' }, [E('dt', {}, _('Address')), h.addr, h.uptimeDt = E('dt', {}, _('Session')), h.uptime,
 					E('dt', {}, _('Traffic')), h.traffic, E('dt', {}, _('Speed')), h.rates])]),
+			h.speedBox,
 			E('div', { 'class': 'mm-actions' }, [h.connect, h.check, menu]),
 			h.ownerTag]);
 		return h;
@@ -2105,6 +2255,10 @@ return view.extend({
 			E('option', { value: 'auto' }, _('Automatically, by the model')), E('option', { value: 'modemmanager' }, 'ModemManager'),
 			c.nativeOpt = E('option', { value: 'native' }, _('MedveModem directly (QMI, MBIM or AT)')), E('option', { value: 'qmodem' }, 'QModem')]);
 		c.adoptNote = E('div', { 'class': 'mm-callout is-info mm-note mm-adopt-note', hidden: true });
+		/* r33: a model whose AT is fragile (the DW5821e family: another modem manager drives it by ModemManager only; the owner's T77
+		 * in native QMI fell off USB, 2026-11-30): native is the operator's choice, said for what it costs */
+		c.fragileNote = E('div', { 'class': 'mm-callout is-warn mm-fragile-note', hidden: true },
+			_('On this model ModemManager is more reliable: under native QMI or MBIM it may fail to register on the network or get an address with no traffic. MedveModem then reads its signal and settings only once the connection is up.'));
 		/* the choice saved while QModem still has the modem (bench 2026-10-19: the FM350 said QModem everywhere) */
 		c.ownNote = E('div', { 'class': 'mm-callout is-warn mm-own-pending', hidden: true });
 		/* DNS servers typed by hand instead of the operator's (field request 2026-10-23): netifd's peerdns '0' and list dns */
@@ -2119,7 +2273,7 @@ return view.extend({
 		c.dnsField = E('div', { 'class': 'mm-dns-servers mm-x' }, [
 			E('label', { 'for': 'mm-dns', 'class': 'mm-field' }, [E('span', { 'class': 'mm-dim' }, _('DNS servers')), c.dns]),
 			E('label', { 'for': 'mm-dns-mode', 'class': 'mm-field' }, [E('span', { 'class': 'mm-dim' }, _('Use them')), c.dnsMode]),
-			E('p', { 'class': 'mm-faint' }, _('Under carrier whitelists, global DNS (8.8.8.8, 1.1.1.1) is blocked — use 77.88.8.8 and 77.88.8.1. Choosing "Replace carrier DNS" will break DNS resolution if those servers are unreachable.')),
+			E('p', { 'class': 'mm-faint' }, _('Under carrier whitelists, global DNS (8.8.8.8, 1.1.1.1) is blocked. These usually answer: %s; «Check DNS» in Settings → «Channel check» shows which of them answer through this modem. Choosing "Replace carrier DNS" will break DNS resolution if those servers are unreachable.').format(mm.WL_DNS)),
 			c.dnsBypassed]);
 		/* the fixed TTL of outgoing packets: a tariff for phones (field request 2026-10-13) */
 		c.ttl = E('input', { type: 'checkbox', id: 'mm-ttl', change: function() { c.dirty = true; } });
@@ -2149,7 +2303,7 @@ return view.extend({
 		return c.node = this.sec('conn', _('Connection setup'), [c.who, c.routerNote].concat(c.cellOnly, [c.dnsField,
 			E('label', { 'class': 'mm-check mm-ttl' }, [c.ttl, ' ' + _('Force TTL 64 (smartphone plan)')]), c.ttlSay,
 			E('label', { 'class': 'mm-check mm-auto-connect' }, [c.autoc, ' ' + _('Connect automatically when the modem has no interface yet')]),
-			c.ownNote, c.qmNote, c.adoptNote, c.ownerStatus, E('div', { 'class': 'mm-actions' }, [c.save, c.toggle])]));
+			c.ownNote, c.qmNote, c.fragileNote, c.adoptNote, c.ownerStatus, E('div', { 'class': 'mm-actions' }, [c.save, c.toggle])]));
 	},
 	applyConnection: function(d) {
 		var c = this.conn, k = d.connection || {}, s = k.apn_suggestion, connected = d.present === true && (d.session || {}).state === 'connected';
@@ -2180,7 +2334,11 @@ return view.extend({
 			nativeTransport && drv === 'cdc_mbim' ? _('MedveModem directly (native MBIM, without ModemManager)') :
 			_('MedveModem directly (QMI, MBIM or AT)'));
 		if (!c.dirty && document.activeElement !== c.backend) c.backend.value = k.backend || 'auto';
-		if (!nativeOk && c.backend.value === 'native' && !this.ownerSwitch && !c.nativeDenied) {
+		c.fragile = !!((p.radio || {}).at_fragile);
+		if (c.fragileNote) c.fragileNote.hidden = !(c.fragile && c.backend.value === 'native');
+		/* only with the control port known: a modem coming back on USB has none for a while, and its native choice was said
+		 * «unavailable» on the owner's T77 in QMI native (2026-11-30) */
+		if (!nativeOk && drv && c.backend.value === 'native' && !this.ownerSwitch && !c.nativeDenied) {
 			c.nativeDenied = true;
 			this.ownerStage(_('Direct management unavailable: no matching modem profile or QMI/MBIM support detected.'), 'err');
 		} else if (nativeOk) c.nativeDenied = false;
@@ -2589,8 +2747,6 @@ return view.extend({
 			this.svcIntro = E('p', { 'class': 'mm-faint mm-svc-intro', hidden: '' }, _('They change the modem\'s mode or ModemManager\'s settings on the router. Each one by a button and with a confirmation, nothing starts by itself; each says what changes and how to undo it. MedveModem does not send commands that change the mode in the modem\'s memory for good.')),
 			this.mswCard(),
 			this.stickCard(),
-			this.fccCard(),
-			this.usbCard(),
 			E('h3', { 'class': 'mm-group' }, _('Recovery')),
 			this.sec('rec', _('Link recovery'), [
 				this.dl([['rec_state', _('Current state')], ['rec_last', _('Last run')], ['rec_hold', _('Restriction')]]),
@@ -2610,8 +2766,6 @@ return view.extend({
 			E('h3', { 'class': 'mm-group' }, _('Checks and details for support')),
 			this.netcheckCard(),
 			this.speedCard(),
-			this.esimProbe(),
-			this.fplmnCard(),
 			this.mmlogCard(),
 			this.reportCard(),
 			/* the freeze last, everywhere (the owner, 2026-10-21): the rarest and the most far-reaching */
@@ -2646,6 +2800,7 @@ return view.extend({
 				E('p', {}, _('USB controller: %s').format([ctl.name, ctl.driver].filter(Boolean).join(' · '))),
 				E('p', { 'class': 'mm-rescue-others' }, others.length ? _('Will go down with the modem: %s.').format(others.join(', ')) :
 					_('Nothing else is on this controller.'))];
+			if ((v.paused || []).length && !v.blocked) kids.push(E('p', { 'class': 'mm-callout is-warn mm-rescue-paused' }, pausedWarn(v.paused)));
 			if (v.blocked) kids.push(E('p', { 'class': 'mm-callout is-warn' }, _('Not available: %s.').format(why(v.blocked))));
 			else kids.push(E('div', { 'class': 'mm-actions' }, [
 				(function(b) { b.disabled = !!v.running; return b; })(E('button', { type: 'button', 'class': 'mm-btn is-danger mm-rescue-ctl',
@@ -2655,6 +2810,7 @@ return view.extend({
 				kids.push(E('p', { 'class': 'mm-callout is-warn mm-rescue-gpio-off' }, _('The power lines are not available: %s.').format(why(v.gpio_blocked))));
 			else if ((v.gpios || []).length) {
 				kids.push(E('p', {}, _('Power lines of the board:')));
+				if ((v.gpio_paused || []).length) kids.push(E('p', { 'class': 'mm-callout is-warn mm-rescue-paused' }, pausedWarn(v.gpio_paused)));
 				v.gpios.forEach(function(g) {
 					kids.push(E('div', { 'class': 'mm-actions' }, [
 						E('button', { type: 'button', 'class': 'mm-btn mm-rescue-gpio', 'data-gpio': g.name, click: mm.busy(function() { return self.runRescue('gpio', g.name); }) },
@@ -2671,6 +2827,8 @@ return view.extend({
 		var ask = what === 'controller' ? _('Restart the USB controller %s? The modem and every other device on it drop for a few seconds.').format((v.controller || {}).name || '') +
 			(others.length ? ' ' + _('Will go down too: %s.').format(others.map(function(d) { return words(d.name) || words(d.product) || d.vidpid || d.usb; }).join(', ')) : '') :
 			_('Switch the power line “%s” off for 5 seconds? Whatever it feeds goes down with it.').format(gpio);
+		var paused = what === 'controller' ? v.paused : v.gpio_paused;
+		if ((paused || []).length) ask += ' ' + pausedWarn(paused);
 		if (!window.confirm(ask)) return Promise.resolve();
 		return usbRescueRun(this.id, what, gpio || null, v.confirm || '').then(function(res) {
 			if (res.refused) { self.say(_('Not done: %s').format(why(res.refused))); return self.loadRescue(); }
@@ -2701,21 +2859,20 @@ return view.extend({
 	},
 	esimShow: function() {
 		var has = this.hasEsim();
-		if (this.tabs && this.tabs.esim) this.tabs.esim.tab.hidden = !has;
-		if (this.esimOpenBtn) this.esimOpenBtn.hidden = !has;
+		/* r33: the eSIM card in the SIM tab, for a modem with an eSIM; the tab itself is every modem's */
+		if (this.esimNode) this.esimNode.hidden = !has;
 	},
 	/* «Диагностика», every level: a card of its own with the result that stays (the owner, 2026-11-16: «не как между карточками
 	 * зажатая исчезающая ссылка, а полноценная карточка в Диагностике с результатом проверки»); a chip found opens the tab */
 	esimProbe: function() {
 		var self = this, out = E('p', { 'class': 'mm-esim-probe-out', hidden: '' });
-		var open = this.esimOpenBtn = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-esim-open', hidden: '',
-			click: function() { self.show('esim'); } }, _('Open the eSIM tab'));
+		var open = '';	/* r33: the eSIM card is beside it on the SIM tab */
 		var btn = E('button', { type: 'button', 'class': 'mm-btn mm-esim-probe', click: mm.busy(function() {
 			out.hidden = false;
 			text(out, _('Reading the eSIM chip…'));
 			return self.readEsim().then(function(found) {
 				text(out, self.esim.state.textContent);
-				if (found) self.show('esim');
+				if (found && self.esimNode) self.esimNode.scrollIntoView({ block: 'nearest' });
 			});
 		}) }, _('Check for an eSIM'));
 		this.esimProbeNode = this.sec('esimcheck', _('eSIM check'), [
@@ -2763,7 +2920,7 @@ return view.extend({
 		e.kv.hidden = e.table.hidden = true;
 		var mmd = (this.data || {}).modemmanager || {}, nslots = list(mmd.sim_slots).length;
 		e.slot.hidden = nslots < 2;
-		text(e.slot, nslots > 1 ? _('The SIM in slot %d of %d is read, the one in use. To read the other slot, switch it in «Settings» → «SIM card».').format(this.esimSlot(), nslots) : '');
+		text(e.slot, nslots > 1 ? _('Reading the SIM card in the active slot (%d of %d). To read the other slot, switch to it above under “SIM slot”.').format(this.esimSlot(), nslots) : '');
 		return esimStatus(id).then(function(st) {
 			if (id !== self.id) return false;
 			st = st || {};
@@ -2790,6 +2947,7 @@ return view.extend({
 				pr = pr || {};
 				if (!pr.ok) { text(e.state, esimWhy(pr)); return true; }
 				var list_ = Array.isArray(pr.data) ? pr.data : [];
+				self.esimProfiles = list_;
 				text(e.state, list_.length ? N_(list_.length, '%d profile on the chip', '%d profiles on the chip').format(list_.length) : _('No profiles on the chip yet.'));
 				e.list.replaceChildren.apply(e.list, list_.map(function(x) {
 					var ic = E('span', { 'class': 'mm-mono' });
@@ -2816,12 +2974,15 @@ return view.extend({
 		var self = this, e = this.esim, id = this.id, name = x.profileNickname || x.profileName || x.serviceProviderName || _('the profile');
 		if (!window.confirm(_('Switch the eSIM to «%s»? The connection through this modem drops for 1–3 minutes while the modem reads the SIM again; then MedveModem connects it with the new profile (the APN by its operator, unless one is set in the settings).').format(name)))
 			return Promise.resolve();
+		/* the profile in use before, for «Switch back» (read with the list; none when the list was not read) */
+		var prev = (this.esimProfiles || []).filter(function(p) { return p.profileState === 'enabled' && p.iccid && p.iccid !== x.iccid; })[0];
 		e.done.hidden = true;
 		text(e.state, _('Switching the eSIM…'));
 		return esimEnable(id, 'enable', x.iccid).then(function(r) {
 			if (id !== self.id) return;
 			r = r || {};
 			if (!r.ok) { text(e.state, esimWhy(r, true)); return; }
+			self.watchSim(_('eSIM profile “%s”').format(name), prev ? function() { return self.enableEsim(prev); } : null);
 			e.done.hidden = false;
 			/* the restart this modem needs stands out (not quiet) */
 			e.restart.classList.toggle('is-quiet', !r.restart_advised);
@@ -2834,11 +2995,22 @@ return view.extend({
 	settingsTab: function() {
 		return [
 			/* the name is renamed in the page head (✎), where it shows (review 2026-10-17): the SIM sits beside the connection */
-			E('div', { 'class': 'mm-grid2' }, [this.connection(), this.simCard()]),
+			this.connection(),
 			this.webCard(),
 			/* here, not under «AT»: that tab is hidden exactly when no AT port is known (bench 2026-10-15, an MBIM T77W968) */
-			this.atPortCard()
+			this.atPortCard(),
+			/* the modem's own setup, from «Диагностика» (the owner, 2026-11-25: «fcc разблокировка и композиция УСБ и проверка
+			 * есим я бы перенес в настройки»); each card still only for a modem it concerns */
+			this.usbCard(),
+			this.fccCard()
 		];
+	},
+
+	/* r33 (the owner, 2026-11-30: «единую sim закладку давно надо было сделать»): everything of the SIM in one tab — its state,
+	 * slots and PIN, its label, SMS centre and data cap (from «Настройки»), the eSIM chip and its profiles, the eSIM check (from
+	 * «Настройки»), the forbidden networks (from «Диагностика»); «Настройки» keep the connection */
+	simTab: function() {
+		return [this.simCard(), this.esimCard(), this.esimProbe(), this.fplmnCard()];
 	},
 
 	/* the modem's name, kept on the router (config modem / option device_id); the same as «Настройки» → «Имена модемов».
@@ -2972,7 +3144,9 @@ return view.extend({
 		if (!dev || sp.running) return Promise.resolve();
 		if (!window.confirm(_('Measure the speed through “%s”? It takes about 20 seconds and 30–100 MB of the SIM\'s traffic.').format(dev))) return Promise.resolve();
 		sp.running = true; sp.button.disabled = true; sp.say.hidden = false;
-		text(sp.say, _('Measuring through “%s”…').format(dev));
+		/* said in the head card too: the measurement may be asked from its «Ещё» */
+		var hs = this.hero && this.hero.sp, say = function(t) { text(sp.say, t); if (hs) { text(hs.say, t); self.hero.speedBox.hidden = false; } };
+		say(_('Measuring through “%s”…').format(dev));
 		return execLong(fs, 'speedtest', '/usr/libexec/medvemodem/speedtest', [dev], 120000).then(function(r) {
 			var j = null;
 			try { j = JSON.parse((r && r.stdout) || ''); } catch (e) {}
@@ -2980,15 +3154,21 @@ return view.extend({
 			/* the download measured is a result even when the upload was not (r184) */
 			if (!j.down || j.down.error) throw new Error(mm.speedErr(j));
 			self.showSpeed(j);
-			text(sp.say, _('Measured through “%s”, server %s; used %s.').format(j.device, j.server, bytes(((j.down || {}).bytes || 0) + ((j.up || {}).bytes || 0))) +
+			say(_('Measured through “%s”, server %s; used %s.').format(j.device, j.server, bytes(((j.down || {}).bytes || 0) + ((j.up || {}).bytes || 0))) +
 				(j.error ? ' ' + _('Not measured: %s.').format(mm.speedErr(j)) : ''));
 		}).catch(function(e) {
-			text(sp.say, _('The measurement did not run: %s.').format(e && e.message || e));
+			say(_('The measurement did not run: %s.').format(e && e.message || e));
 		}).then(function() { sp.running = false; sp.button.disabled = !(self.nc && self.nc.dev); });
 	},
 
 	showSpeed: function(j) {
-		var sp = this.sp, d = this.data || {}, m = d.modemmanager || {}, lte = ((m.signal || {}).lte) || ((m.signal || {})['5g']) || {};
+		var self = this;
+		[this.sp, this.hero && this.hero.sp].forEach(function(sp) { if (sp) self.showSpeedIn(sp, j); });
+	},
+
+	/* the result in one place: the section's or the head card's nodes */
+	showSpeedIn: function(sp, j) {
+		var d = this.data || {}, m = d.modemmanager || {}, lte = ((m.signal || {}).lte) || ((m.signal || {})['5g']) || {};
 		var sh = speedShape((j.down || {}).kbps, { rsrp: lte.rsrp, sinr: lte.snr }), up = speedShape((j.up || {}).kbps, null);
 		var ttl = (d.connection || {}).ttl;
 		var say = {
@@ -3031,10 +3211,13 @@ return view.extend({
 
 	applyClash: function(c) {
 		if (!c) { this.clashNote.hidden = true; return; }
-		if (c && c.modem) text(this.clashText, _('The modem gave the router the address %s, in the same network %s as the modem “%s”: the router cannot tell the two apart, one of them has no internet and its web page does not open. MedveModem moves an MF150-4 by itself; otherwise give one of them another subnet in its web, for example 192.168.8.1.')
-			.format(c.address + (c.gateway ? ' ' + _('from %s').format(c.gateway) : ''), c.router, c.modem_name || c.modem));
-		else if (c) text(this.clashText, _('The modem gave the router the address %s, inside the router\'s own network %s (%s): nothing goes to the internet through it, its web page and port forward point into the LAN. Give the modem another subnet in its web, for example 192.168.8.1.')
-			.format(c.address + (c.gateway ? ' ' + _('from %s').format(c.gateway) : ''), c.router, c.interface));
+		/* the example is a subnet the engine found free (the owner's r19 bench: «192.168.8.1» was the very network of the
+		 * two Huawei sticks in conflict) */
+		var eg = c && words(c.suggest) ? ' ' + _('For example, with the address %s: this subnet is free.').format(c.suggest) : '';
+		if (c && c.modem) text(this.clashText, _('The modem gave the router the address %s, in the same network %s as the modem “%s”: the router cannot tell the two apart, one of them has no internet and its web page does not open. MedveModem moves an MF150-4 by itself; otherwise give one of them another subnet in its web.')
+			.format(c.address + (c.gateway ? ' ' + _('from %s').format(c.gateway) : ''), c.router, c.modem_name || c.modem) + eg);
+		else if (c) text(this.clashText, _('The modem gave the router the address %s, inside the router\'s own network %s (%s): nothing goes to the internet through it, its web page and port forward point into the LAN. Give the modem another subnet in its web.')
+			.format(c.address + (c.gateway ? ' ' + _('from %s').format(c.gateway) : ''), c.router, c.interface) + eg);
 		bannerShow(this.clashNote, true);
 	},
 
@@ -3292,17 +3475,120 @@ return view.extend({
 		return this.keepPin(null).then(function(note) { self.say(note.trim()); return self.update(); });
 	},
 
+	/* r30: a modem MedveModem holds, with a slot command in its profile: its slots by that command, read on the look (the
+	 * service answers from its cache for a minute; every 4 s while a switch is checked) */
+	nativeSlots: function(d) {
+		var via = ((d.profile || {}).sim_slots || {}).via, own = (d.owner || {}).control, self = this, now = Date.now(), last = this.slotLast;
+		if (!via || via === 'none' || own === 'modemmanager' || own === 'qmodem') return null;
+		if (last && last.device_id !== this.id) last = this.slotLast = null;
+		if (!this.slotAsk || this.slotAsk.id !== this.id || now - this.slotAsk.at > (last && last.state === 'switching' ? 4000 : 60000)) {
+			this.slotAsk = { id: this.id, at: now };
+			simSlots(this.id).then(function(r) {
+				if (!r || r.device_id !== self.id) return;
+				self.slotLast = r;
+				if (self.simLast) self.applySim(self.simLast, self.simLast.modemmanager || {});
+			}).catch(function() {});
+		}
+		return last;
+	},
+
+	/* the way back to the slot in use now: the picker set to it, the same confirmed switch */
+	slotBack: function() {
+		var f = this.simForm, self = this, cur = String((((this.data || {}).modemmanager || {}).primary_sim_slot) || ((this.slotLast || {}).active) || '');
+		if (!cur || !f) return null;
+		return function() { f.slotSel.value = cur; return self.switchSlot(); };
+	},
+
+	/* r33 (the owner, 2026-11-30: a dead eSIM profile left an FM350 in 2G with nothing said): a SIM change said in the
+	 * corner at once, then the service's watch (sim_watch, up to 3 min) in words, with the way back offered, never taken */
+	watchSim: function(what, back) {
+		/* a later change of the same modem supersedes this watch: one look, one verdict */
+		var self = this, id = this.id, t0 = Date.now(), key = 'sim-watch-' + id, n = 0, gen = simWatchGen[id] = (simWatchGen[id] || 0) + 1;
+		var t1 = mm.toast(key, _('%s: checking how the modem registers on the network (up to 3 minutes)…').format(what), 'run', 240000);
+		/* a toast reused from an earlier change keeps no «Switch back» of that change (the external audit of r33, #11) */
+		var stale = t1 && t1.querySelector('.mm-sim-back');
+		if (stale) stale.remove();
+		/* this page gone, or another modem's page now (a theme swapping views keeps the timers): the look stops (#12) */
+		var gone = function() { return self.id !== id || !(self.root && self.root.isConnected); };
+		var look = function() {
+			if (gen !== simWatchGen[id] || gone()) return;
+			if (++n > 48) { mm.toast(key, null); return; }
+			window.setTimeout(function() {
+				simWatch(id).then(function(w) {
+					w = w || {};
+					if (gen !== simWatchGen[id] || gone()) return;
+					/* the watch of this change: begun after the press (the service's clock is its own: only the age) */
+					if (!w.done || !w.kind || Date.now() - (w.age_ms || 0) < t0 - 10000) return look();
+					self.simWatchSay(key, what, w, back);
+				}, function() { look(); });
+			}, 5000);
+		};
+		look();
+	},
+
+	simWatchSay: function(key, what, w, back) {
+		var op = w.operator ? String(w.operator) : '', known = mm.OPS[op.replace(/\D/g, '')];
+		var net = [known ? known[0] : op, w.tech].filter(Boolean).join(', '), line, tone = 'warn';
+		if (w.state === 'online') { line = net ? _('%s: online (%s).').format(what, net) : _('%s: online.').format(what); tone = 'ok'; }
+		else if (w.state === 'no-data' && w.tech === '2G')
+			line = _('%s: the modem found only 2G (%s) and has no internet. The profile or the SIM may have no data service, or there is no 4G here.').format(what, net);
+		else if (w.state === 'no-data')
+			line = _('%s: the modem is registered (%s) but has no internet: the profile or the SIM may have no data service, or the APN is wrong.').format(what, net || '—');
+		else if (w.state === 'denied') line = _('%s: the network refused the registration: the profile or the SIM may be blocked or not activated.').format(what);
+		else if (w.state === 'no-sim') line = _('%s: the modem does not see a SIM: the slot may be empty or the eSIM has no active profile.').format(what);
+		else if (w.state === 'searching') line = _('%s: the modem has not found a network in 3 minutes.').format(what);
+		else line = _('%s: the modem\'s state after 3 minutes is unknown.').format(what);
+		var t = mm.toast(key, line, tone, tone === 'ok' ? 15000 : 0), stale = t && t.querySelector('.mm-sim-back');
+		this.say(line);
+		if (stale) stale.remove();	/* only this change's way back (#11) */
+		if (t && back && tone !== 'ok') {
+			var b = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-sim-back', click: function() { t.remove(); back(); } }, _('Switch back'));
+			t.insertBefore(b, t.lastChild);
+		}
+	},
+
 	/* the slot ModemManager uses: the modem is probed again, its link breaks for that time */
 	switchSlot: function() {
 		var self = this, f = this.simForm, slot = +f.slotSel.value;
+		if (this.slotNative) return this.switchNativeSlot(slot);
 		if (!window.confirm(_('Switch to SIM slot %d? ModemManager will restart the modem (connection drops for ~1 minute).').format(slot)))
 			return Promise.resolve();
+		var prev = this.slotBack();
 		f.slotGo.disabled = true;
 		return simSlot(this.id, slot).then(function(r) {
 			r = r || {};
+			if (r.ok) self.watchSim(_('SIM slot %d').format(slot), prev);
 			self.say(r.ok ? _('The modem switches to slot %d…').format(slot) : _('Error: %s').format(why(r.refused || r.error) || _('no answer')));
 			return self.update();
-		}).catch(function(e) { self.say(_('Error: %s').format(failText(e))); });
+		}).catch(function(e) {
+			/* no answer: the picker free again, the choice kept (the external audit of r33, #13) */
+			f.slotGo.disabled = false;
+			self.say(_('Error: %s').format(failText(e)));
+		});
+	},
+
+	/* r30: the modem's own command; the service reads the slot back and redials only this modem */
+	switchNativeSlot: function(slot) {
+		var self = this, f = this.simForm, label = (f.slotSel.selectedOptions[0] || {}).textContent || String(slot);
+		if (!window.confirm(_('Switch the modem to %s? The connection will drop during the switch, then MedveModem will reconnect it. If this slot has no SIM card or eSIM profile, the modem will remain offline until you switch back.').format(label)))
+			return Promise.resolve();
+		var prev = this.slotBack();
+		f.slotGo.disabled = true;
+		this.say(_('Switching to %s…').format(label));
+		return simSlot(this.id, slot).then(function(r) {
+			r = r || {};
+			if (!r.refused && (r.state === 'switching' || (r.state === 'ok' && r.active === slot))) self.watchSim(label, prev);
+			if (r.device_id === self.id && r.slots) { self.slotLast = r; self.slotAsk = { id: self.id, at: Date.now() }; }
+			self.say(r.refused ? _('Failed to switch slot: %s').format(why(r.refused)) :
+				r.state === 'ok' && r.active === slot ? _('Switched to %s; reconnecting.').format(label) :
+				r.state === 'switching' ? _('Switching to %s, verifying…').format(label) :
+				_('Failed to switch slot: %s').format(why(r.error) || _('no answer')));
+			return self.update();
+		}).catch(function(e) {
+			/* no answer: the picker free again, the choice kept (the external audit of r33, #13) */
+			f.slotGo.disabled = false;
+			self.say(_('Error: %s').format(failText(e)));
+		});
 	},
 
 	applySim: function(d, mm) {
@@ -3351,16 +3637,27 @@ return view.extend({
 		f.keptRow.hidden = !conn.pin_saved || lock === 'sim-pin' || lock === 'sim-puk';
 		secret(r.iccid, words(card.iccid)); secret(r.imsi, words(card.imsi));
 		/* the slots ModemManager reports: which one is in use, which hold a card; eSIM said when the SIM says so */
-		var slots = list(mm.sim_slots), prim = mm.primary_sim_slot;
-		text(r.sim_slot, slots.length > 1 && prim ? _('%d of %d').format(prim, slots.length) + (card.type === 'esim' ? ' (eSIM)' : '') : '');
-		f.slotRow.hidden = slots.length < 2 || !prim;
-		if (slots.length > 1 && document.activeElement !== f.slotSel && f.slotSel.options.length !== slots.length) {
-			f.slotSel.replaceChildren.apply(f.slotSel, slots.map(function(has, i) {
-				return E('option', { value: String(i + 1) }, _('Slot %d').format(i + 1) + (has ? '' : ' (' + _('empty') + ')'));
-			}));
+		var slots = list(mm.sim_slots), prim = mm.primary_sim_slot, labels;
+		/* r30: no slots from ModemManager and a modem MedveModem holds: the slots its own AT command reports */
+		var nat = slots.length < 2 ? this.nativeSlots(d) : null;
+		this.slotNative = !!(nat && list(nat.slots).length > 1);
+		if (this.slotNative) {
+			labels = list(nat.slots).map(function(s) { return words(s.label) || _('Slot %d').format(s.id); });
+			prim = nat.active || 0;
+			text(r.sim_slot, nat.state === 'switching' ? _('switching to slot %d…').format(nat.want || 0) :
+				prim ? _('%d of %d').format(prim, labels.length) + ' (' + labels[prim - 1] + ')' :
+				nat.state === 'failed' ? _('switch failed: %s').format(why(nat.error)) : _('unknown'));
+		} else {
+			labels = slots.map(function(has, i) { return _('Slot %d').format(i + 1) + (has ? '' : ' (' + _('empty') + ')'); });
+			text(r.sim_slot, slots.length > 1 && prim ? _('%d of %d').format(prim, slots.length) + (card.type === 'esim' ? ' (eSIM)' : '') : '');
+		}
+		f.slotRow.hidden = labels.length < 2 || (!prim && !this.slotNative) || (this.slotNative && (nat.state === 'switching' || !nat.switchable));
+		if (labels.length > 1 && document.activeElement !== f.slotSel && f.slotSel.dataset.labels !== labels.join('\n')) {
+			f.slotSel.dataset.labels = labels.join('\n');
+			f.slotSel.replaceChildren.apply(f.slotSel, labels.map(function(l, i) { return E('option', { value: String(i + 1) }, l); }));
 		}
 		if (prim && document.activeElement !== f.slotSel && f.slotGo.disabled) f.slotSel.value = String(prim);
-		f.slotGo.disabled = !prim || f.slotSel.value === String(prim);
+		f.slotGo.disabled = (!prim && !this.slotNative) || f.slotSel.value === String(prim);
 		f.slotSel.onchange = function() { f.slotGo.disabled = f.slotSel.value === String(prim); };
 		f.iccid = words(card.iccid);
 		/* the label is saved under the service's salted key of the ICCID, never the ICCID itself (r12) */
@@ -3490,10 +3787,14 @@ return view.extend({
 		var self = this;
 		this.frzState = E('div', { 'class': 'mm-callout mm-freeze-state' });
 		this.frzButton = E('button', { type: 'button', 'class': 'mm-btn mm-freeze-toggle', click: mm.busy(function() { return self.toggleFreeze(); }) }, '');
+		this.frzOld = E('div', { 'class': 'mm-callout is-warn mm-freeze-old', hidden: '' }, [
+			E('p', {}, _('The pause was set by an older version and may come from the modem that stood in this port before. If this is not that modem, resume the management or forget the modem saved for this port.')),
+			E('div', { 'class': 'mm-row' }, E('button', { type: 'button', 'class': 'mm-btn mm-forget-old', click: mm.busy(function() { return self.forget(); }) },
+				_('Forget the modem saved for this port')))]);
 		this.frzNode = this.sec('freeze', _('Pausing the management'), [
 			E('p', { 'class': 'mm-b' }, _('Nothing touches the modem until you resume the management: it is handy to work with it by hand. The internet through it goes off.')),
 			E('p', { 'class': 'mm-x' }, _('Leaves the modem plugged in but unmanaged: connection drops, ModemManager releases it, and MedveModem stops polling and recovery. Useful for manual work without unplugging.')),
-			this.frzState,
+			this.frzState, this.frzOld,
 			risk(_('switches the link through the modem off'), _('reversible by the “Resume management” button; it stays after a router restart too.')),
 			E('p', { 'class': 'mm-faint mm-x' }, _('If configured in QModem, QModem dialing is also paused and restored when management resumes.')),
 			E('div', { 'class': 'mm-row' }, this.frzButton)]);
@@ -3510,6 +3811,11 @@ return view.extend({
 			(typeof f.at === 'number' ? ' ' + new Date(f.at * 1000).toLocaleString(LANG) : '') + ': ' + _('services do not touch it.') : _('The management is not paused.'));
 		text(this.frzButton, f ? _('Resume management') : _('Pause management'));
 		this.frzButton.className = 'mm-btn mm-freeze-toggle' + (f ? ' is-primary' : '');
+		/* a pause of an older version knows no maker: it may be the one of a modem that stood in this port before (the owner's
+		 * r19 bench: an EP06 in a dongle's place took the dongle's pause and never connected) */
+		var legacy = !!f && !f.usb_vid && /^usb-(port|path):/.test(this.id || '');
+		this.frzOld.hidden = !legacy;
+		if (legacy) this.autoOpen('freeze', true);
 	},
 
 	toggleFreeze: function() {
@@ -3529,9 +3835,69 @@ return view.extend({
 		}).finally(function() { self.frzButton.disabled = false; });
 	},
 
+	/* the menu's actions as the card shows them, read when it opens: the priority and the pin are the router's, not this
+	 * modem's page data */
+	menuState: function(h) {
+		var self = this, d = this.data || {}, present = d.present === true, frozen = !!d.frozen, k = this.connInfo || {};
+		var connected = !!(this.conn || {}).connected, port = /^usb-(port|path):/.test(this.id || '');
+		h.pause.hidden = !present || !k.interface || frozen;
+		text(h.pause, connected ? _('Disconnect') : _('Switch the connection on'));
+		h.freeze.hidden = !present;
+		text(h.freeze, frozen ? _('Resume management') : _('Pause management'));
+		h.speed.hidden = !present || !connected || frozen || !(this.nc && this.nc.dev);
+		h.forget.hidden = !port;
+		return Promise.all([listDevices(true).catch(function() { return null; }), getUplinkState().catch(function() { return null; })]).then(function(r) {
+			var devs = list(((r[0] || {}).devices) || r[0]), up = r[1] || {};
+			var metricOf = function(x) { var m = (x.connection || {}).metric; return typeof m === 'number' ? m : 1e9; };
+			self.ranked = devs.map(function(x, i) { return [x, i]; }).filter(function(p) { return words((p[0].connection || {}).interface) || words((p[0].session || {}).interface); })
+				.sort(function(a, b) { return metricOf(a[0]) - metricOf(b[0]) || a[1] - b[1]; }).map(function(p) { return p[0].device_id; });
+			var rank = self.ranked.indexOf(self.id), pin = ((up.failover || {}).pin) || {}, pinned = pin.device_id === self.id;
+			h.main.hidden = !present || rank <= 0 || frozen;
+			self.pinned = pinned;
+			h.pin.hidden = !pinned && (!present || !k.interface || frozen);
+			text(h.pin, pinned ? _('Unpin') : _('Pin as the only channel'));
+		});
+	},
+
+	makeMain: function() {
+		var self = this, name = (this.hero && this.hero.title && this.hero.title.textContent) || this.id;
+		var order = [this.id].concat((this.ranked || []).filter(function(x) { return x !== self.id; }));
+		if (!window.confirm(_('Set "%s" as the primary modem? When online, cellular traffic will use it while other modems stay as backups. Wired uplinks keep their current priority.').format(name)))
+			return Promise.resolve();
+		return setPriorityOrder(order).then(function(r) {
+			if (r && r.result !== 'done') self.say(_('Not put first: %s').format(why(r.reason || r.result)));
+			return self.update();
+		}, function(e) { self.say(_('the MedveModem service does not answer (%s)').format(failText(e))); });
+	},
+
+	togglePin: function(h) {
+		var self = this, on = !this.pinned, name = (this.hero && this.hero.title && this.hero.title.textContent) || this.id;
+		if (on && !window.confirm(_('Pin "%s"? All internet traffic will go through this modem only, even when it has no internet and automatic switching is on. Other channels wait until you unpin it.').format(name)))
+			return Promise.resolve();
+		return pinModem(this.id, on, 'LuCI').then(function(r) {
+			if (r && r.result !== 'done' && r.result !== 'unchanged') self.say((on ? _('Not pinned: %s') : _('Not unpinned: %s')).format(why(r.reason || r.result)));
+			return self.update();
+		}, function(e) { self.say(_('the MedveModem service does not answer (%s)').format(failText(e))); });
+	},
+
+	/* «Забыть сохранённый для этого порта модем»: what the router kept of the modem known by this USB port goes */
+	forget: function() {
+		var self = this;
+		if (!window.confirm(_('Forget the modem saved for this port? Its name, settings, interface and pause are deleted, together with those of modems that stood in this port before. The modem in the port starts afresh, as if plugged in for the first time.')))
+			return Promise.resolve();
+		return forgetModem(this.id, true).then(function(r) {
+			r = r || {};
+			/* partly done: the interface and the pause are gone, the names and settings stayed (Gemini, after r20) */
+			self.say(r.result === 'done' ? _('The saved modem of this port is forgotten: the modem in it starts afresh.') :
+				r.result === 'partial' ? _('The modem is not forgotten completely: the interface and the pause are removed, the name and settings are not (%s). Press again.').format(r.settings_error || '') :
+				_('It did not work: %s.').format(why(r.reason || r.result)));
+			return self.update();
+		}, function(e) { self.say(_('the MedveModem service does not answer (%s)').format(failText(e))); });
+	},
+
 	/* the group's heading only while one of its cards concerns this modem */
 	applySvc: function() {
-		var any = [this.mswNode, this.stickNode, this.fccNode, this.usbc.node, this.frzNode].some(function(n) { return n && !n.hidden; });
+		var any = [this.mswNode, this.stickNode, this.frzNode].some(function(n) { return n && !n.hidden; });
 		this.svcHead.hidden = this.svcIntro.hidden = !any;
 	},
 
@@ -4156,6 +4522,7 @@ return view.extend({
 	ownerChoiceChanged: function() {
 		var c = this.conn || {}, previous = (this.connInfo || {}).backend || 'auto';
 		if (!c.backend) return;
+		if (c.fragileNote) c.fragileNote.hidden = !(c.fragile && c.backend.value === 'native');
 		if (c.backend.value !== previous)
 			this.ownerStage(_('Selected backend: %s. Click "Save & connect" to apply (connection may drop briefly).')
 				.format(c.backend.options[c.backend.selectedIndex].textContent), 'warn');
@@ -4178,6 +4545,12 @@ return view.extend({
 				this.ownerStage(_('Could not verify saved backend; ensure configuration changes are applied.'), 'err');
 				this.ownerSwitch = null;
 			}
+			return;
+		}
+		/* the old service lets the modem go within the first minute (the owner's T77W968 moved to MedveModem, 2026-11-27:
+		 * ModemManager's half a minute on the port read as a failed switch, though the modem connected right after) */
+		if (owner.conflict && elapsed < 60000) {
+			this.ownerStage(_('The previous service is releasing the modem…'));
 			return;
 		}
 		if (owner.conflict) {
@@ -4241,8 +4614,7 @@ return view.extend({
 			this.tabs.at.tab.hidden = lv === 'normal' || noAt;
 			this.tabs.sms.tab.hidden = noSms;
 			this.esimShow();
-			if ((this.tabs.at.tab.hidden && this.current === 'at') || (noSms && this.current === 'sms') ||
-			    (this.tabs.esim.tab.hidden && this.current === 'esim')) this.show('overview');
+			if ((this.tabs.at.tab.hidden && this.current === 'at') || (noSms && this.current === 'sms')) this.show('overview');
 		}
 		/* engineer's tools (UI budget, spec 25.9.15): a free AT command and the AT port at «Подробный» */
 		if (this.atUi) this.atUi.free.hidden = lv !== 'expert';
@@ -4405,7 +4777,11 @@ return view.extend({
 		function strength(v, rat) { return typeof v !== 'number' ? '' : STRENGTH[zone('rsrp', v, rat)] + ': ' + db(v, _('dBm')); }
 		function noise(v, rat) { return typeof v !== 'number' ? '' : NOISE[zone('sinr', v, rat)] + ': ' + db(v, _('dB')); }
 		text(r.r_tech, techWords(mm.access_tech)); text(r.r_operator, words(mm.operator));
-		text(r.r_reg, ({ home: _('home network'), roaming: _('roaming'), searching: _('searching for a network'), denied: _('registration refused'), idle: _('no search running') })[mm.registration] || words(mm.registration));
+		var reg = ({ home: _('home network'), roaming: _('roaming'), searching: _('searching for a network'), denied: _('registration refused'), idle: _('no search running') })[mm.registration] || words(mm.registration);
+		/* r33 (the owner, 2026-11-30: an FM350 on a dead eSIM profile sat in 2G, nothing said): 2G alone is said for what it means */
+		var at2 = list(mm.access_tech), only2g = at2.length > 0 && at2.every(function(t) { return ['gsm', 'gsm-compact', 'gprs', 'edge'].indexOf(t) >= 0; });
+		text(r.r_reg, only2g && (mm.registration === 'home' || mm.registration === 'roaming') ?
+			_('%s, only 2G: almost no mobile internet. There may be no 4G here, or the SIM or the eSIM profile has no data service.').format(reg) : reg);
 		text(r.r_quality, typeof mm.signal_quality === 'number' ? mm.signal_quality + '%' : '');
 		text(r.lte_rsrp, strength(lte.rsrp)); text(r.lte_snr, noise(lte.snr)); text(r.lte_rsrq, db(lte.rsrq, _('dB'))); text(r.lte_rssi, db(lte.rssi, _('dBm')));
 		text(r.nr_rsrp, strength(nr.rsrp, 'nr')); text(r.nr_snr, noise(nr.snr, 'nr')); text(r.nr_rsrq, db(nr.rsrq, _('dB')));
@@ -5226,7 +5602,9 @@ return view.extend({
 		box.replaceChildren(E('strong', {}, done ? _('The step “%s” has ended; what it did:').format(stage) :
 			_('The step “%s” is running: %d s (at most %d s)').format(stage, p.elapsed_s, p.limit_s)),
 			E('ul', { 'class': 'mm-steps' }, items),
-			p.waiting ? E('span', { 'class': 'mm-faint' }, _('A condition is not met: %s').format(why(p.waiting))) : '');
+			/* what it still waits for, while it runs: an ended step's last wait is no verdict (the owner's EP06, r14: «выполнено»
+			   under «Не выполнено условие: ModemManager не восстановил управление», a wait it had passed) */
+			!done && p.waiting ? E('span', { 'class': 'mm-faint' }, _('A condition is not met: %s').format(why(p.waiting))) : '');
 	},
 
 	/* asked once per page, and only for a model whose profile prefers QModem */

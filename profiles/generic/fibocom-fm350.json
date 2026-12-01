@@ -28,6 +28,10 @@
     "ussd": "unsupported",
     "ussd_source": "another modem manager quirks.sh (AT+CUSD=1 answers neither OK, ERROR nor +CUSD on any port, every DCS and charset); field reports (Modem Zoo TELEGRAM-FIELD-NOTES); our bench 2026-10-26 (OPi Zero 3, 81600.0000.00.29.24.02): *110*10# no answer in 40 s"
   },
+  "sim_slots": {
+    "via": "fibocom",
+    "source": "AT+GTDUALSIM (read on the tested FM350, docs/modem-zoo/modems/fibocom-fm350.md)"
+  },
   "dial": {
     "transport": "at",
     "status": "field-reported",

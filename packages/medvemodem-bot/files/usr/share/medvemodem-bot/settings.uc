@@ -12,6 +12,7 @@ import { T, W } from './lang.uc';
 // the kinds of notifications the admin switches, by their button's letter: [section, option, words, the option's default]
 const TOGGLES = {
     b:['events', 'backup', ['Backup modems', 'Резервные модемы'], '1'],
+    w:['events', 'whitelist', ['Whitelists on backup channels', 'Белые списки на резервных каналах'], '1'],
     s:['events', 'services', ['Service restarts', 'Перезапуски служб'], '1'],	/* ModemManager, QModem */
     k:['events', 'kernel', ['Router hardware', 'Сбои роутера'], '1'],	/* the kernel's words: dead USB controller, voltage, hangs */
     q:['events', 'quota', ['Data caps', 'Лимиты трафика'], '1'],
@@ -47,7 +48,7 @@ function parse(data) {
     if (data == 'gm') return {kind:'set', page:'notify', op:'mode'};
     if (data == 'gq') return {kind:'set', page:'notify', op:'ask_quiet'};
     if (data == 'ga') return {kind:'set', page:'proxies', op:'ask_proxy'};
-    let m = match(data, /^gt:([bsqrfhu])$/);
+    let m = match(data, /^gt:([bwskqrfhu])$/);
     if (m) return {kind:'set', page:'notify', op:'toggle', key:m[1]};
     m = match(data, /^g([ecd]):([A-Za-z0-9_]{1,32})$/);
     if (m) return {kind:'set', page:'proxies', op:{e:'enable', c:'check', d:'ask_delete'}[m[1]], sec:m[2]};
@@ -129,7 +130,9 @@ function notifyPage(n, note) {
     if (note) push(lines, note);
     let rows = [[{text:T('Mode: ', 'Режим: ') + W(MODE_WORD[mode]) + ' ↻', callback_data:'gm'}],
                 [{text:dotted(n, 'b'), callback_data:'gt:b'}, {text:dotted(n, 's'), callback_data:'gt:s'}],
-                [{text:dotted(n, 'q'), callback_data:'gt:q'}, {text:dotted(n, 'r'), callback_data:'gt:r'}]];
+                [{text:dotted(n, 'q'), callback_data:'gt:q'}, {text:dotted(n, 'r'), callback_data:'gt:r'}],
+                // «Сбои роутера» was in TOGGLES, rpcd and LuCI but never a button here (audit r29dev BOT-02)
+                [{text:dotted(n, 'w'), callback_data:'gt:w'}, {text:dotted(n, 'k'), callback_data:'gt:k'}]];
     if (n.sms_allowed) push(rows, [{text:dotted(n, 'f'), callback_data:'gt:f'}]);
     push(rows, [{text:dotted(n, 'h'), callback_data:'gt:h'}, {text:'⏰ ' + quietSpan(n.events), callback_data:'gq'}]);
     if (on(n, 'h')) push(rows, [{text:dotted(n, 'u'), callback_data:'gt:u'}]);

@@ -53,6 +53,20 @@ function listenGuess(cursor, settings) {
     return match(ip, PRIVATE_LISTEN) ? ip : '127.0.0.1';
 }
 
+// Telegram's own networks (AS62041): a learned address outside them is a resolver's answer we do not pin (another bot
+// 0.20.2's lesson, the working notes P13)
+const TG_NETS = [[91, 105, 192, 23], [91, 108, 4, 22], [91, 108, 8, 22], [91, 108, 12, 22], [91, 108, 16, 22],
+                 [91, 108, 20, 22], [91, 108, 56, 22], [95, 161, 64, 20], [149, 154, 160, 20], [185, 76, 151, 24]];
+function telegramNet(ip) {
+    let q = type(ip) == 'string' ? match(ip, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/) : null;
+    if (!q) return false;
+    let v = ((int(q[1]) * 256 + int(q[2])) * 256 + int(q[3])) * 256 + int(q[4]);
+    for (let n in TG_NETS) {
+        let base = ((n[0] * 256 + n[1]) * 256 + n[2]) * 256, size = 1 << (32 - n[3]);
+        if (v >= base && v < base + size) return true;
+    }
+    return false;
+}
 function validPublicV4(ip) {
     if (type(ip) != 'string' || !match(ip, /^([0-9]{1,3}\.){3}[0-9]{1,3}$/)) return false;
     let octets = split(ip, '.');
@@ -354,4 +368,4 @@ function discover(cursor, pollCfg, sendCfg, proxyPassword, links) {
 }
 
 // ucode as pinned by OpenWrt 24.10 and 25.12 does not parse `export function` declarations
-export { validProxy, validPublicV4, discover, CLASH };
+export { validProxy, validPublicV4, discover, CLASH, telegramNet };

@@ -41,6 +41,34 @@ bool mm_identity_keyed_other(json_object *img, const char *id, const char *key);
 json_object *mm_identity_follow(json_object *img, json_object *present);
 
 /*
+ * A modem only its USB port names (no serial) keeps the maker it was set up for (the owner, 2026-11-16: «Подставлять
+ * чужое имя по порту … запретить — да»; a MegaFon M150-4 in the FM350's port showed as «FM350 под MedveModem»). `vids`
+ * ({device_id: USB VID}) of the present modems identified by their port only. A section (modem, device, esim) keyed to
+ * such a modem gets `usb_vid` when it has none; one whose `usb_vid` is another maker's is parked as
+ * "parked:vid:<vid>@<port id>" until a modem of that maker is in that port again, and then comes back (merged into a
+ * section the engine made there meanwhile, as a moved modem's). Set ops (and a delete-section for a merge), a new array.
+ */
+json_object *mm_identity_vid_guard(json_object *img, json_object *vids, json_object *present);
+/* `present` ({device_id: IMEI key}, as mm_identity_follow takes it) ranks above the maker: a section whose key names the
+ * modem in its port takes that modem's VID; one whose key names another modem there is left to mm_identity_follow;
+ * the maker decides only where the port's modem has no key. A section back in its port where one of unknown maker
+ * (no usb_vid) is wins over it (merge_over). NULL present: the maker alone. */
+
+/* The moves a follow's ops make, for the journal: [{type, from, to}]; a merge (move_or_merge) counts as a move of the
+ * deleted section to the one it went into. Keys and the fields a merge copies are not moves. New array. */
+json_object *mm_identity_moves(json_object *img, json_object *ops);
+/* an id parked by mm_identity_vid_guard: its maker's VID and its port id */
+bool mm_identity_vid_parked(const char *id, char *vid, size_t vsize, char *port, size_t psize);
+/*
+ * «Забыть сохранённый для этого порта модем» (the owner, 2026-11-23: a modem in another's place, like a another modem manager
+ * profile reset): whether a section's or a ledger's id is this port's own or one parked from it (parked:vid:…@port,
+ * parked:key:…@port; not parked:<key> of a modem that moved), and the ops that delete the modem, device and eSIM
+ * sections of those ids ([] when none). A new array.
+ */
+bool mm_identity_of_port(const char *id, const char *port);
+json_object *mm_identity_forget(json_object *img, const char *port);
+
+/*
  * One IMEI on two modems (an operator who wrote the same IMEI into both, a tester 2026-11-03): its key names no single
  * modem, and while one of the two is away the other would take the away one's name and settings. A key seen on two
  * present modems at once goes into `shared` (key -> true, kept by the caller) and every shared key out of `present`:

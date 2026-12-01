@@ -3,9 +3,17 @@
 #   every kind by its answer time against a TCP handshake to the same address on 443
 # name|<host> — names a regulator blocks, compared with DoH (a stub page's address, NXDOMAIN)
 # doh|<url> — the DoH endpoint (JSON API), asked through the same modem with TLS verified
+# answers|<address> — resolvers that answer under an operator's whitelist: which of them answer through this modem
+#   (Yandex; the other four on every operator of the Belgorod region, the owner 2026-11-25)
 resolver|cloudflare|1.1.1.1
 resolver|google|8.8.8.8
 resolver|quad9|9.9.9.9
 name|linkedin.com
 name|rutracker.org
 doh|https://cloudflare-dns.com/dns-query
+answers|77.88.8.8
+answers|77.88.8.1
+answers|188.0.190.35
+answers|217.18.135.118
+answers|81.200.149.162
+answers|95.167.26.10

@@ -41,5 +41,23 @@ json_object *mm_cfgtxn_rollback(struct mm_cfgtxn *t, const char *device_id, long
 /* Ledger of one device (new reference) or NULL; and recent transactions. */
 json_object *mm_cfgtxn_ledger(struct mm_cfgtxn *t, const char *device_id);
 json_object *mm_cfgtxn_log(struct mm_cfgtxn *t, const char *device_id);
+/*
+ * The interface of a modem only its USB port names stays with its maker (identity.h, mm_identity_vid_guard): the ledger
+ * keeps the VID of each such device ("vids", beside "devices": {vid, key}); one whose port now holds another maker's modem
+ * (`vids`: {device_id: VID} of those present) is parked as "parked:vid:<vid>@<port id>", and goes back when that
+ * maker's modem is in that port again. The moves made: [{from, to}], and {error} when the ledger could not be written; a new array.
+ */
+json_object *mm_cfgtxn_vid_guard(struct mm_cfgtxn *t, json_object *vids, json_object *keys, json_object *shared);
+/* `keys` ({device_id: IMEI key} of the modems present, may be NULL) outranks the VID: the record is {vid, key}; a
+ * modem whose key is the record's keeps its ledger under another VID (one modem, two compositions), one whose key is
+ * another's parks it as "parked:key:<key>@<port>"; a key "" (still to be read) decides nothing keyed. A parked ledger
+ * takes its transactions in the log along; a keyed one comes back to its key whatever the VID. A keyed ledger is parked
+ * for its key whatever modem took the port. `shared` ({key: …}, may be NULL): keys two modems report, which key nobody:
+ * a record with one is decided by its VID. */
+/* A modem's key changed in its port (a router-mode stick keyed by its USB identity until its web gave the IMEI): the
+ * record of its interface, and an interface parked for the old key from that port, take the new one, as its name and
+ * freeze do (the owner's r19 bench, 2026-11-23: mm9 of a stick was parked 20 s after the start, "not its key"). 1 when the
+ * ledger changed, 0 when nothing named the old key, -1 when the lock or the write failed. */
+int mm_cfgtxn_vid_rekey(struct mm_cfgtxn *t, const char *id, const char *from, const char *to);
 
 #endif

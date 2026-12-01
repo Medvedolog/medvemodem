@@ -26,6 +26,10 @@
       "mbim"
     ]
   },
+  "sim_slots": {
+    "via": "foxconn",
+    "source": "Foxconn's AT^SWITCH_SLOT (field reports: «SIM1 ENABLE»/«SIM2 ENABLE», =0/=1 switches within seconds; refused with an ERROR on the owner's DW5821e-eSIM GCF firmware, 2026-11-27)"
+  },
   "recovery": {
     "status": "field-reported",
     "radio_cycle": true,

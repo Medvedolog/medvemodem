@@ -477,6 +477,11 @@ p.mm-risk { font: inherit; white-space: normal; padding: 0; border: 0; border-ra
 .mm-blk-b { display: grid; gap: 10px; padding: 2px 0 12px; }
 .mm-sec-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .mm-sec-click { cursor: pointer; }
+/* the cards' order on a tab (view/medvemodem/modem.js orderPanel): the arrows show while it is being changed */
+.mm-move { display: none; gap: 4px; }
+.mm-ordering .mm-move { display: inline-flex; }
+.mm-move .mm-btn { min-width: 32px; padding: 2px 8px; }
+.mm-order-bar { justify-content: flex-end; gap: 16px; margin: 4px 0 0; }
 .mm-sec-h h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--text-color-highest, #1f2328); }
 
 /* One modem: its page is the overview; verdict and modem header are one block */
@@ -504,6 +509,14 @@ p.mm-risk { font: inherit; white-space: normal; padding: 0; border: 0; border-ra
 .mm-dots > * { white-space: nowrap; display: inline-block; }   /* inline-block: a line may break between items (no text between them) */
 .mm-dots > * { max-width: 100%; }
 .mm-dots > .mm-speed-said { white-space: normal; overflow-wrap: anywhere; }   /* r184: a long result never runs out of the card */
+/* a card's lines of several values (Gemini's card review, 2026-11-24): air between the pairs, no «·» left hanging at a
+ * line's end; labels and units muted, the numbers bright and of one width */
+.mm-pairs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.mm-pairs > [hidden] { display: none; }
+.mm-pairs > .mm-nums:not([hidden]) { display: contents; }
+.mm-pair b { color: var(--text-color-high, #2b3137); font-weight: 600; font-variant-numeric: tabular-nums; }
+.mm-pair b.z0 { color: var(--error-color-medium, #cf222e); }
+.mm-pair b.z1 { color: var(--warn-color-medium, #946300); }
 .mm-dots > *:not(:last-child)::after { content: ' ·'; color: var(--text-color-medium, #59636e); font-weight: 500; margin-right: .3em; }
 .mm-num > .mm-mono { white-space: nowrap; }
 @container (min-width: 640px) { .mm-hero-grid { grid-template-columns: 1fr 1fr; } }
@@ -542,6 +555,10 @@ p.mm-risk { font: inherit; white-space: normal; padding: 0; border: 0; border-ra
 .mm-menu[open] > summary .mm-blk-c { transform: rotate(180deg); }
 .mm-pop { position: absolute; top: calc(100% + 4px); right: 0; z-index: 6; display: grid; min-width: 200px; padding: 6px; border-radius: 10px; background: var(--background-color-high, #ffffff); border: 1px solid var(--border-color-medium, #d8dee4); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
 .mm-pop .mm-btn.is-quiet { justify-content: flex-start; padding: 10px 12px; text-align: left; }
+.mm-pop { max-width: calc(100vw - 32px); } .mm-pop .mm-btn { white-space: normal; }	/* never wider than a phone; a long item wraps */
+/* an item wraps between words only, whatever the theme says of buttons and links (the owner's r23 screenshot: «соединен|ие»,
+ * «моде|мом» in the modem page's «Ещё») */
+.mm-pop .mm-btn, .mm-pop a { overflow-wrap: normal; word-break: normal; hyphens: manual; }
 /* a closed menu's list takes no room: Chromium lays out a closed <details>' content, and a list at the edge widened the page at 320 px */
 details:not([open]) > .mm-pop { display: none; }
 /* the menu is moved back on screen when it opens (common.js pageHead; HANDOFF 200 item 15, cut at ~660 px) */
@@ -550,6 +567,10 @@ details:not([open]) > .mm-pop { display: none; }
 #mm-level .mm-pop .mm-btn.is-on { background: var(--background-color-medium, #f6f8fa); border-radius: 8px; }
 #mm-level .mm-pop .mm-btn b { font-weight: 700; }
 .mm-hero .mm-menu .mm-pop { left: 0; right: auto; }
+/* a card's «⋯» sits at the left of its actions: its menu opens rightwards and never past the screen (the owner's phone, r14:
+   «Закрепить единственным каналом» widened it, and it went off the left edge); a long item wraps */
+.mm-mcard .mm-more .mm-pop { left: 0; right: auto; width: max-content; max-width: min(320px, calc(100vw - 32px)); }
+.mm-mcard .mm-more .mm-pop .mm-btn { white-space: normal; }
 /* dashboard tiles */
 .mm-tile { gap: 8px; }
 .mm-bars { display: inline-flex; align-items: flex-end; gap: 4px; margin-right: 10px; color: var(--text-color-highest, #1f2328); vertical-align: -3px; line-height: 1; white-space: nowrap; }
@@ -612,6 +633,12 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-verdict-title { margin: 0; }
 .mm-badge-slot:empty { display: none; }
 .mm-sum { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+/* the modem's temperature right after the pill (the owner, 2026-11-24): the hardware's, not the radio's; quiet until it runs hot */
+.mm-state-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.mm-state-line > .mm-temp { font-size: 13px; font-variant-numeric: tabular-nums; }
+.mm-state-line > .mm-temp[hidden] { display: none; }
+.mm-state-line > .mm-temp.is-warm { color: var(--warn-color-medium, #946300); }
+.mm-state-line > .mm-temp.is-hot { color: var(--error-color-medium, #cf222e); font-weight: 700; }
 .mm-sum-sub { font-size: 13px; color: var(--text-color-medium, #59636e); }
 .mm-sum-sub:empty, .mm-dots > [hidden] { display: none; }
 /* modem page (0.6.0): the strip's marks by kind, the notices, the back link row */
@@ -734,6 +761,9 @@ details:not([open]) > .mm-pop { display: none; }
 :root[data-darkmode="true"] .mm-root { --mm-relief: #3987e5; --mm-t2: #e34948; --mm-t3: #c98500; --mm-t4: #199e70; --mm-t5: #9085e9; }
 .mm-hist-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; }
 .mm-hist-side { display: grid; justify-items: end; gap: 4px; text-align: right; }
+/* a narrow card puts the period under the directions: from the left as the signal card's, not hung at the right (the
+   owner's phone, r14: «5 мин, час, сутки сдвинуты на трафике») */
+@container (max-width: 560px) { .mm-hist-side { justify-items: start; text-align: left; } }
 .mm-hist-now, .mm-traf-now { font-size: 13px; color: var(--text-color-highest, #1f2328); font-variant-numeric: tabular-nums; }
 .mm-hist-now-sub, .mm-traf-sub { font-size: 12px; }
 .mm-hist-modes, .mm-traf-dirs { flex-wrap: wrap; max-width: 100%; }
@@ -912,6 +942,13 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-light.is-run i { background: var(--primary-color-medium, #0969da); }
 .mm-light.is-idle i { background: var(--text-color-medium, #59636e); }
 .mm-table-state { flex-wrap: wrap; row-gap: 2px; }
+/* r31: what the card shows, in the row: the SMS and web icons by the name, the speed under today's traffic, the card's
+ * lines above the details of an opened row */
+.mm-table-name { gap: 6px; flex-wrap: wrap; }
+.mm-fleet-table .mm-table-rates, .mm-fleet-table .mm-table-speed { font-size: 0.85em; white-space: normal; }
+.mm-fleet-table .mm-table-speed { color: var(--text-color-medium, #6b7280); }
+.mm-table-lines { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.mm-table-lines:empty { display: none; }
 .mm-light-net { font-weight: 500; }
 /* «Белые списки» (r185): the state words wrap on a phone; the service × channel table scrolls inside its card */
 .mm-wl-now { width: 100%; }
@@ -958,12 +995,22 @@ details:not([open]) > .mm-pop { display: none; }
   .mm-fleet-table .mm-kvtable th { color: var(--text-color-medium, #59636e); font-weight: 600; }
 }
 /* the basic card's internet line, apart from the role in the pill (second audit 2026-10-21) */
-.mm-health { margin: 6px 0 0; font-size: 14px; }
-.mm-health::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: currentColor; vertical-align: 1px; }
-.mm-health.is-ok { color: var(--mm-ok, #1a7f37); }
-.mm-health.is-warn { color: var(--mm-warn, #9a6700); }
-.mm-health.is-err { color: var(--mm-err, #cf222e); }
-.mm-health.is-idle { color: var(--text-color-medium, #59636e); }   /* an old result: neither green nor red (audit r101 R12) */
+.mm-health { margin: 6px 0 0; font-size: 14px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; }
+.mm-health > [hidden] { display: none; }
+.mm-health-t { font-variant-numeric: tabular-nums; }
+.mm-health-t::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: currentColor; vertical-align: 1px; }
+.mm-health.is-ok .mm-health-t { color: var(--mm-ok, #1a7f37); }
+.mm-health.is-warn .mm-health-t { color: var(--mm-warn, #9a6700); }
+.mm-health.is-err .mm-health-t { color: var(--mm-err, #cf222e); }
+.mm-health.is-idle .mm-health-t { color: var(--text-color-medium, #59636e); }   /* an old result: neither green nor red (audit r101 R12) */
+/* a slow answer: the words amber, the dot green (the internet is there) */
+.mm-health.is-ok .mm-health-t.is-slow { color: var(--mm-warn, #9a6700); }
+.mm-health.is-ok .mm-health-t.is-slow::before { background: var(--mm-ok, #1a7f37); }
+/* the speeds right after the internet's words (the owner, 2026-11-24: not pushed to the card's right edge): bright while
+ * traffic flows, dim on an idle channel */
+.mm-health .mm-rates { display: inline-flex; gap: 10px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text-color-high, #2b3137); }
+.mm-health .mm-rates .mm-rx { color: var(--primary-color-medium, #0969da); }
+.mm-health .mm-rates.is-idle, .mm-health .mm-rates.is-idle .mm-rx { color: var(--text-color-medium, #59636e); opacity: .55; }
 /* «Порты и устройства» (r84, docs/PORTS-AND-DEVICES.md): the tree left, the details right (below on a phone), events at the bottom */
 .mm-usb { margin-top: 12px; display: grid; gap: 10px; }
 .mm-usb-head h3, .mm-feed-top h3 { margin: 0; font: 700 16px var(--mm-font-sans); }
@@ -1144,3 +1191,11 @@ details:not([open]) > .mm-pop { display: none; }
 
 /* «… on the Whitelists page. Open →»: a line between the cards, not a card (2026-11-20) */
 .mm-root .mm-wl-moved { margin: 4px 2px 12px; }
+/* the whitelist emulation (2026-11-25): its three fields wrap on a phone; its checks a line each */
+.mm-emu-fields { flex-wrap: wrap; }
+.mm-emu-fields .mm-field { min-width: 0; flex: 1 1 9rem; }
+.mm-emu-fields .mm-select { max-width: 100%; }
+.mm-emu-checks { margin: .4rem 0 0; padding: 0; list-style: none; display: grid; gap: .25rem; }
+.mm-emu-checks { grid-template-columns: minmax(0, 1fr); }
+.mm-emu-checks li { min-width: 0; overflow-wrap: anywhere; }
+.mm-emu-checks .mm-light { white-space: normal; }   /* a phone with a wider font: the checks wrap (r26 build, 2026-11-26) */

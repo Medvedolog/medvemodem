@@ -385,6 +385,8 @@ static json_object *scan_usb_device(const char *name, json_object *msw_devices)
 				/* how the radio settings are read over AT (spec 25.9.12) */
 				if (!match.ambiguous && json_object_object_get_ex(match.profile, "radio", &dial))
 					json_object_object_add(decision, "radio", json_object_get(dial));
+				if (!match.ambiguous && json_object_object_get_ex(match.profile, "sim_slots", &dial))
+					json_object_object_add(decision, "sim_slots", json_object_get(dial));
 				/* the interfaces a validated profile names as AT: no probe needed (spec 11.5) */
 				if (!match.ambiguous && json_object_object_get_ex(match.profile, "hints", &dial) &&
 				    json_object_is_type(json_object_object_get(dial, "usb_configurations"), json_type_object))

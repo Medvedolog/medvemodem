@@ -601,6 +601,50 @@
             }
           },
           "additionalProperties": false
+        },
+        "at_fragile": {
+          "description": "The modem's AT is fragile (another modem manager's handling of the DW5821e family; the owner's T77 left USB when its radio was read over AT while its QMI set the session up, 2026-11-30): the engine's own AT reads only once its session is up, one AT job at a time",
+          "type": "object",
+          "required": [
+            "source"
+          ],
+          "properties": {
+            "source": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "sim_slots": {
+      "description": "The SIM slot of a modem the engine holds, by its vendor's AT command (r30, src/simslot.h). A modem ModemManager holds switches through ModemManager. 'none': a modem whose second slot is not real, no picker.",
+      "type": "object",
+      "required": [
+        "via"
+      ],
+      "properties": {
+        "via": {
+          "type": "string",
+          "enum": [
+            "foxconn",
+            "foxconn-plus",
+            "quectel",
+            "fibocom",
+            "none"
+          ]
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2
+        },
+        "source": {
+          "type": "string",
+          "description": "where the command comes from"
         }
       },
       "additionalProperties": false

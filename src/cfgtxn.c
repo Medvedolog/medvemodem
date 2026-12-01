@@ -12,7 +12,7 @@
 #include "cfgtxn.h"
 #include "ucistore.h"
 
-#define LOG_KEEP 16
+#define LOG_KEEP 64	/* one log for every modem and QModem: 16 let the repairs push a modem's transaction out */
 
 static const char *const PACKAGES[] = { "network", "firewall", "medvemodem", "qmodem", NULL };
 
@@ -412,6 +412,229 @@ json_object *mm_cfgtxn_ledger(struct mm_cfgtxn *t, const char *device_id)
 	return json_object_get(get(devices(t), device_id));
 }
 
+/* "parked:vid:<vid>@<port id>" (identity.c's form) -> vid, port id */
+static bool vid_parked_id(const char *id, char *vid, size_t vsize, const char **port)
+{
+	static const char pre[] = "parked:vid:";
+	const char *at;
+
+	if (!id || strncmp(id, pre, sizeof(pre) - 1) || !(at = strchr(id + sizeof(pre) - 1, '@')) || !at[1] ||
+	    at == id + sizeof(pre) - 1 || (size_t)(at - id - (sizeof(pre) - 1)) >= vsize)
+		return false;
+	snprintf(vid, vsize, "%.*s", (int)(at - id - (sizeof(pre) - 1)), id + sizeof(pre) - 1);
+	*port = at + 1;
+	return true;
+}
+
+static void add_move(json_object *moves, const char *from, const char *to)
+{
+	json_object *m = json_object_new_object();
+
+	json_object_object_add(m, "from", json_object_new_string(from));
+	json_object_object_add(m, "to", json_object_new_string(to));
+	json_object_array_add(moves, m);
+}
+
+/* the maker and the IMEI key a ledger was made for: {vid, key?}; before r16 a bare VID string */
+static const char *rec_vid(json_object *rec)
+{
+	return json_object_is_type(rec, json_type_string) ? json_object_get_string(rec) : str(rec, "vid");
+}
+
+static json_object *new_rec(const char *vid, const char *key)
+{
+	json_object *r = json_object_new_object();
+
+	json_object_object_add(r, "vid", json_object_new_string(vid));
+	if (key)
+		json_object_object_add(r, "key", json_object_new_string(key));
+	return r;
+}
+
+/* the ledger of `from` becomes `to`'s, its record and its transactions in the log with it (Gemini's review of r15: a
+ * rollback asked for the port then undid the parked modem's transaction on the other modem's place) */
+static void rename_device(struct mm_cfgtxn *t, json_object *known, const char *from, const char *to)
+{
+	json_object *led = json_object_get(get(devices(t), from)), *rec = json_object_get(get(known, from));
+	size_t i;
+
+	set_ledger(t, from, NULL);
+	set_ledger(t, to, led);
+	if (known) {
+		json_object_object_del(known, from);
+		if (rec)
+			json_object_object_add(known, to, rec);
+	} else {
+		json_object_put(rec);
+	}
+	for (i = 0; t->log && i < json_object_array_length(t->log); i++) {
+		json_object *e = json_object_array_get_idx(t->log, i);
+
+		if (str(e, "device_id") && !strcmp(str(e, "device_id"), from))
+			json_object_object_add(e, "device_id", json_object_new_string(to));
+	}
+}
+
+/* "parked:key:<key>@<port id>" -> key, port id (a ledger parked for its IMEI key: two modems of one maker in one port) */
+static bool key_parked_id(const char *id, char *key, size_t ksize, const char **port)
+{
+	static const char pre[] = "parked:key:";
+	const char *at;
+
+	if (!id || strncmp(id, pre, sizeof(pre) - 1) || !(at = strchr(id + sizeof(pre) - 1, '@')) || !at[1] ||
+	    at == id + sizeof(pre) - 1 || (size_t)(at - id - (sizeof(pre) - 1)) >= ksize)
+		return false;
+	snprintf(key, ksize, "%.*s", (int)(at - id - (sizeof(pre) - 1)), id + sizeof(pre) - 1);
+	*port = at + 1;
+	return true;
+}
+
+/* a record's key, unless it is one two modems report (it keys nobody: the maker decides, as for the sections) */
+static const char *rec_key(json_object *rec, json_object *shared)
+{
+	const char *k = str(rec, "key");
+
+	return k && shared && get(shared, k) ? NULL : k;
+}
+
+json_object *mm_cfgtxn_vid_guard(struct mm_cfgtxn *t, json_object *vids, json_object *keys, json_object *shared)
+{
+	json_object *moves = json_object_new_array(), *known, *todo;
+	bool changed = false;
+	size_t i;
+	int fd;
+
+	if (!vids)
+		return moves;
+	fd = lock_open(t);
+	if (fd < 0) {
+		json_object *e = json_object_new_object();
+
+		json_object_object_add(e, "error", json_object_new_string("cannot take the configuration lock"));
+		json_object_array_add(moves, e);
+		return moves;
+	}
+	if (!json_object_is_type(known = get(t->ledger, "vids"), json_type_object)) {
+		known = json_object_new_object();
+		json_object_object_add(t->ledger, "vids", known);
+	}
+	/*
+	 * Parked first: a modem back in its port finds the place another's left. The IMEI key outranks the maker: a key ""
+	 * is one still to be read (ModemManager drives the modem): nothing keyed is decided meanwhile (Gemini's review of
+	 * r16: at the discovery pass one modem under two VIDs lost its interface); a ledger parked for its key is
+	 * "parked:key:<key>@<port>", so two modems of one maker never take one parking place (the same review: they did).
+	 */
+	todo = json_object_new_array();
+	json_object_object_foreach(devices(t), id, led) {
+		json_object *rec = get(known, id);
+		const char *now = str(vids, id), *had = rec_vid(rec), *key = str(keys, id), *hkey = rec_key(rec, shared);
+		bool pending = key && !*key;
+		char to[320];
+
+		(void)led;
+		if (!now)
+			continue;
+		if (pending && hkey)
+			continue;
+		if (key && *key && hkey) {
+			if (!strcmp(key, hkey)) {
+				if (!had || strcasecmp(had, now)) {
+					json_object_object_add(known, id, new_rec(now, key));
+					changed = true;
+				}
+				continue;
+			}
+			snprintf(to, sizeof(to), "parked:key:%s@%s", hkey, id);
+		} else if (!had) {
+			json_object_object_add(known, id, new_rec(now, key && *key ? key : NULL));
+			changed = true;
+			continue;
+		} else if (!strcasecmp(had, now)) {
+			if (key && *key && !hkey) {
+				json_object_object_add(known, id, new_rec(now, key));
+				changed = true;
+			}
+			continue;
+		} else if (hkey) {
+			/* keyed, another maker's modem without a key here: parked for the key too, so a second modem of this
+			 * maker parked from this port later has a place of its own (Gemini's review of r17) */
+			snprintf(to, sizeof(to), "parked:key:%s@%s", hkey, id);
+		} else {
+			snprintf(to, sizeof(to), "parked:vid:%s@%s", had, id);
+		}
+		if (!get(devices(t), to))
+			add_move(todo, id, to);
+	}
+	for (i = 0; i < json_object_array_length(todo); i++) {
+		json_object *m = json_object_array_get_idx(todo, i);
+
+		rename_device(t, known, str(m, "from"), str(m, "to"));
+		add_move(moves, str(m, "from"), str(m, "to"));
+		changed = true;
+	}
+	json_object_put(todo);
+	todo = json_object_new_array();
+	json_object_object_foreach(devices(t), pid, pled) {
+		const char *port, *now, *key, *hkey = rec_key(get(known, pid), shared), *rvid = rec_vid(get(known, pid));
+		char vid[16], pkey[64];
+
+		(void)pled;
+		if (key_parked_id(pid, pkey, sizeof(pkey), &port)) {
+			/* parked for its key: back to that key alone, whatever the VID now; a key two modems report since keys
+			 * nobody, so its maker brings it back (Gemini's review of r17: it stayed parked for good) */
+			if (get(devices(t), port))
+				continue;
+			if (shared && get(shared, pkey) ? (now = str(vids, port)) && rvid && !strcasecmp(now, rvid)
+						       : (key = str(keys, port)) && !strcmp(key, pkey))
+				add_move(todo, pid, port);
+			continue;
+		}
+		if (!vid_parked_id(pid, vid, sizeof(vid), &port) || get(devices(t), port))
+			continue;
+		key = str(keys, port);
+		if (hkey) {
+			/* keyed: back to its own modem by the key, whatever the VID (one modem, two compositions); a key not
+			 * read yet waits */
+			if (key && *key && !strcmp(key, hkey))
+				add_move(todo, pid, port);
+			continue;
+		}
+		if ((now = str(vids, port)) && !strcasecmp(now, vid))
+			add_move(todo, pid, port);
+	}
+	for (i = 0; i < json_object_array_length(todo); i++) {
+		json_object *m = json_object_array_get_idx(todo, i);
+		const char *to = str(m, "to"), *from = str(m, "from");
+
+		/* two parked under one port: the first back takes it */
+		if (get(devices(t), to))
+			continue;
+		rename_device(t, known, from, to);
+		add_move(moves, from, to);
+		changed = true;
+	}
+	json_object_put(todo);
+	/* a record outlives no ledger */
+	todo = json_object_new_array();
+	json_object_object_foreach(known, kid, kv) {
+		(void)kv;
+		if (!get(devices(t), kid))
+			json_object_array_add(todo, json_object_new_string(kid));
+	}
+	for (i = 0; i < json_object_array_length(todo); i++)
+		json_object_object_del(known, json_object_get_string(json_object_array_get_idx(todo, i)));
+	changed = changed || json_object_array_length(todo);
+	json_object_put(todo);
+	if (changed && save_ledger(t)) {
+		json_object *e = json_object_new_object();
+
+		json_object_object_add(e, "error", json_object_new_string("cannot write the ledger"));
+		json_object_array_add(moves, e);
+	}
+	lock_close(fd);
+	return moves;
+}
+
 json_object *mm_cfgtxn_log(struct mm_cfgtxn *t, const char *device_id)
 {
 	json_object *out = json_object_new_array();
@@ -428,4 +651,52 @@ json_object *mm_cfgtxn_log(struct mm_cfgtxn *t, const char *device_id)
 		json_object_array_add(out, row);
 	}
 	return out;
+}
+
+int mm_cfgtxn_vid_rekey(struct mm_cfgtxn *t, const char *id, const char *from, const char *to)
+{
+	json_object *known, *rec;
+	char parked[320], back[320];
+	bool changed = false;
+	int fd, rc = 0;
+
+	if (!id || !from || !to || !strcmp(from, to))
+		return 0;
+	fd = lock_open(t);
+	if (fd < 0)
+		return -1;
+	known = get(t->ledger, "vids");
+	/* the record of the interface in the port, or of the one parked for the old key from it */
+	if ((rec = get(known, id)) && json_object_is_type(rec, json_type_object) && str(rec, "key") && !strcmp(str(rec, "key"), from)) {
+		json_object_object_add(rec, "key", json_object_new_string(to));
+		changed = true;
+	}
+	/* parked for the old key from this port or from any other (the stick moved while parked: Gemini, after r20) */
+	snprintf(parked, sizeof(parked), "parked:key:%s@", from);
+	{
+		json_object *todo = json_object_new_array();
+		size_t i;
+
+		json_object_object_foreach(devices(t), pid, pv) {
+			(void)pv;
+			if (!strncmp(pid, parked, strlen(parked)))
+				json_object_array_add(todo, json_object_new_string(pid));
+		}
+		for (i = 0; i < json_object_array_length(todo); i++) {
+			const char *pid = json_object_get_string(json_object_array_get_idx(todo, i));
+
+			snprintf(back, sizeof(back), "parked:key:%s@%s", to, pid + strlen(parked));
+			if (get(devices(t), back))
+				continue;
+			rename_device(t, known, pid, back);
+			if ((rec = get(known, back)) && json_object_is_type(rec, json_type_object))
+				json_object_object_add(rec, "key", json_object_new_string(to));
+			changed = true;
+		}
+		json_object_put(todo);
+	}
+	if (changed && save_ledger(t))
+		rc = -1;
+	lock_close(fd);
+	return changed ? (rc ? -1 : 1) : 0;
 }

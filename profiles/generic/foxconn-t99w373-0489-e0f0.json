@@ -28,6 +28,10 @@
       "mbim"
     ]
   },
+  "sim_slots": {
+    "via": "foxconn",
+    "source": "AT^SWITCH_SLOT on the SDX62 (a field report, the working notes)"
+  },
   "recovery": {
     "status": "field-reported",
     "session_restart": true,

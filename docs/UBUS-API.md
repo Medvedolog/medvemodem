@@ -1,6 +1,6 @@
 # ubus API for other interfaces (read-only first)
 
-Checked against the engine of 0.16.0-alpha1-r14 (20.11.2026): every method it registers is named here
+Checked against the engine of 0.16.0-alpha1-r33 (30.11.2026): every method it registers is named here
 (`tests/test_docs_contract.py`).
 
 The contract an interface other than luci-app-medvemodem (for example the
@@ -46,7 +46,7 @@ or `null` on real hardware, and the interface must show «нет данных»,
 | `status` | — | `{version, uptime, devices, passes, last_pass, modemmanager: {backend, age_s, modems, unmapped, conflicts, restart}, …}`; `restart` is null or {state running/done/failed, at, finished_at, next_allowed_s}; `backend`: `available` / `unavailable` / `disabled` / `timeout` / `error` / `unknown`; `load`: {modemmanager: {runs, runs_1m, runs_10m, cells_runs, killed, last_ms, max_ms, avg_ms, running}, at: {jobs, killed}, usb: {adds, removes, resets, power_cycles}, recoveries} since the engine started (USB adds/removes are whole devices, not interfaces); `medvemodem diag profile` puts it in `engine.load` with `uptime_s`; `usb_class` (r179): `{suspects: [{usb, vidpid, manufacturer, product, why: ports/vendor}], modem: [vid:pid], not_modem: [vid:pid]}` — devices the last pass dropped that look like a modem (ports of their own, or a modem maker's ID), and the operator's lists |
 | `devices` | `absent` (bool, optional: include unplugged modems) | `{devices: [device, …]}` — same records as `device` |
 | `device` | `id` (device_id) | one device record (below); `NOT_FOUND` for an unknown id |
-| `uplink` | — | `{internet: available / limited / unavailable / checking, dns_ok (only when false), carrier: {device, device_id, name} \| null, backup_ready, default_device, paths: [{device_id, name, device, role, reach, rx_rate, tx_rate}]}` |
+| `uplink` | — | `{internet: available / limited / unavailable / checking, dns_ok (only when false), carrier: {device, device_id, name} \| null, backup_ready, default_device, paths: [{device_id, name, device, role, reach, rx_rate, tx_rate}]}`; each wired uplink of the network is a path too (r15): `{interface, proto, metric, device?, address?, kernel_metric?, role}`, `role` `standby` (up, not checked: another channel carries, failover off) or `down` when no check watches it |
 | `events` | `id` (required: INVALID_ARGUMENT without it, NOT_FOUND for a device the registry does not know), `limit` (optional) | `{events: [{t, m, kind, detail}]}`, newest first, at most 64 per device (older ones drop out; kept in RAM across a daemon restart within one boot); `t` wall clock, `m` monotonic; `kind` e.g. `usb-add`, `mm-add`, `session-up`, `session-down`, `recovery-start`, `recovery-end`, `config` |
 | `recovery` | `id` | the device's `recovery` block (below) |
 | `lookup` | `node` (`/dev/cdc-wdm0`, `wwan0`, `ttyUSB2`) | which device owns the node |
@@ -66,7 +66,7 @@ port; `esim_status` talks to the eUICC (seconds). Use them on demand only.
 
 | Card | Fields (`device` …) |
 |---|---|
-| List and switch | `device_id`, `present`, `product`, `manufacturer`, `modemmanager.model`; the user's name `name` (UCI `medvemodem.@modem[].name` matched by `device_id`); `name_follows` serial / imei / port: what keeps the name and the modem's settings with it in another USB port (HANDOFF 167); `connection.usb_config` {count, current, wanted?, state kept/set/waiting/refused/failed, why} for a module with more than one USB configuration (UCI `config device` / `option usb_config`, HANDOFF 168) |
+| List and switch | `device_id`, `present`, `product`, `manufacturer`, `modemmanager.model`; the user's name `name` (UCI `medvemodem.@modem[].name` matched by `device_id`); `name_follows` serial / imei / port: what keeps the name and the modem's settings with it in another USB port (HANDOFF 167); with `port`, they keep the maker too (UCI `option usb_vid` on `config modem` / `device` / `esim`, the ledger's `vids` {vid, key}, the freeze's `usb_vid`, since 0.16.0-alpha1-r15; below the IMEI key since r16: a modem whose key is the section's keeps it under another VID, one with another key is left to the IMEI follow): another maker's modem in that port gets none of them, they are parked as `parked:vid:<vid>@<port id>` until a modem of that maker is in that port again (journal `settings-follow`); `connection.usb_config` {count, current, wanted?, state kept/set/waiting/refused/failed, why} for a module with more than one USB configuration (UCI `config device` / `option usb_config`, HANDOFF 168) |
 | Registration and operator | `modemmanager.registration` (`home`, `roaming`, `searching`, `denied`, `idle`), `operator`, `operator_code` (PLMN), `access_tech` ([`lte`, `5gnr`, …]), `location` {mcc, mnc, tac, cid} |
 | Registration refused (r183) | `connection.registration_denied` {since, at, retry_in_s}: the network denied the registration and none came since; kept while ModemManager holds the modem disabled after the failed connect, the engine's retry waits 30 min between tries |
 | SIM | `modemmanager.unlock_required` (`sim-pin`, `sim-puk`, null), `sim` (object path or null = no SIM), `sim_card` {operator_code, operator_name, gid1, imsi, iccid}, `own_numbers` [..]; the operator's label `sim_label` {number, description, sms_center} and its key `sim_label_key` (top level of the device record; UCI `config sim` / `option key`, a salted hash of the ICCID since 0.16.0-alpha1-r12, never the ICCID itself) |
@@ -80,7 +80,7 @@ port; `esim_status` talks to the eUICC (seconds). Use them on demand only.
 | Fixed TTL | `connection.ttl` {value, state on/applying/waiting/no-egress/failed, device} — only when `config device` / `option ttl` is set (spec 25.9.17) |
 | Connection | `session` {state: connected/connecting/disconnected/failed, interface, proto, netifd {ipv4, uptime}}, `uplink` {device, role, reach {ok, target, latency_ms, age_s}, traffic {rx_bytes, tx_bytes}} |
 | Diagnosis | `diagnosis` {ok, link device/network/session/internet/dns \| null, reason \| null, detail \| null, standby, links [{link, state ok/fail/unknown/skipped/warn}], warning? {link dns, reason dns-intercepted/dns-stub/dns-rewritten, detail}} — the first broken link of the chain (spec 25.9.16, 25.9.20) |
-| DNS check | `uplink.dns_check` {device, at, resolvers [{kind, address, identity, udp_ms, tcp_ms, verdict ok/intercepted/unclear}], intercept {state ok/intercepted/skipped, detail}, nxdomain {state ok/rewritten/no-answer/error/skipped, server, ms, detail}, names [{name, doh, plain {server: answer}, verdict ok/stub/skipped}], blocked {state ok/stub/skipped, detail}} (spec 25.9.20) |
+| DNS check | `uplink.dns_check` {device, at, resolvers [{kind, address, identity, udp_ms, tcp_ms, verdict ok/intercepted/unclear}], intercept {state ok/intercepted/skipped, detail}, nxdomain {state ok/rewritten/no-answer/error/skipped, server, ms, detail}, names [{name, doh, plain {server: answer}, verdict ok/stub/skipped}], blocked {state ok/stub/skipped, detail}, whitelist_dns [{address, state ok/refused/no-answer/error, ms}] (the resolvers known to answer under a whitelist, dnscheck.list `answers`)} (spec 25.9.20) |
 | Health | `stability` {state stable/flapping/…, physical_disconnects, usb_reenumerations, driver_rebinds, hourly[24]}, `health.state`, `recovery` {state idle / running / cooldown / manual_required, attempts_1h, last_success, last_failure, levels [{name, supported, automatic, why}], recent} |
 | Last event | `last_event` {t (unix time), m (monotonic ms), kind, detail?, requested?} — the newest line of the device's journal (`events` gives the rest, newest first); absent when the journal is empty |
 
@@ -161,9 +161,13 @@ via: at, error?, detail?}`, journalled as `sms-center` (written/failed);
 field recipe after a flash) → `{ok, storage?: the +CPMS line, error?, detail?}`,
 journalled as `sms-storage`;
 `ussd_start` (`id`,
-`code` `[0-9*#+]{2,32}`), `ussd_respond` (`id`, `reply`), `ussd_cancel` (`id`)
-→ `{result: started}` at once, the outcome through `ussd_status` (`closed`: a
-menu nobody answered in 60 s was cancelled by the engine). The engine
+`code` `[0-9*#+]{2,32}`, `force`?), `ussd_respond` (`id`, `reply`), `ussd_cancel` (`id`)
+→ `{result: started}` at once (r33: refused after a USSD on LTE that cost this attachment its registration,
+unless `force`; the watch re-registers such a modem at once, reason `ussd_cs_fallback`), the outcome through `ussd_status` (`closed`: a
+menu nobody answered in 60 s was cancelled by the engine). Since r31 a request goes to
+the engine's own AT port first (never a port ModemManager holds), through ModemManager when the engine has none or
+the AT port failed this attachment's last request; one request only, no second try on the other path (`via`:
+`at` | `modemmanager` | `web`). The engine
 journals `sms-received` (a count), `sms-sent` (ok/failed) and
 `sms-stuck-dropped` (a multipart stuck in `receiving` for 300 s is deleted: it
 blocks reception); numbers, texts, USSD codes and replies are never logged.
@@ -282,9 +286,12 @@ carry `{refused}` with the reason when the engine will not do it.
 | `fplmn` | `id`, `clear` bool | the SIM's forbidden networks (EF_FPLMN) read with `AT+CRSM=176,28539`; `clear` writes the file full of `FF` (`AT+CRSM=214`): it changes the SIM card, so the page asks first |
 | `wlmode` | `action`: `status` (or none), `on`, `off`, `check` | the whitelist mode (spec 44): `{wlmode: {enabled, on, manual, server, label, delay_ms, lan, router, busy?, error?}}`; `on`/`off` answer `{result: started\|busy\|refused}` and run the `wlmode` helper, whose ledger (`/etc/medvemodem/wlmode.json`) gives back exactly what it changed |
 | `freeze` | `id`, `on` bool, `who` | «Приостановка управления»: no one touches the modem (the engine, ModemManager, QModem) |
+| `forget` | `id`, `confirm` true | «Забыть сохранённый для этого порта модем»: the pause, interface (released), name and settings of the modem this port names and of those parked from it go; `result` `done` with `released`, `unfrozen`, `sections`, or `refused` with `reason` (busy, or QModem drives it) |
 | `handover` | `id` | «Передать MedveModem»: the interface goes down, ModemManager is told the ports |
 | `fcc_unlock` | `id`, `enable` bool | links (or unlinks) the engine's FCC-unlock hook in ModemManager's `fcc-unlock.d` for a profile that names one |
-| `sim_slot` | `id`, `slot` | ModemManager's `--set-primary-sim-slot`: the modem is probed again with the other SIM |
+| `sim_slot` | `id`, `slot` | ModemManager's `--set-primary-sim-slot`: the modem is probed again with the other SIM. A modem MedveModem holds, with `sim_slots.via` in its profile: the vendor's AT command (r30), the slot read back within 12 s, then only this modem's session redialled; the reply is the `sim_slots` view (`state` `ok`, `switching` or `failed` with `error`; a firmware's ERROR is `failed`, never a success) |
+| `sim_slots` | `id`, `refresh` (bool) | r30: the slots of a modem MedveModem holds by its profile's command (`foxconn` `AT^SWITCH_SLOT`, `foxconn-plus` `AT+SWITCH_SLOT`, `quectel` `AT+QUIMSLOT`, `fibocom` `AT+GTDUALSIM`): `{device_id, via, slots: [{id, label, active}], active (0 unknown), state, error, age_ms, want, switchable, why}`; a reading under a minute old from the cache, else one read on the engine's AT port. Reads only, never switches |
+| `sim_watch` | `id` | r33: how the modem came back after its last eSIM profile or SIM slot change, watched by the engine for up to 3 min (every 5 s; ends early once online): `{device_id, kind (esim\|slot), label, prev, started_at, done, state (online\|no-data\|denied\|searching\|no-sim\|unknown), tech (2G\|3G\|LTE\|5G), operator, age_ms}`; `{device_id}` alone when there was none. The end is also the journal event `sim-watch` and the broadcast `medvemodem.simwatch`. Reads only; the engine never switches back |
 | `sms_clear` | `id` | the modem's SMS storage emptied over the engine's AT port (not where ModemManager holds it); the page asks first |
 | `alerts` | `test` bool, `forward` | SMS alerts and forwarding by SMS: `{enabled, recipients, senders, queued, recent}`; `test` sends a test SMS now |
 | `failover_manual` | `devices` [ids], `expect` | the order of the channels set by hand (the priority card), checked against the expected current order |

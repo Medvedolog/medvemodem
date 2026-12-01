@@ -70,6 +70,10 @@
       "native_acceptance": "NOT TESTED; no active native QMI, AT QNWLOCK readback, or cell lock proof from this report"
     }
   },
+  "sim_slots": {
+    "via": "none",
+    "source": "AT+QUIMSLOT? answered ERROR or nothing on the EP06-E (a router report, 2026-11-19): no picker until a firmware is shown to have it"
+  },
   "radio": {
     "dialect": "quectel-ep06",
     "status": "field-reported",
@@ -85,5 +89,14 @@
     "allow_dynamic_new_id": false,
     "allow_usb_rebind": false,
     "mm_ports": "control"
+  },
+  "recovery": {
+    "status": "field-reported",
+    "session_restart": true,
+    "radio_cycle": true,
+    "soft_reset": true,
+    "driver_rebind": false,
+    "usb_reauthorize": false,
+    "source": "field report (EP06-E on an R3S, 2026-11-20): radio and reset through ModemManager; no automatic USB rebind or reset (docs/modem-zoo/modems/quectel-lte-ec25-ep06-em12.md); the port's power cycle stays a button"
   }
 }

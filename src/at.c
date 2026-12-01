@@ -14,9 +14,10 @@ static const char *const rules[][2] = {
 	{ "identity-write", "^AT\\+(EGMR(EXT)?|GTSN|LCTSN)=1,7([^0-9]|$)|^AT\\+S?P?IMEI=|^AT\\+SIMEI=|NVIMEI|"
 			    "^AT\\^?[A-Z0-9_]*IMEI[A-Z0-9_]*=" },
 	{ "persistent-write", "^AT\\+QNVF?W=|^AT\\^EFS=|^AT\\+QPRTPARA=3|NVENCRYPT|^AT@NVM:|^AT@STORE_NVM|"
-			      "^AT[+^]CUSTOMER=|^AT\\^NV=|"
-			      /* the SIM slot: an empty eSIM slot left the SIM lost across reboots (a reference project's field notes) */
-			      "^AT[+^]SWITCH_SLOT=|^AT\\+CEISWITCHSIM=" },
+			      "^AT[+^]CUSTOMER=|^AT\\^NV=" },
+	/* the SIM slot switch (^SWITCH_SLOT, Compal +CEISWITCHSIM) is not here (the owner, 2026-11-25: «бред»): it is the
+	 * only way to the second slot of a T77W968/T99W373, it is undone by the same command, and the console asks first
+	 * (the link drops, the choice stays in the modem); F25's lost SIM was a switch to an empty slot, said in the ask */
 	{ "privileged-unlock", "^AT!ENTERCND=" },
 	{ "bootloader", "^AT\\+QFASTBOOT|^AT!BOOTHOLD|^AT\\+QDOWNLOAD|^AT\\+SYSCMD=.*EDL" },
 	{ "power-off", "^AT\\+QPOWD|^AT\\+CPWROFF|^AT#SHDN|^AT\\+CPOF" },

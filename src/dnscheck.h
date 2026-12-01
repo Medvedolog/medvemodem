@@ -22,7 +22,8 @@
  *  "intercept": {"state": "ok"|"intercepted"|"skipped", "detail"},
  *  "nxdomain": {"state": "ok"|"rewritten"|"no-answer"|"error"|"skipped", "server", "ms", "detail"},
  *  "names": [{"name", "doh", "plain": {server: answer}, "verdict": "ok"|"stub"|"skipped"}],
- *  "blocked": {"state": "ok"|"stub"|"skipped", "detail"}}
+ *  "blocked": {"state": "ok"|"stub"|"skipped", "detail"},
+ *  "whitelist_dns": [{"address", "state": "ok"|"refused"|"no-answer"|"error", "ms"}]} (list lines answers|<address>)
  *
  * mm_dnsq writes a query; its length, 0 when it does not fit. mm_dns_first reads a reply to id:
  * its RCODE, -1 when it is not one; in out every A of the answer joined by commas, or a TXT's

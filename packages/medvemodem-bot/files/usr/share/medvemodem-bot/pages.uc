@@ -91,7 +91,8 @@ function onButton(cq, m) {
         let w = runAction(op, id);
         state.last.devices = 0; state.last.uplink = 0;
         freshen();
-        let page = cardOf(id, actionLine(op, id, w));
+        // the modem may have gone while the action ran (audit r29dev BOT-06): the list, not a card of nothing
+        let page = state.deviceSafe[id] ? cardOf(id, actionLine(op, id, w)) : ui.modemList(view());
         enqueue(page.text, 'info', {method:'editMessageText', edit:mid, markup:page.markup, html:true, urgent:true});
     }
     uloop.timer(250, go);
@@ -153,9 +154,9 @@ function onUpdate(up) {
         respond(page.text, page.markup);
     } else if (match(cmd, /^\/modem[0-9]{1,2}$/)) {
         freshen();
-        let n = int(substr(cmd, 6)) - 1;
-        if (n < 0 || n >= length(state.deviceIds)) { respond(lang.T('Modem not found. See /modems', 'Такого модема нет. Список: /modems')); return; }
-        let page = cardOf(state.deviceIds[n]);
+        let n = int(substr(cmd, 6)) - 1, ids = ui.visibleIds({ids:state.deviceIds, devices:state.deviceSafe});
+        if (n < 0 || n >= length(ids)) { respond(lang.T('Modem not found. See /modems', 'Такого модема нет. Список: /modems')); return; }
+        let page = cardOf(ids[n]);
         respond(page.text, page.markup);
     } else if (cmd == '/uplinks' || cmd == '/channels') { freshen(); respond(ui.uplinks(view())); }
     else if (cmd == '/sms') { freshen(); smsInbox(null); }

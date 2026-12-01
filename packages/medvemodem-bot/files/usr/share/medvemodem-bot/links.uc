@@ -6,7 +6,7 @@ import * as uloop from 'uloop';
 import * as log from 'log';
 import { label } from './safe.uc';
 import { classify, routeHealthy } from './policy.uc';
-import { discover, validPublicV4 } from './routes.uc';
+import { discover, telegramNet, validPublicV4 } from './routes.uc';
 import { start as transportStart, cleanup as transportCleanup } from './transport.uc';
 import { hooks, live, newCursor, pollCfg, secret, sendCfg, state } from './conf.uc';
 import { CREATES, dropItem, markUnsure, persistQueue, queueHead, remember, request, unsure } from './queue.uc';
@@ -18,14 +18,21 @@ function activeTasks() {
 // DNS may answer only through the main link); before any, the long-standing Bot API address. TLS still checks the
 // name: a wrong address only fails.
 function routed(route) {
-    if (!route || route.source != 'modem' || route.resolve) return route;
+    if (!route || route.resolve) return route;
+    // a SOCKS of the operator's own (not a tunnel manager's) that failed by name goes once by Telegram's address: the
+    // name may resolve to a tunnel's fake address or not at all through it (another bot 0.20.2, P11: 15 s by name, 0.5 s
+    // by the address); socks5h becomes socks5 so that curl takes the address it was given
+    let byIp = route.source == 'configured' && type(route.proxy) == 'string' && match(route.proxy, /^socks5h:\/\//) &&
+               state.proxyByIp?.[route.name];
+    if (route.source != 'modem' && !byIp) return route;
     let r = {};
     for (let k, v in route) r[k] = v;
+    if (byIp) r.proxy = replace(route.proxy, /^socks5h:/, 'socks5:');
     r.resolve = 'api.telegram.org:443:' + (state.telegramIp || '149.154.167.220');
     return r;
 }
 function reachedTelegram(route, result, kind) {
-    if (route && !route.proxy && route.source != 'emergency' && validPublicV4(result?.reached))
+    if (route && !route.proxy && route.source != 'emergency' && validPublicV4(result?.reached) && telegramNet(result.reached))
         state.telegramIp = result.reached;
     // a direct call that reached a fake-IP (198.18/15) went into a tunnel: podkop and its kin answer the router's DNS
     // with one and sing-box carries the connection (the owner 2026-10-28: «пишет напрямую хотя через прокси»); kept per
@@ -239,6 +246,11 @@ function callTelegram(kind, method, body) {
             if (state.errors[kind] != outcome.state)
                 log.syslog(log.LOG_WARNING, 'transport_%s_%s_route_%s', kind, outcome.state, label(route.name));
             state.errors[kind] = outcome.state;
+            // an own SOCKS that failed by name tries Telegram's address next, and back by name if that fails too (P11)
+            if (route.source == 'configured' && type(route.proxy) == 'string' && match(route.proxy, /^socks5h?:\/\//)) {
+                if (!state.proxyByIp) state.proxyByIp = {};
+                state.proxyByIp[route.name] = !state.proxyByIp[route.name];
+            }
             // what failed, where and when (audit R06): the status names it instead of guessing
             if (length(keys(state.routeErrors)) < 16 || state.routeErrors[route.name])
                 state.routeErrors[route.name] = {kind, state:outcome.state, at:time()};

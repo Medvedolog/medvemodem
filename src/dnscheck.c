@@ -196,6 +196,76 @@ static int ask(const char *dev, const char *server, const char *name, int type, 
 	return rc;
 }
 
+/*
+ * The resolvers that answer under an operator's whitelist (the owner, 2026-11-25: on every operator of the Belgorod
+ * region): each asked ya.ru (a name the whitelists let through) through dev at once, on one socket, the silent ones
+ * once more. [{"address", "state": "ok"|"refused"|"no-answer"|"error", "ms"}].
+ */
+static json_object *answers_check(const char *dev, char addrs[][64], int n, unsigned int seed)
+{
+	json_object *out = json_object_new_array();
+	struct sockaddr_storage sa[8];
+	socklen_t sl[8];
+	unsigned char q[8][300], r[1500];
+	int qn[8], state[8], ms[8], i, fd, tries;	/* state: -3 cannot ask, -2 silent, else the RCODE */
+	unsigned int id[8];
+	char got[256];
+
+	for (i = 0; i < n; i++) {
+		id[i] = (seed * 31 + (unsigned)i * 977) & 0xffff;
+		qn[i] = mm_dnsq(q[i], sizeof(q[i]), "ya.ru", id[i], 1, 1);
+		state[i] = qn[i] && server_addr(addrs[i], &sa[i], &sl[i]) && sa[i].ss_family == AF_INET ? -2 : -3;
+		ms[i] = -1;
+	}
+	fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd >= 0 && dev && setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, dev, (socklen_t)strlen(dev) + 1)) {
+		close(fd);
+		fd = -1;
+	}
+	for (tries = 0; fd >= 0 && tries < DNSCHECK_TRIES; tries++) {
+		struct timespec t0, t1;
+		int left = DNSCHECK_WAIT_MS, silent = 0;
+
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		for (i = 0; i < n; i++)
+			if (state[i] == -2 && sendto(fd, q[i], (size_t)qn[i], 0, (struct sockaddr *)&sa[i], sl[i]) >= 0)
+				silent++;
+		while (silent > 0 && left > 0) {
+			struct pollfd p = { .fd = fd, .events = POLLIN };
+			ssize_t len;
+
+			if (poll(&p, 1, left) <= 0)
+				break;
+			len = recv(fd, r, sizeof(r), 0);
+			clock_gettime(CLOCK_MONOTONIC, &t1);
+			for (i = 0; len > 0 && i < n; i++) {
+				int rc;
+
+				if (state[i] != -2 || (rc = mm_dns_first(r, (size_t)len, id[i], 1, got, sizeof(got))) < 0)
+					continue;
+				state[i] = rc;
+				ms[i] = (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+				silent--;
+				break;
+			}
+			left = DNSCHECK_WAIT_MS - (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+		}
+	}
+	if (fd >= 0)
+		close(fd);
+	for (i = 0; i < n; i++) {
+		json_object *a = json_object_new_object();
+
+		json_object_object_add(a, "address", json_object_new_string(addrs[i]));
+		json_object_object_add(a, "state", json_object_new_string(fd < 0 || state[i] == -3 ? "error" : state[i] == -2 ? "no-answer" :
+									  state[i] ? "refused" : "ok"));
+		if (ms[i] >= 0)
+			json_object_object_add(a, "ms", json_object_new_int(ms[i]));
+		json_object_array_add(out, a);
+	}
+	return out;
+}
+
 static json_object *part(const char *state, const char *detail)
 {
 	json_object *o = json_object_new_object();
@@ -331,9 +401,9 @@ static char *doh(const char *dev, const char *url, const char *name, char *out, 
 json_object *mm_dns_check(const char *dev, const char *list, const char *operator_dns, unsigned int seed)
 {
 	json_object *o = json_object_new_object(), *p, *res = json_object_new_array(), *names = json_object_new_array();
-	char out[256], err[128] = "", name[64], detail[400], kinds[8][16], addrs[8][64], blocked[8][64], url[256] = "", line[256];
+	char out[256], err[128] = "", name[64], detail[400], kinds[8][16], addrs[8][64], blocked[8][64], answers[8][64], url[256] = "", line[256];
 	char intercepted[400] = "", stub[800] = "", stubs[8][256], local[200] = "";
-	int rc, i, nres = 0, nnames = 0, operator_ms = -1, answered = 0, nlocal = 0;
+	int rc, i, nres = 0, nnames = 0, nanswers = 0, operator_ms = -1, answered = 0, nlocal = 0;
 	FILE *f = fopen(list, "r");
 	/* the device's round trip to the internet, measured by the engine (its reach check): unknown is -1 */
 	const char *pm = getenv("MEDVEMODEM_DNSCHECK_PATH_MS");
@@ -348,6 +418,8 @@ json_object *mm_dns_check(const char *dev, const char *list, const char *operato
 		if (!strcmp(a, "resolver") && b && c && nres < 8 && safe_word(b) && safe_word(c)) {
 			snprintf(kinds[nres], sizeof(kinds[nres]), "%s", b);
 			snprintf(addrs[nres++], sizeof(addrs[0]), "%s", c);
+		} else if (!strcmp(a, "answers") && b && nanswers < 8 && safe_word(b)) {
+			snprintf(answers[nanswers++], sizeof(answers[0]), "%s", b);
 		} else if (!strcmp(a, "name") && b && nnames < 8 && safe_word(b)) {
 			snprintf(blocked[nnames++], sizeof(blocked[0]), "%s", b);
 		} else if (!strcmp(a, "doh") && b && safe_word(b) && (!c || safe_word(c))) {
@@ -508,6 +580,11 @@ json_object *mm_dns_check(const char *dev, const char *list, const char *operato
 		}
 	}
 	json_object_object_add(o, "names", names);
+	/* 4. the resolvers known to answer under a whitelist: which of them answer through this modem now; the router
+	 * answering every public resolver itself makes this say nothing */
+	if (nanswers)
+		json_object_object_add(o, "whitelist_dns", nlocal && nlocal == answered ? json_object_new_array() :
+				       answers_check(dev, answers, nanswers, seed));
 	json_object_object_add(o, "blocked", nlocal && nlocal == answered ? part("skipped", "this router answers DNS itself") :
 				  part(*stub ? "stub" : !nnames || !*url ? "skipped" : "ok", stub));
 	return o;

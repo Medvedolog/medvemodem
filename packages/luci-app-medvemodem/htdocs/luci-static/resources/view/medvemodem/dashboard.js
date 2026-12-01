@@ -51,6 +51,13 @@ var bringup = rpc.declare({ object: 'medvemodem', method: 'bringup', params: ['i
 var setPriority = rpc.declare({ object: 'medvemodem', method: 'priority', params: ['order', 'set'], reject: true });
 var freeze = rpc.declare({ object: 'medvemodem', method: 'freeze', params: ['id', 'on', 'who'], reject: true });
 var pinCall = rpc.declare({ object: 'medvemodem', method: 'pin', params: ['id', 'pin', 'who'], reject: true });
+var recoverStep = rpc.declare({ object: 'medvemodem', method: 'recover', params: ['id', 'level', 'wait', 'source'], reject: true });
+var usbRescue = rpc.declare({ object: 'medvemodem', method: 'usb_rescue', params: ['id'], reject: true });
+var usbRescueRun = rpc.declare({ object: 'medvemodem', method: 'usb_rescue_run', params: ['id', 'what', 'gpio', 'confirm'], reject: true });
+/* as the modem page says it: the paused modems a controller restart takes down too */
+function pausedWarn(names) {
+	return _('Modems whose management is paused will switch off too: %s. They stay paused. If something is being done with them now (a firmware update, another program), wait until it ends.').format(names.map(function(n) { return words(n) || n; }).join(', '));
+}
 var getMetrics = rpc.declare({ object: 'medvemodem', method: 'metrics', params: ['id', 'max_age_ms'], reject: true });
 var getPresets = rpc.declare({ object: 'medvemodem', method: 'presets', params: ['id'], reject: true });
 var atCommand = rpc.declare({ object: 'medvemodem', method: 'at_command', params: ['id', 'command'], reject: true });
@@ -109,18 +116,7 @@ function words(value) {
 	return typeof value === 'string' && value !== '--' ? value : '';
 }
 function list(value) { return Array.isArray(value) ? value : []; }
-/* a channel that is not a modem by what it is (the owner, 2026-10-25: «проводной wan, pppoe, wan1, tun»): the interface's
- * protocol, its name when it is not plain «wan»; a tunnel's device by its own name */
-function wireName(p, dev) {
-	var iface = words(p && p.interface), proto = words(p && p.proto), d = words(dev || (p && p.device));
-	var KIND = { pppoe: 'PPPoE', pppoa: 'PPPoA', l2tp: 'L2TP', pptp: 'PPTP' };
-	if (iface) {
-		if (KIND[proto]) return iface === 'wan' ? KIND[proto] : _('%s “%s”').format(KIND[proto], iface);
-		return iface === 'wan' ? _('wired WAN') : _('wired WAN “%s”').format(iface);
-	}
-	if (/^(tun|tap|wg|utun)/.test(d)) return _('tunnel %s').format(d);
-	return d || _('not a modem');
-}
+var wireName = mm.wireName;
 /* the carriers a modem uses now, for the cards' CA line (the owner, 2026-10-23: «агрегацию прямо на карточке»), from what
  * there is: QMI's carrier aggregation (with ModemManager's 5G cell beside it), else ModemManager's serving cells, else the
  * bands a modem's own web names. [{name: «B3», mhz}] */
@@ -173,6 +169,12 @@ function peakText(pk) {
 }
 /* the arrow stays with its number: a narrow column breaks between the two pairs only (the owner, 2026-10-26) */
 function keep(v) { return String(v).replace(/ /g, '\u00a0'); }
+/* a node's children rebuilt only when what they say changes: the card's DOM stays put between ticks */
+function kids(node, key, make) {
+	if (node.mmKids === key) return;
+	node.mmKids = key;
+	node.replaceChildren.apply(node, make());
+}
 function rates(traffic) {
 	var t = traffic || {};
 	return typeof t.rx_rate === 'number' || typeof t.tx_rate === 'number' ? '↓\u00a0' + keep(rate(t.rx_rate) || '—') + ' · ↑\u00a0' + keep(rate(t.tx_rate) || '—') : '';
@@ -217,7 +219,8 @@ function usbWhen(t) {
 }
 /* a channel's role in words: the channels table and the plain USB tree */
 var CHAN_ROLE = { carrying: _('carries the traffic'), backup_ready: _('backup ready'), backup_not_ready: _('backup not ready'), backup_limited: _('backup, limited access'),
-	limited: _('whitelist only'), limited_tunnel: _('whitelisted; rest via tunnel'), no_internet: _('no internet'), checking: _('being checked'), down: _('no session') };
+	limited: _('whitelist only'), limited_tunnel: _('whitelisted; rest via tunnel'), no_internet: _('no internet'), checking: _('being checked'), down: _('no session'),
+	standing_by: _('standing by') };
 function usbEventWords(e, place) {
 	var who = place ? place(e.path) : e.path || '', p = words(e.product);
 	switch (e.kind) {
@@ -298,7 +301,7 @@ var ROLES = { carrying: [_('Primary uplink'), 'ok', null, _('Primary uplink')],
 	/* the whitelist with a tunnel over it that answers (the owner, 2026-10-28): the traffic passes, through the tunnel */
 	limited_tunnel: [_('Whitelisted; internet via tunnel'), 'ok', null, _('Main channel, through the tunnel')],
 	backup_limited: [_('Backup channel, limited access'), 'warn', _('Backup channel %d, limited access'), _('Backup, limited access'), _('Backup #%d (whitelist)')] };
-var REASONS = mm.REASONS;
+var REASONS = mm.REASONS, STAGES = mm.STAGES, RESULTS = mm.RESULTS;
 /* a tile folded or open as the person left it; never touched: open when it is the only modem (spec 25.9.7) */
 function stored(id, alone) {
 	try { var v = localStorage.getItem('mm:' + location.host + ':dashboard:' + id); return v ? v === 'open' : !!alone; }
@@ -355,7 +358,7 @@ function describe(device, status) {
 	var deniedAt = (device.connection || {}).registration_denied;
 	var denied = present && !(mmFresh && ['home', 'roaming'].indexOf(mm.registration) >= 0) && ((mmFresh && mm.registration === 'denied') || !!deniedAt);
 	/* a problem marked err colours the card's line red when it comes first (a SIM, a failed connection, a network error) */
-	var problems = [], errs = [], retune = false, rescue = false, prob = function(t, err) { problems.push(t); errs.push(!!err); };
+	var problems = [], errs = [], retune = false, rescue = false, fixStep = null, prob = function(t, err) { problems.push(t); errs.push(!!err); };
 	if (device.usb_power)
 		prob(_('USB power fault (kernel: "%s"). Rebooting will not help — use a powered USB hub or try another port.').format(words(device.usb_power.last)));
 	if (!present) prob(_('The modem is not found. Check its connection and power.'));
@@ -397,7 +400,7 @@ function describe(device, status) {
 		if (state === 'failed' && !denied) prob(_('The connection could not be set up.'), true);
 		if (state === 'disconnected' && !paused && !noSim && !denied && !(phone && !sharing)) prob(_('The connection is broken.'));
 		if (state === 'connected' && uplink.dns && uplink.dns.ok === false)
-			prob(_('Router DNS is not responding: the link is up, but domains fail to resolve. If using custom DNS under a whitelist, try 77.88.8.8 and 77.88.8.1.'));
+			prob(_('Router DNS is not responding: the link is up, but domains fail to resolve. If using custom DNS under a whitelist, try %s.').format(mmc.WL_DNS));
 		if (list(net.errors).length) prob(_('Network error: %s').format(net.errors.join(', ')), true);
 		if (state === 'connected' && uplink.role === 'no_internet') prob(_('The connection is up, but there is no internet access.') + ' ' + cap(checkWords(uplink.reach)) + '.');
 		if (health.state === 'stalled' && /^carrier restriction/.test(health.stalled || ''))
@@ -413,6 +416,13 @@ function describe(device, status) {
 		rescue = (health.state === 'stalled' && !/^(carrier restriction|registration denied)/.test(health.stalled || '')) ||
 			(['usb-reset', 'power-cycle'].indexOf(lastStep.level) >= 0 && lastStep.result === 'failed');
 		if (rescue) prob(_('If the modem does not answer at all, the last resort is on its page: restarting the USB controller or its power.'));
+		/* «Исправить» does the next step itself (the owner, 2026-11-23: «почему исправить перекидывает внутрь модема»): the
+		 * engine's next level of this trouble's own ladder (health.next_level, src/watch.c), when the modem supports it;
+		 * none (no ladder: a SIM, a configuration, the operator's refusal; spent; the last resort), the modem's page as
+		 * before (Gemini's review after r20: the card had walked the modem's levels in order whatever the trouble) */
+		var nextStep = typeof health.next_level === 'number' ? list((device.recovery || {}).levels).filter(function(l) {
+			return l && l.level === health.next_level && l.supported && STAGES[l.name]; })[0] : null;
+		fixStep = !rescue && health.state !== 'stalled' && !frozen && nextStep ? nextStep.name : null;
 	}
 	var roleKey = uplink.role === 'limited' && (uplink.tunnel || {}).ok === true ? 'limited_tunnel' : uplink.role;
 	var role = present && state === 'connected' ? ROLES[roleKey] : null;
@@ -466,9 +476,15 @@ function describe(device, status) {
 		 * the traffic (the owner, 2026-10-28: the main card lost its green frame) */
 		carrying: !frozen && !!role && ['carrying', 'limited', 'no_internet'].indexOf(uplink.role) >= 0,
 		tone: frozen ? 'paused' : noSim && !running && !paused && state !== 'connected' ? 'err' : paused ? 'paused' : problems.length ? 'warn' : role ? role[1] : state === 'connected' ? 'ok' : 'neutral',
-		rescue: rescue, unregistered: unregistered, paused: !!paused || !!frozen, frozen: !!frozen, pausedAuto: !!(paused && paused.by === 'netifd'), noIface: noIface, qmodemDown: !!(present && qmodemDown),
+		rescue: rescue, fixStep: fixStep, unregistered: unregistered, paused: !!paused || !!frozen, frozen: !!frozen, pausedAuto: !!(paused && paused.by === 'netifd'), noIface: noIface, qmodemDown: !!(present && qmodemDown),
 		rates: present && state === 'connected' ? rates(traffic) : '',
-		recovering: present && health.state === 'recovering' ? _('Recovery: %s…').format(REASONS[health.reason] || health.reason) : '',
+		/* a channel that carries nothing now: its speeds dimmed, so the active one stands out among many cards */
+		ratesIdle: !((traffic || {}).rx_rate >= 125) && !((traffic || {}).tx_rate >= 125),
+		/* the step that runs, by its name, whoever started it: «Исправить» on this card too (the owner, 2026-11-24: «если
+		 * восстановление у нас теперь показывается прямо на главной карточке») */
+		recovering: running && STAGES[(device.recovery || {}).current_level] ?
+			_('Recovery step in progress: “%s”').format(STAGES[device.recovery.current_level][0]) :
+			present && health.state === 'recovering' ? _('Recovery: %s…').format(REASONS[health.reason] || health.reason) : '',
 		check: present && state === 'connected' ? checkWords(uplink.reach, true) || '—' : '—',
 		session_traffic: present && state === 'connected' ? totals({ rx_bytes: traffic.rx_bytes, tx_bytes: traffic.tx_bytes }) : '—',
 		today: totals(traffic.day),
@@ -555,7 +571,7 @@ function describe(device, status) {
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r14';
+var VIEW_VERSION = '0.16.0-alpha1-r33';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -624,7 +640,7 @@ return view.extend({
 		 * трафик зеленым»: the order by ↑ ↓ in place of «why so»; a reason only when something is off, beside the status */
 		/* spec §42.2.1: «Пик ↓/↑» since the router's boot; the other heads short so the table does not grow, the full words
 		 * in their titles */
-		this.chanHeads = ['№', _('Channel'), _('Device'), _('Status'), _('Metric'), _('Today'), _('Peak'), _('Check'), _('Order')];
+		this.chanHeads = ['№', _('Channel'), _('Device'), _('Status'), _('Metric'), _('Today'), _('Peak'), _('Latency'), _('Order')];
 		var chanTitles = { 4: _('Metric (setting / kernel)'), 5: _('Traffic today'), 6: _('The highest speed over 5 seconds since the router booted, download / upload'),
 			7: _('The internet check through this channel'), 8: _('Order of the channels') };
 		this.chanTotal = E('p', { 'class': 'mm-faint mm-chans-total' });
@@ -842,29 +858,38 @@ return view.extend({
 			var card = self.cards.get(id), data = card && card.data;
 			if (!data) return;
 			var href = card.link.getAttribute('href'), tone = (card.state.className.match(/\bis-(\w+)/) || [])[1] || 'idle';
+			/* r31 (the owner, 2026-11-30: «весь ли там функционал как в карточной форме?»): what the card shows, cloned when it
+			 * shows, so the table says the same without a second way of reading the device */
+			var shown = function(n) { return n && !n.hidden && n.textContent && n.textContent !== '—' ? n.cloneNode(true) : null; };
+			var web = card.web.hidden ? null : E('a', { 'class': 'mm-web-chip', href: card.web.getAttribute('href'), title: card.web.title,
+				target: '_blank', rel: 'noopener noreferrer', click: function(ev) { ev.preventDefault(); card.web.click(); } }, card.web.textContent);
+			var sms = card.sms.hidden ? null : card.sms.cloneNode(true);
+			var hot = !card.temp.hidden && (card.temp.classList.contains('is-warm') || card.temp.classList.contains('is-hot')) ? card.temp.cloneNode(true) : null;
+			var rec = shown(card.recovering);
 			var short = data.short || card.state.textContent.split(' · ')[0];
 			var prob = card.problem.hidden ? '' : card.problem.title || card.problem.textContent;
 			/* one light a row (the owner, 2026-11-16: «два светофора не красиво»): the worse of the channel and its internet,
 			 * the internet's words beside it, the problem under it (no column of dashes of its own) */
-			var hTone = card.health.hidden ? '' : (card.health.className.match(/\bis-(\w+)/) || [])[1] || 'idle';
+			var hOn = !card.health.hidden && !card.healthText.hidden;
+			var hTone = !hOn ? '' : (card.health.className.match(/\bis-(\w+)/) || [])[1] || 'idle';
 			var SEV = { err: 4, warn: 3, paused: 3, run: 2, idle: 1 };
 			var lit = (SEV[hTone] || 0) > (SEV[tone] || 0) ? hTone : tone;
-			var light = E('span', { 'class': 'mm-light is-' + lit, title: card.state.textContent + (card.health.hidden ? '' : '\n' + card.health.textContent) +
+			var light = E('span', { 'class': 'mm-light is-' + lit, title: card.state.textContent + (!hOn ? '' : '\n' + card.healthText.textContent) +
 				(prob ? '\n' + prob : '') }, [E('i'), short]);
-			var net = card.health.hidden ? '' : E('span', { 'class': 'mm-faint mm-table-net' }, card.health.textContent);
+			var net = !hOn ? '' : E('span', { 'class': 'mm-faint mm-table-net' }, card.healthText.textContent);
 			var badge = card.badge.hidden ? null : card.badge.firstChild && card.badge.firstChild.cloneNode(true);
 			var op = card.network.textContent && card.network.textContent !== '—' ? card.network.textContent : '';
 			var bars = barsNode(); setBars(bars, data.icon);
 			/* one unit in the column (the owner, 2026-10-21: «где-то дБм, где-то проценты»): RSRP when any reading has it, the percent of
 			 * ModemManager only without */
 			var pct = data.icon && typeof data.icon.rsrp === 'number' ? _('%s dBm').format(data.icon.rsrp) : data.quality !== null ? data.quality + '%' : '';
-			var sigWords = card.signal.hidden ? '' : card.sigWords || '';
+			var sigWords = card.sigWords || '';
 			/* the card's own actions, by its buttons: one behaviour, one confirmation */
 			var acts = [];
-			if (!card.fix.hidden) acts.push(E('a', { 'class': 'mm-btn is-primary mm-fix-btn', href: card.fix.getAttribute('href'),
-				click: function(ev) { if (card.qmodemDown) { ev.preventDefault(); card.fix.click(); } } }, _('Fix')));
+			if (!card.fix.hidden) acts.push(E('a', { 'class': 'mm-btn is-primary mm-fix-btn', href: card.fix.getAttribute('href'), title: card.fix.title,
+				click: function(ev) { if (card.qmodemDown || (card.data || {}).fixStep) { ev.preventDefault(); card.fix.click(); } } }, _('Fix')));
 			if (!card.connect.hidden) acts.push(E('button', { type: 'button', 'class': 'mm-btn is-primary', click: function() { card.connect.click(); } }, card.connect.textContent));
-			var menuItems = [card.main, card.pin, card.pause, card.freeze, card.speed].filter(function(b) { return !b.hidden; }).map(function(b) {
+			var menuItems = [card.main, card.pin, card.pause, card.freeze, card.speed, card.forget].filter(function(b) { return !b.hidden; }).map(function(b) {
 				return E('button', { type: 'button', 'class': 'mm-btn is-quiet', click: function() { menu.open = false; b.click(); } }, b.textContent);
 			});
 			var menu = E('details', { 'class': 'mm-menu mm-more', toggle: function() { if (!menu.open && self.tableDirty) self.applyTable(); } }, [
@@ -881,16 +906,20 @@ return view.extend({
 					'aria-label': _('Select “%s”').format(card.titleLink.textContent),
 					change: function(ev) { ev.target.checked ? self.tableSel.add(id) : self.tableSel.delete(id); self.applyTable(); } }))),
 				E('td', { 'class': 'num', 'data-h': '№', title: self.ranked.indexOf(id) >= 0 ? _('Place in the channel priority') : _('No interface (excluded from priority)') }, String(i + 1)),
-								E('td', { 'data-h': _('Modem') }, [E('a', { href: href }, card.titleLink.textContent),
+								E('td', { 'data-h': _('Modem') }, [E('span', { 'class': 'mm-row mm-table-name' }, [E('a', { href: href }, card.titleLink.textContent), sms || '', web || '']),
 					card.subtitle.hidden ? '' : E('div', { 'class': 'mm-faint' }, card.subtitle.textContent)]),
-				E('td', { 'data-h': _('State') }, [E('span', { 'class': 'mm-row mm-table-state' }, [light, net,
+				E('td', { 'data-h': _('State') }, [E('span', { 'class': 'mm-row mm-table-state' }, [light, net, hot || '',
 					card.autofixBadge.hidden ? '' : (function(b) { b.addEventListener('click', function() { card.autofixBadge.click(); self.applyTable(); }); return b; })(card.autofixBadge.cloneNode(true))]),
 					/* two lines at most: the whole of it in the title and in the row opened (the owner, 2026-10-21: «ломают таблицу») */
-					prob ? E('div', { 'class': 'mm-table-prob mm-clamp2', title: prob },
+					/* a recovery under way says its step in the problem's place */
+					rec ? rec : prob ? E('div', { 'class': 'mm-table-prob mm-clamp2', title: prob },
 						firstSentence(data.problems[0]) + (data.problems.length > 1 ? ' (+' + (data.problems.length - 1) + ')' : '')) : '']),
 				E('td', { 'data-h': _('Operator') }, E('span', { 'class': 'mm-row mm-table-op' }, [badge || '', op || (badge ? '' : '—')])),
 				E('td', { 'data-h': _('Signal'), title: sigWords }, E('span', { 'class': 'mm-row mm-table-sig' }, [bars, pct || (bars.hidden ? sigWords || '—' : '')])),
-				E('td', { 'data-h': _('Today'), 'class': 'mm-table-today' }, (card.today.textContent || '—').replace(/ · /g, ' ')),
+				E('td', { 'data-h': _('Today'), 'class': 'mm-table-today' }, [(card.today.textContent || '—').replace(/ · /g, ' '),
+					/* the speed now and the last speed test, as the card says them */
+					shown(card.rates) ? E('div', { 'class': 'mm-table-rates' }, shown(card.rates)) : '',
+					shown(card.speedSaid) ? E('div', { 'class': 'mm-table-speed' }, shown(card.speedSaid)) : '']),
 				E('td', {}, E('div', { 'class': 'mm-row mm-table-acts' }, acts.concat([chev])))]);
 			rows.push(tr);
 			if (open) {
@@ -901,8 +930,12 @@ return view.extend({
 					if (!dd || dt.hidden || dd.hidden || !dd.textContent || dd.textContent === '—') continue;
 					kv.push(E('tr', {}, [E('th', {}, dt.textContent), E('td', {}, dd.textContent)]));
 				}
-				rows.push(E('tr', { 'class': 'mm-table-more' }, E('td', { colspan: '8' }, kv.length ? E('table', { 'class': 'mm-table mm-kvtable' }, E('tbody', {}, kv)) :
-					E('p', { 'class': 'mm-faint' }, _('No details yet.')))));
+				/* the card's lines above its details: the radio (cells, bands), the SIM and APN, the limit's bar, its notes */
+				var lines = [card.sub, card.sim, card.usage, card.freshness, card.firstNote, card.known, card.goneNote, card.ownerTag]
+					.map(shown).filter(Boolean);
+				rows.push(E('tr', { 'class': 'mm-table-more' }, E('td', { colspan: '8' }, [E('div', { 'class': 'mm-table-lines' }, lines),
+					kv.length ? E('table', { 'class': 'mm-table mm-kvtable' }, E('tbody', {}, kv)) :
+					lines.length ? '' : E('p', { 'class': 'mm-faint' }, _('No details yet.'))])));
 			}
 		});
 		this.tableBody.replaceChildren.apply(this.tableBody, rows);
@@ -989,9 +1022,9 @@ return view.extend({
 		refs.state = E('span', { 'class': 'mm-pill' });
 		refs.ownerTag = E('span', { 'class': 'mm-owner-tag', hidden: true });
 		refs.badge = E('span', { 'class': 'mm-badge-slot' });
-		refs.network = E('span'); refs.signal = E('span', { 'class': 'mm-signal mm-q-word' });
+		refs.network = E('span', { 'class': 'mm-net-tech' }); refs.signal = E('span', { 'class': 'mm-signal mm-q-word' });
 		refs.icon = barsNode(); refs.rates = E('span', { 'class': 'mm-rates mm-faint', hidden: true });
-		refs.numbers = E('span', { 'class': 'mm-mono mm-faint', hidden: true });
+		refs.numbers = E('span', { 'class': 'mm-mono mm-faint mm-nums', hidden: true });
 		refs.ca = E('span', { 'class': 'mm-mono mm-faint mm-ca', hidden: true });
 		refs.temp = E('span', { 'class': 'mm-mono mm-faint mm-temp', hidden: true });
 		refs.mimo = E('span', { 'class': 'mm-mono mm-faint mm-mimo', hidden: true });
@@ -1000,7 +1033,10 @@ return view.extend({
 		refs.problem = E('div', { 'class': 'mm-tile-prob mm-problem', hidden: true });
 		refs.freshness = E('p', { 'class': 'mm-faint', hidden: true });
 		/* the basic level: the internet through this modem as checked, apart from its role in the pill (second audit) */
-		refs.health = E('p', { 'class': 'mm-health', hidden: true });
+		/* the internet's words on the left, the speeds now on the right (Gemini's card review, 2026-11-24: the speeds belong
+		 * to the channel, not to the signal, and wandered in the radio line) */
+		refs.healthText = E('span', { 'class': 'mm-health-t' });
+		refs.health = E('p', { 'class': 'mm-health', hidden: true }, [refs.healthText, refs.rates]);
 		/* first by priority but not carrying (bench 2026-10-22, r82: the chosen card went first and read «резервный»
 		 * while the green frame stayed below): said apart */
 		refs.firstNote = E('p', { 'class': 'mm-faint mm-first-note', hidden: true });
@@ -1051,6 +1087,24 @@ return view.extend({
 		/* a button, not a bare link (the owner, 2026-10-16) */
 		refs.link = E('a', { 'class': 'mm-btn mm-open', href: href, role: 'button' }, _('Open the modem →'));
 		refs.fix = E('a', { 'class': 'mm-btn is-primary mm-fix-btn', href: href.replace('#', '#svc:'), hidden: true, click: function(ev) {
+			/* the next step of the ladder, here (the owner, 2026-11-23): one confirmation when it breaks the link, its
+			 * result in the corner; the card shows it running. No step to take: the modem's page (the link itself) */
+			var step = !refs.qmodemDown && refs.data && refs.data.fixStep, names = step && STAGES[step];
+			if (names) {
+				ev.preventDefault();
+				if (refs.fix.getAttribute('aria-busy')) return;
+				var name = refs.titleLink.textContent;
+				if (names[3] && !window.confirm(_('“%s” on “%s”: the link through this modem breaks (%s). Continue?').format(names[0], name, names[2])))
+					return;
+				refs.fix.setAttribute('aria-busy', 'true');
+				mm.toast('fix-' + id, _('“%s”: starting…').format(names[0]), 'run', 0);
+				return recoverStep(id, step, false, 'luci').then(function(r) {
+					r = r || {};
+					mm.toast('fix-' + id, _('“%s”: %s').format(names[0], RESULTS[r.result] || r.result || _('no answer')) +
+						(r.result !== 'started' && r.reason ? ' — ' + (PAUSE_WHY[r.reason] || r.reason) : ''), r.result === 'started' ? 'ok' : 'warn', 8000);
+				}, function() { mm.toast('fix-' + id, _('The MedveModem service does not answer.'), 'err', 8000); })
+					.finally(function() { refs.fix.removeAttribute('aria-busy'); return self.update(); });
+			}
 			/* QModem's dial stopped: started again here, one call (field 2026-10-20: «qmodem не перезапускается») */
 			if (!refs.qmodemDown) return;
 			ev.preventDefault();
@@ -1178,10 +1232,11 @@ return view.extend({
 		refs.node = E('article', { 'class': 'mm-card mm-mcard mm-tile', 'data-device-id': id }, [
 			E('div', { 'class': 'mm-mcard-top mm-card-head' }, [E('div', { 'class': 'mm-mcard-id' }, [refs.title, refs.subtitle]),
 				E('div', { 'class': 'mm-row mm-mcard-icons' }, [refs.autofixBadge, refs.web, refs.sms, refs.toggle])]),
-			E('div', {}, refs.state),
+			/* the modem's temperature right after the pill: the hardware's state, not the radio's */
+			E('div', { 'class': 'mm-state-line' }, [refs.state, refs.temp]),
 			refs.sum = E('div', { 'class': 'mm-sum mm-network' }, [E('a', { 'class': 'mm-to-radio', href: href.replace('#', '#radio:'),
 				title: _('Network and signal: cells, bands') }, refs.icon), refs.badge, refs.network]),
-			refs.sub = E('a', { 'class': 'mm-sum-sub mm-dots mm-to-radio', href: href.replace('#', '#radio:'), title: _('Network and signal: cells, bands') }),
+			refs.sub = E('a', { 'class': 'mm-sum-sub mm-pairs mm-to-radio', href: href.replace('#', '#radio:'), title: _('Network and signal: cells, bands') }),
 			refs.health, refs.firstNote, refs.sim, refs.usage,
 			refs.recovering, refs.problem, refs.autofix, refs.freshness, refs.known, refs.details, refs.goneNote,
 			E('div', { 'class': 'mm-actions' }, [refs.connect, refs.fix, refs.forget, refs.link, refs.more]),
@@ -1272,7 +1327,12 @@ return view.extend({
 			/* the badge names the operator: the line keeps the technology only */
 			/* «LTE+NR NSA» is the expert's (the owner, 2026-10-17); the others read «LTE / 5G» */
 			var tech = (lv === 'expert' ? techExact : techWords)(mm.access_tech);
-			text(card.network, badge ? tech || data.network : data.network.replace(techWords(mm.access_tech), tech));
+			var netText = badge ? tech || data.network : data.network.replace(techWords(mm.access_tech), tech);
+			/* the bars already say «LTE»: «LTE … в сети МегаФон LTE» said it twice; «5G» beside «LTE+NR NSA» stays */
+			/* nothing to add beside the bars and the badge: empty, not text()'s «—» for a missing field (the owner, 2026-11-30:
+			 * «что за длинное тире после ярлыка оператора») */
+			var netSaid = data.icon && data.icon.label && netText === data.icon.label ? '' : netText;
+			if (netSaid) text(card.network, netSaid); else card.network.textContent = '';
 			setBars(card.icon, data.icon);
 			var iface = words((device.connection || {}).interface);
 			card.pause.hidden = !data.present || !iface || data.frozen;
@@ -1294,7 +1354,7 @@ return view.extend({
 			var notFirst = !pinned && !gone && rank === 0 && data.present && !data.carrying && !data.frozen && carrier.device_id && carrier.device_id !== id;
 			text(card.firstNote, pinned ? (pin.dev ? _('Pinned: the internet goes through this modem only') : pin.why ? _('Pinned, but not acting: %s').format(pin.why) :
 				_('Pinned: the internet goes through this modem only once it is connected')) :
-				gone ? _('Traffic moved to the backup at %s: %s').format(hhmm(gone.since), mm.causeWords(gone.reason)) : notFirst ? _('Highest priority · traffic still on "%s"').format(carrierCard ? carrierCard.titleLink.textContent : words(carrier.name) || carrier.device) +
+				gone ? _('Traffic moved to the backup at %s: %s').format(hhmm(gone.since), mmc.causeWords(gone.reason)) : notFirst ? _('Highest priority · traffic still on "%s"').format(carrierCard ? carrierCard.titleLink.textContent : words(carrier.name) || carrier.device) +
 				((data.reach || {}).ok === false ? ': ' + _('this modem has no internet') : '') : '');
 			card.firstNote.hidden = !notFirst && !pinned && !gone;
 			var spDev = data.present && data.connected && !data.frozen ? words((device.uplink || {}).device) : '';
@@ -1317,7 +1377,10 @@ return view.extend({
 				data.unregistered || data.readingPending ? '' : data.quality === null ? _('no data') : data.quality + '%';
 			var sigSaid = data.icon || !sigWords ? sigWords : _('Signal: %s').format(sigWords);
 			card.sigWords = sigWords;	/* the table's column: the words without «Signal:» */
-			text(card.signal, sigSaid); card.signal.hidden = !sigSaid;
+			text(card.signal, sigSaid);
+			/* «Подробный»: the bars and the numbers say it; the word stays at «Базовый» and in the bars' title */
+			card.signal.hidden = !sigSaid || (lv !== 'normal' && data.present && typeof ((mm.signal || {}).lte || (mm.signal || {})['5g'] || {}).rsrp === 'number');
+			card.icon.title = sigWords;
 			card.signal.classList.toggle('z1', !!(data.icon && data.icon.noisy));
 			var sig = mm.signal || {}, c = sig.lte || sig['5g'] || {};
 			/* the carriers aggregated now (the owner, 2026-10-19), from the engine's CA cells; every level since 2026-10-20
@@ -1325,13 +1388,23 @@ return view.extend({
 			var caOn = data.present ? carriers(mm) : [];
 			var caMhz = caOn.every(function(x) { return x.mhz; }) ? caOn.reduce(function(a, x) { return a + x.mhz; }, 0) : 0;
 			var csnr = sinrOf(c);
-			text(card.numbers, typeof c.rsrp === 'number' ? 'RSRP ' + _('%s dBm').format(num(c.rsrp)) + (csnr !== null ? ' · SINR ' + _('%s dB').format(num(csnr)) : '') : '');
+			/* labels and units muted, the numbers bright; the RSRP's colour is the bars' zone (amber fair, red weak) */
+			var pair = function(label, value, cls) { return E('span', { 'class': 'mm-pair' }, [label + ' ', E('b', { 'class': cls || '' }, value)]); };
+			var crat = sig.lte ? 'lte' : 'nr', cnoisy = csnr !== null && zoneOf('sinr', csnr, crat) === 0;
+			var rz = typeof c.rsrp === 'number' ? (cnoisy ? 0 : zoneOf('rsrp', c.rsrp, crat)) : 3;
+			kids(card.numbers, [c.rsrp, csnr, rz, cnoisy].join('|'), function() {
+				return typeof c.rsrp === 'number' ? [pair('RSRP', _('%s dBm').format(num(c.rsrp)), rz < 2 ? 'z' + rz : '')]
+					.concat(csnr !== null ? [pair('SINR', _('%s dB').format(num(csnr)), cnoisy ? 'z0' : '')] : []) : []; });
 			text(card.ca, caOn.length > 1 ? 'CA ' + caOn.map(function(x) { return x.name; }).join('+') + (caMhz ? ', ' + _('%s MHz').format(num(caMhz)) : '') : '');
 			/* text() writes «—» for nothing: never a part of the line. The basic level says the signal in words and percent,
 			 * the numbers and the aggregation from «Подробный» (the owner, 2026-11-12, after 2026-11-08 had put them back) */
 			card.ca.hidden = lv === 'normal' || !(caOn.length > 1);
 			card.numbers.hidden = lv === 'normal' || !data.present || typeof c.rsrp !== 'number';
-			text(card.rates, data.rates); card.rates.hidden = !data.rates;
+			var rt = (device.uplink || {}).traffic || {};
+			kids(card.rates, data.rates, function() { return data.rates ? [E('span', { 'class': 'mm-rx' }, '↓\u00a0' + keep(rate(rt.rx_rate) || '—')),
+				E('span', { 'class': 'mm-tx' }, '↑\u00a0' + keep(rate(rt.tx_rate) || '—'))] : []; });
+			card.rates.hidden = !data.rates;
+			card.rates.classList.toggle('is-idle', !!data.ratesIdle);
 			/* «Подробный»: the main carrier's MIMO layers and the APN in use (the owner, 2026-11-08:
 			 * «MIMO 1×1», «APN: internet.beeline.ru») */
 			var prim = data.present ? list(mm.cells).filter(function(x) { return x && x.serving && typeof x.mimo_layers === 'number'; })
@@ -1340,7 +1413,7 @@ return view.extend({
 			card.mimo.hidden = lv === 'normal' || !prim;
 			var apnNow = data.present && data.connected ? words(device.connection && (device.connection.apn_in_use || device.connection.apn)) : '';
 			text(card.apn, apnNow ? 'APN ' + apnNow : '');
-			card.apn.hidden = lv === 'normal' || !apnNow;
+			card.apn.hidden = lv === 'normal' || !apnNow;	/* on the SIM's line: the profile's, not the radio's */
 			/* the modem's temperature, when its page's «Температура» asks for it (the owner, 2026-10-19): from «Подробный» */
 			var tp = lv !== 'normal' && data.present ? mmc.tempPrefs(id) : {};
 			/* a reading the modem no longer answers is said old, not shown as measured now (the owner, 2026-11-19: a hung T99
@@ -1348,10 +1421,13 @@ return view.extend({
 			var tOld = tp.c != null && Date.now() / 1000 - (tp.ok || tp.t || 0) > 3 * mmc.TEMP_EVERY_S;
 			text(card.temp, tp.dash && tp.c != null ? (tOld ? _('%s (old)').format(num(tp.c) + ' °C') : num(tp.c) + ' °C') : '');
 			card.temp.classList.toggle('mm-is-old', !!tOld);
+			/* quiet below 70 °C (5G modules run at 55–65 under load), amber to 80, red above: where they start to throttle */
+			card.temp.classList.toggle('is-warm', !tOld && tp.c != null && tp.c >= 70 && tp.c < 80);
+			card.temp.classList.toggle('is-hot', !tOld && tp.c != null && tp.c >= 80);
 			card.temp.hidden = !(tp.dash && tp.c != null);
 			if (tp.dash && !data.frozen) self.tempMeasure(id, tp);
 			/* the second line: only what is there, so the dots separate real parts */
-			card.sub.replaceChildren.apply(card.sub, [card.signal, card.numbers, card.ca, card.mimo, card.temp, card.apn, card.rates, card.speedSaid].filter(function(n) { return !n.hidden && n.textContent && n.textContent !== '—'; }));
+			card.sub.replaceChildren.apply(card.sub, [card.signal, card.numbers, card.ca, card.mimo, card.speedSaid].filter(function(n) { return !n.hidden && n.textContent && n.textContent !== '—'; }));
 			card.sum.hidden = card.sub.hidden = !data.present;
 			/* the basic level: the first problem's first sentence, the rest on the modem page («Исправить») */
 			/* «И ещё 3» opens the rest in place (the owner, 2026-10-20: «3. - события??») */
@@ -1364,7 +1440,11 @@ return view.extend({
 					card.probOpen ? _('Collapse') : probMore + ' →'));
 			card.problem.title = data.problems.join(' ');
 			card.problem.hidden = !data.problems.length;
-			text(card.sim, data.sim ? 'SIM: ' + data.sim : ''); card.sim.hidden = !data.present || !data.sim;
+			/* the APN beside the SIM (the profile's, not the radio's) */
+			kids(card.sim, (data.sim || '') + '|' + (card.apn.hidden ? '' : card.apn.textContent), function() {
+				return [data.sim ? E('span', {}, 'SIM: ' + data.sim) : ''].concat(card.apn.hidden ? [] : [card.apn]); });
+			card.sim.classList.add('mm-pairs');
+			card.sim.hidden = !data.present || (!data.sim && card.apn.hidden);
 			text(card.usageText, data.usage); card.usage.hidden = !data.present || !data.usage;
 			card.usageBar.hidden = data.usage_pct === null;
 			if (data.usage_pct !== null) card.usageBar.firstChild.style.width = data.usage_pct + '%';
@@ -1397,6 +1477,8 @@ return view.extend({
 			card.fix.hidden = !data.present || !data.problems.length || data.noIface || (device.recovery || {}).state === 'running';
 			/* the ladder spent: «Исправить» opens the last resort on the modem's page */
 			card.fix.setAttribute('href', card.link.getAttribute('href').replace('#', data.rescue ? '#rescue:' : '#svc:'));
+			/* what the button does, said before the press */
+			card.fix.title = data.fixStep && STAGES[data.fixStep] ? STAGES[data.fixStep][0] : '';
 			card.forget.hidden = card.goneNote.hidden = !!data.present;
 			/* taken off the list while away; back by itself once plugged in */
 			if (data.present) hiddenGone(id, false);
@@ -1407,8 +1489,11 @@ return view.extend({
 			card.sub.classList.toggle('mm-is-old', !!data.freshness); card.network.classList.toggle('mm-is-old', !!data.freshness);
 			/* the internet lamp at every level and in the table (the owner, 2026-11-12: «и в подробном режиме карточки тоже») */
 			var role = (device.uplink || {}).role, st = data.present && !data.frozen ? mmc.checkState(data.reach, role) : null;
-			text(card.health, st ? st.text : ''); card.health.hidden = !st;
+			text(card.healthText, st ? st.text : ''); card.healthText.hidden = !st;
+			card.health.hidden = !st && card.rates.hidden;
 			card.health.className = 'mm-health ' + (st ? 'is-' + st.tone : '');
+			/* a slow answer (over 500 ms, a T77W968's 1017 ms) in amber; the dot stays green: the internet is there */
+			card.healthText.classList.toggle('is-slow', !!st && st.tone === 'ok' && typeof (data.reach || {}).latency_ms === 'number' && data.reach.latency_ms > 500);
 			/* one action on a basic card: «Подключить» or «Исправить» when there is one; the name opens the modem anyway */
 			card.link.hidden = lv === 'normal' && (!card.connect.hidden || !card.fix.hidden);
 			text(card.known.firstChild, mmc.knownLess(device)); card.known.hidden = !mmc.knownLess(device);
@@ -1444,7 +1529,8 @@ return view.extend({
 		parts.sort(function(a, b) { return a[0] - b[0]; });
 		/* from three modems a count (UX audit 2026-10-17: the names fill a phone's header); the cards name them */
 		text(this.counts, !n ? _('No modems found.') : n < 3 ? _('Modems: %d — %s').format(n, parts.map(function(p) { return p[1]; }).join(', ')) :
-			_('Modems: %d · connected: %d').format(n, connected) + (n - connected ? ' · ' + _('without a link: %d').format(n - connected) : ''));
+			/* the modems on USB, not the ones kept after an unplug (the owner's r23 bench: «8 модемов, без связи 2», six plugged) */
+			_('Modems: %d · connected: %d').format(present, connected) + (present - connected ? ' · ' + _('without a link: %d').format(present - connected) : ''));
 		text(this.summary, !present ? _('No connected modems') : connected ? _('Active connections: %d').format(connected) : _('No confirmed connection'));
 		this.applyUplink(uplink, devices, connected, present);
 		this.applyActions(devices);
@@ -1483,10 +1569,10 @@ return view.extend({
 		/* at most once a minute (QModem's own tool on its port: every 2 min), one request at a time; a refusal (the port
 		 * busy with the modem page's own read) is asked again in 20 s and the last good reading kept up to 10 min (the
 		 * owner, 2026-10-20: «на дашборде оператор пока неизвестен» while the FM350's page named Билайн) */
-		var every = c.failed ? 20000 : ctl === 'qmodem' ? 120000 : 60000;
+		var period = ctl === 'qmodem' ? 120000 : 60000, every = c.failed ? 20000 : period;
 		if (!c.busy && (!c.asked || Date.now() - c.asked > every)) {
 			c.asked = Date.now(); c.busy = true;
-			getMetrics(id, ctl === 'qmodem' ? 120000 : 60000).then(function(r) {
+			getMetrics(id, period).then(function(r) {
 				if (self.readings[id] !== c) return;
 				if (r && r.metrics) {
 					/* field by field over the last one: a reading without the operator does not wipe it (review 2026-10-22) */
@@ -1516,7 +1602,10 @@ return view.extend({
 		}
 		if (c.mm && Date.now() - c.at > 600000) c.mm = null;
 		return c.mm ? Object.assign({}, d, { modemmanager: c.mm, reading_fresh: true,
-			reading_stale: Date.now() - c.at > (ctl === 'qmodem' ? 150000 : 90000),
+			/* stale only past what the asking itself allows: the service's cache may be a period old when it answers and the
+			 * next question comes a period later, so a good reading reaches two periods; 90 s against 60 + 60 greyed the
+			 * FM350 and the E3372-325 every other minute (the owner's bench, 2026-11-24: «данные модема устарели и сереет») */
+			reading_stale: Date.now() - c.at > 2 * period + 30000,
 			reading_age: Math.round((Date.now() - c.at) / 1000) }) :
 			Object.assign({}, d, { reading_failed: !!c.failed, reading_pending: !!c.busy });
 	},
@@ -1685,10 +1774,10 @@ return view.extend({
 		}
 		/* every modem, a down one too, after the channels that have a route (the owner, 2026-10-30: «только 4 модема, хотя в
 		 * системе 6») */
-		var self = this, rows = (paths || []).filter(function(p) { return p.device || p.device_id; });
+		var self = this, rows = (paths || []).filter(function(p) { return p.device || p.device_id || p.interface; });
 		/* each modem's role, for the plain USB tree too */
 		this.roleOf = {};
-		var roleOf = function(p) { return p.role === 'limited' && tunnelled ? 'limited_tunnel' : p.role; };
+		var roleOf = function(p) { return p.role === 'limited' && tunnelled ? 'limited_tunnel' : p.role === 'standby' ? 'standing_by' : p.role; };
 		rows.forEach(function(p) { if (p.device_id) self.roleOf[p.device_id] = roleOf(p); });
 		/* switched off in Settings → Internet and backup (the owner, 2026-10-26), per browser */
 		var on = true;
@@ -1704,7 +1793,9 @@ return view.extend({
 		this.chanBody.replaceChildren.apply(this.chanBody, rows.map(function(p, i) {
 			var d = byId[p.device_id] || {}, r = all.filter(function(x) { return x && x.device === p.device; })[0] || {};
 			var why = d.frozen ? _('management paused') : (d.connection || {}).deactivated ? _('deactivated') :
-				!p.device ? (d.present === false ? _('disconnected from USB') : _('no session: no network device')) :
+				!p.device ? (!p.device_id ? _('the interface is down (no cable or no address)') :
+					d.present === false ? _('disconnected from USB') : _('no session: no network device')) :
+				p.role === 'standby' ? _('not checked: the traffic goes elsewhere and failover is off') :
 				r.steered_away && fo && fo.pin && fo.pin.dev && fo.pin.dev !== p.device ? _('waits behind the pinned modem') :
 				r.steered_away && r.quota ? _('SIM data cap reached (deprioritized)') : r.steered_away && r.manual ? _('a manual channel waits') :
 				r.demoted ? _('answers again, kept last by the setting') :
@@ -1827,6 +1918,36 @@ return view.extend({
 						function() { mm.toast('feed-code', _('The browser did not let copy: the code %s.').format(code), 'warn', 8000); }); } },
 					_('Code %s').format(code)) : '']);
 		}));
+	},
+
+	usbReset: function(n) {
+		var self = this, names = STAGES['usb-reset'], name = words(n.name) || words(n.product) || n.vidpid || n.path;
+		if (!window.confirm(_('“%s” on “%s”: the link through this modem breaks (%s). Continue?').format(names[0], name, names[2]))) return Promise.resolve();
+		mm.toast('fix-' + n.device_id, _('“%s”: starting…').format(names[0]), 'run', 0);
+		return recoverStep(n.device_id, 'usb-reset', false, 'luci').then(function(r) {
+			r = r || {};
+			mm.toast('fix-' + n.device_id, _('“%s”: %s').format(names[0], RESULTS[r.result] || r.result || _('no answer')) +
+				(r.result !== 'started' && r.reason ? ' — ' + (PAUSE_WHY[r.reason] || r.reason) : ''), r.result === 'started' ? 'ok' : 'warn', 8000);
+		}, function() { mm.toast('fix-' + n.device_id, _('The MedveModem service does not answer.'), 'err', 8000); })
+			.finally(function() { return self.update(); });
+	},
+
+	usbController: function(n) {
+		var id = n.device_id;
+		return usbRescue(id).then(function(v) {
+			v = v || {};
+			if (v.refused || v.blocked) { mm.toast('usb-ctl', _('Not available: %s.').format(words(v.refused || v.blocked)), 'warn', 10000); return; }
+			var others = (v.devices || []).filter(function(d) { return d.device_id !== id; });
+			var ask = _('Restart the USB controller %s? The modem and every other device on it drop for a few seconds.').format((v.controller || {}).name || '') +
+				(others.length ? ' ' + _('Will go down too: %s.').format(others.map(function(d) { return words(d.name) || words(d.product) || d.vidpid || d.usb; }).join(', ')) : '') +
+				((v.paused || []).length ? ' ' + pausedWarn(v.paused) : '');
+			if (!window.confirm(ask)) return;
+			return usbRescueRun(id, 'controller', null, v.confirm || '').then(function(res) {
+				res = res || {};
+				mm.toast('usb-ctl', res.refused ? _('Not done: %s').format(words(res.refused)) :
+					_('The USB controller is being restarted: the modem comes back in a few seconds.'), res.refused ? 'warn' : 'ok', 10000);
+			});
+		}).catch(function() { mm.toast('usb-ctl', _('The MedveModem service does not answer.'), 'err', 8000); });
 	},
 
 	usbSwitch: function(on) {
@@ -1971,7 +2092,20 @@ return view.extend({
 				self.usbApply(self.usbLast);
 			}).catch(function() { self.usbDetail.appendChild(E('p', { 'class': 'mm-faint' }, _('The device is already disconnected.'))); });
 		}) }, _('Serial number and counters')) : '';
-		this.usbDetail.replaceChildren.apply(this.usbDetail, rows.length ? [E('dl', { 'class': 'mm-kv' }, rows), more,
+		/* the modem's USB reconnect and its controller's restart here too (the owner, 2026-11-30: «в Порты и устройства прямо в
+		 * модуле модема … кнопку полного сброса по УСБ порту, и для всей шины тоже»): each on a confirmation, a paused modem
+		 * left alone; a controller offers its restart through a modem on it (the engine names who goes down) */
+		var under = function(n, top) { for (var p = n, i = 0; p && i < 16; p = nodes[p.parent], i++) if (p.path === top.path) return true; return false; };
+		var via = sel && (sel.modem ? sel : sel.kind === 'controller' ?
+			all.filter(function(n) { return n.modem && n.device_id && under(n, sel); })[0] : null);
+		var acts = E('div', { 'class': 'mm-actions mm-usb-acts' });
+		if (sel && sel.modem && sel.device_id && !sel.frozen)
+			acts.appendChild(E('button', { type: 'button', 'class': 'mm-btn mm-usb-reset', click: mm.busy(function() { return self.usbReset(sel); }) },
+				STAGES['usb-reset'][0]));
+		if (via && via.device_id)
+			acts.appendChild(E('button', { type: 'button', 'class': 'mm-btn is-danger mm-usb-ctl', click: mm.busy(function() { return self.usbController(via); }) },
+				_('Restart the USB controller')));
+		this.usbDetail.replaceChildren.apply(this.usbDetail, rows.length ? [E('dl', { 'class': 'mm-kv' }, rows), acts.children.length ? acts : '', more,
 			E('p', { 'class': 'mm-faint' }, _('To compare with lsusb -t, install usbutils in Settings → Components. The speed is the USB link\'s speed, not traffic.'))] :
 			[E('p', { 'class': 'mm-faint' }, _('Pick a device in the tree.'))]);
 		/* the port's name: a port with or without a device in it, not a controller */

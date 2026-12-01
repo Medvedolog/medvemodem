@@ -102,7 +102,7 @@ case "$REL" in
     25.12.*) PM=apk; EXT=apk; SDK_RELEASE=25.12.6 ;;
     *) fail "unsupported OpenWrt $REL" ;;
 esac
-case "$ARCH" in aarch64_cortex-a53|aarch64_generic|x86_64) ;; *) fail "no release archive for $ARCH" ;; esac
+case "$ARCH" in aarch64_cortex-a53|aarch64_generic|x86_64|mipsel_24kc) ;; *) fail "no release archive for $ARCH" ;; esac
 if [ -n "$TAG" ]; then
     case "$TAG" in v[0-9]*) ;; *) fail 'invalid tag: expected v<version>' ;; esac
     case "$TAG" in *[!A-Za-z0-9._-]*) fail 'invalid tag' ;; esac
@@ -369,7 +369,9 @@ show_release() {
         cat "$TMP/highlights"
     elif command -v jsonfilter >/dev/null 2>&1 &&
          fetch "https://api.github.com/repos/Medvedolog/medvemodem/releases/tags/$TAG" "$TMP/release.json" >/dev/null 2>&1; then
-        jsonfilter -i "$TMP/release.json" -e '@.body' 2>/dev/null || say 'No release highlights provided.'
+        # the page's English highlights only: the Russian description follows them after a «---» line
+        jsonfilter -i "$TMP/release.json" -e '@.body' 2>/dev/null | sed '/^---[[:space:]]*$/,$d' | grep . ||
+            say 'No release highlights provided.'
     else
         say 'No release highlights provided.'
     fi

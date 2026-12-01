@@ -47,6 +47,14 @@ function netLinks(addr) {
                    reach:d.uplink?.reach, ms:d.uplink?.reach == 'available' ? d.uplink?.latency_ms : null});
     }
     let dd = addr['default']?.device;
+    // the other channels the engine watches (a wired WAN, a Wi-Fi uplink): any channel can be checked, not only a modem
+    // (the owner, 2026-11-25); the one carrying the default route is the main route's line
+    for (let p in (type(state.uplinks?.paths) == 'array' ? state.uplinks.paths : [])) {
+        let dev = p?.device;
+        if (p?.device_id || type(dev) != 'string' || !match(dev, /^[A-Za-z0-9._@-]{1,15}$/) || seen[dev] || dev == dd) continue;
+        seen[dev] = true;
+        push(out, {key:'d:' + dev, name:p.interface || dev, device:dev, addr:addr.addrs?.[dev], role:p.role, wired:true});
+    }
     if (type(dd) == 'string' && match(dd, /^[A-Za-z0-9._@-]{1,15}$/))
         push(out, {key:'main', name:null, device:dd, addr:addr['default'].src || addr.addrs?.[dd], main:true, modem:!!seen[dd]});
     return out;
@@ -56,7 +64,7 @@ function netView(note) {
     // the engine's last look at other modem helpers (its neighbours helper, every 10 min)
     try { nb = state.bus ? state.bus.call('medvemodem', 'neighbours', {}) : null; } catch (e) { nb = null; }
     return ui.netPage({links:netLinks(addr), cache:state.net, note, now:time(), busy:!!state.netJob, neighbours:nb,
-                       wlmode:state.uplinks?.wlmode, control:CONTROL});
+                       wlmode:state.uplinks?.wlmode, tunnel:state.uplinks?.tunnel, control:CONTROL});
 }
 // «🚧 Белые списки»: the engine's channels and whitelist mode, the blocking test's last answer
 function wlView(note) {
@@ -82,6 +90,12 @@ function netEdit(mid, page) {
 // one job: kind 'ip', 'tunnel' or 'svc' (with the link); the command line is built from checked names only
 // the same as transport.uc's: an input callback so the pinned ucode closes the task's pipes (an fd per press otherwise)
 function noInput() { return null; }
+// «Все каналы»: each device once, the main route by its own device when no modem carries it
+function allLinks() {
+    let out = [];
+    for (let l in netLinks(netAddr())) if (!(l.main && l.modem)) push(out, l);
+    return out;
+}
 function netJob(kind, link, mid) {
     if (state.netJob) return false;
     let cmd = null;
@@ -89,14 +103,16 @@ function netJob(kind, link, mid) {
         let devs = ['-'];
         for (let l in netLinks(netAddr())) if (!l.main) push(devs, l.device);
         cmd = NETINFO + ' public ' + join(' ', slice(devs, 0, 6));
-    } else if (kind == 'tunnel') cmd = NETINFO + ' tunnel';
+    // the engine asks the tunnel itself once a minute while a channel is limited: its fresh answer stands for the
+    // outside checks (the owner, 2026-11-25), the helper reads the managers only
+    } else if (kind == 'tunnel') cmd = NETINFO + ' tunnel' + (type(state.uplinks?.tunnel) == 'object' ? ' local' : '');
     else if (kind == 'blocks') cmd = 'blocks';
     else if (kind == 'svc' && link && match(link.device, /^[A-Za-z0-9._@-]{1,15}$/)) cmd = NETCHECK + ' ' + link.device;
     if (!cmd) return false;
-    // the blocking test: every connected modem, one after another (netcheck runs one at a time on the router), each
-    // straight through its own device; the router's routes are not touched
+    // every channel, one after another (netcheck runs one at a time on the router), each straight through its own
+    // device; the router's routes are not touched
     let modems = [];
-    if (kind == 'blocks') for (let l in netLinks(netAddr())) if (!l.main) push(modems, l);
+    if (kind == 'blocks') modems = allLinks();
     modems = slice(modems, 0, 8);
     let job = {kind, link, started:time(), id:++state.jobId, limit:kind == 'blocks' ? 45 * max(1, length(modems)) + 15 : 45};
     state.netJob = job;
@@ -106,7 +122,7 @@ function netJob(kind, link, mid) {
         let rows = [];
         for (let l in modems) {
             let r = runJson('timeout 40 ' + NETCHECK + ' ' + l.device + ' 2>/dev/null');
-            push(rows, {name:l.name, device:l.device, results:type(r?.results) == 'array' ? slice(r.results, 0, 24) : null, error:r?.error});
+            push(rows, {name:l.name || l.device, device:l.device, results:type(r?.results) == 'array' ? slice(r.results, 0, 24) : null, error:r?.error});
         }
         pipe.send({rows});
     }, (msg) => {
@@ -117,7 +133,7 @@ function netJob(kind, link, mid) {
         else if (kind == 'tunnel') state.net.tunnel = r ? {at, r} : {at, r:{}};
         else if (kind == 'blocks') state.net.blocks = {at, rows:type(msg?.rows) == 'array' ? msg.rows : []};
         else state.net.svc = {at, link, results:type(r?.results) == 'array' ? slice(r.results, 0, 24) : null, error:r?.error};
-        netEdit(mid, kind == 'blocks' ? wlView() : netView());
+        netEdit(mid, kind == 'blocks' && state.netFrom == 'wl' ? wlView() : netView());
     }, noInput);
     if (!job.task) { state.netJob = null; return false; }
     return true;
@@ -137,12 +153,13 @@ function onNet(pressed, answer, edit, mid) {
         return;
     }
     if (pressed.kind == 'net_wlpage') { answer(''); edit(wlView()); return; }
-    if (pressed.kind == 'net_svcpick') { answer(''); edit(ui.svcPick(netLinks(netAddr()))); return; }
+    // one service check (the owner, 2026-11-25): a channel, or all of them, from «Сеть» and «Белые списки» alike; the page
+    // it was asked from gets the answer of all
+    if (pressed.kind == 'net_svcpick') { state.netFrom = pressed.from || 'net'; answer(''); edit(ui.svcPick(netLinks(netAddr()), state.netFrom)); return; }
     if (pressed.kind == 'net_blocks_ask') {
-        let n = 0;
-        for (let l in netLinks(netAddr())) if (!l.main) n++;
+        let n = length(allLinks());
         answer('');
-        edit(n ? ui.blocksConfirm(n) : wlView(lang.T('No connected modems to test.', 'Нет подключённых модемов для проверки.')));
+        edit(n ? ui.blocksConfirm(n, state.netFrom) : (state.netFrom == 'wl' ? wlView : netView)(lang.T('No channels to test.', 'Нет каналов для проверки.')));
         return;
     }
     // spec §44: the admin's word on the whitelist mode, with management allowed only; the engine does the rest
@@ -167,7 +184,7 @@ function onNet(pressed, answer, edit, mid) {
         return;
     }
     answer(lang.T('Checking…', 'Проверка…'));
-    edit(kind == 'blocks' ? wlView() : netView());
+    edit(kind == 'blocks' && state.netFrom == 'wl' ? wlView() : netView());
 }
 
 export { netView, netWatchdog, onNet, wlView };

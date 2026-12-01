@@ -623,8 +623,9 @@ static void radio_rollback(const char *id, const char *why)
 	int tries;
 	char reason[160];
 
-	if (!t || !rec || !json_object_get_boolean(json_object_object_get(rec, "present")))
-		return;		/* the modem is away: tried again when it is back */
+	/* the modem is away, or frozen (nobody touches it: an external audit of r18): tried again when it is back */
+	if (!t || !rec || !json_object_get_boolean(json_object_object_get(rec, "present")) || frozen(id))
+		return;
 	tries = json_object_get_int(json_object_object_get(t, "tries")) + 1;
 	json_object_object_add(t, "tries", json_object_new_int(tries));
 	snprintf(reason, sizeof(reason), "%s", why);
@@ -948,6 +949,9 @@ int m_radio_confirm(struct ubus_context *ctx, struct ubus_object *obj,
 			broadcast("medvemodem.radio", t);
 		}
 	} else if (!strcmp(action, "rollback")) {
+		/* frozen: radio_rollback waits for the unfreeze; said, not answered as if it ran (Gemini, after r20) */
+		if (frozen(id))
+			return at_refuse(ctx, req, id, "the modem is frozen by the operator", NULL);
 		radio_rollback(id, "taken back by the operator");
 	} else {
 		return UBUS_STATUS_INVALID_ARGUMENT;

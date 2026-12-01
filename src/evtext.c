@@ -92,7 +92,7 @@ static const char *const words[][2] = {
 	{ "luci", "from LuCI" }, { "cli", "from the command line" }, { "automatic", "automatically" },
 	{ "operator", "by the operator" }, { "user_requested", "manually" }, { "session_stuck", "session failed to connect" }, { "mm_bearer_stuck", "ModemManager holds a dead connection" },
 	{ "registration_stuck", "the modem does not register" }, { "modem_firmware_hang", "modem not responding" },
-	{ "no_internet", "connected but no internet" }, { "registration_denied", "registration denied" },
+	{ "no_internet", "connected but no internet" }, { "registration_denied", "registration denied" }, { "ussd_cs_fallback", "registration lost after a USSD on LTE" },
 };
 
 static const char *lookup(const char *const (*table)[2], size_t n, const char *key, const char *fallback)

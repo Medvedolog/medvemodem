@@ -43,6 +43,22 @@ medvemodem_request() {
 	json_dump
 }
 
+# A dial that found no network: the modem goes on searching by itself, and a next dial at once held its AT port nearly
+# all the time, the console, the eSIM and the slot switch refused (the owner's FM350 on a dead eSIM profile, 2026-11-30).
+# 30 s, 1, 2, then 5 min between such tries, counted per interface until a dial connects or the SIM changes (the engine
+# removes the count, in its run directory, when it starts the watch after a SIM change); the port free meanwhile
+medvemodem_backoff() {
+	local dir="${MEDVEMODEM_PROTO_STATE:-/var/run/medvemodem}" n s
+	mkdir -p "$dir" 2>/dev/null
+	n=$(cat "$dir/proto-$1.fails" 2>/dev/null)
+	case "$n" in ''|*[!0-9]*) n=0 ;; esac
+	n=$((n + 1))
+	echo "$n" > "$dir/proto-$1.fails"
+	case "$n" in 1) s=30 ;; 2) s=60 ;; 3) s=120 ;; *) s=300 ;; esac
+	echo "medvemodem: $1: no network for the modem ($n in a row): the next dial in $s s"
+	sleep "${MEDVEMODEM_PROTO_BACKOFF:-$s}"
+}
+
 proto_medvemodem_setup() {
 	local interface="$1"
 	local device device_id apn pdptype reply result ipv4 plen gw why dns pdp zone
@@ -66,18 +82,33 @@ proto_medvemodem_setup() {
 	}
 	why=$(printf '%s' "$reply" | jsonfilter -e '@.refused' 2>/dev/null)
 	if [ -n "$why" ]; then
-		# a configuration problem: retrying the same request cannot help
 		echo "medvemodem: dial refused for $device_id: $why"
-		proto_notify_error "$interface" DIAL_REFUSED
-		proto_block_restart "$interface"
+		case "$why" in
+		# a configuration problem or another owner's modem: retrying the same request cannot help
+		*'no AT dial recipe'*|*'pdptype must be'*|*'frozen by the operator'*|*'QModem drives'*|*'QModem owns'*|*"QModem's section"*|*'ModemManager owns'*)
+			proto_notify_error "$interface" DIAL_REFUSED
+			proto_block_restart "$interface"
+			return 1 ;;
+		esac
+		# the modem busy for a moment (another AT job, a recovery, ModemManager still probing, the port held, a
+		# modem not yet on USB): netifd tries again after a pause. Blocked, the interface stayed down for good
+		# (the owner's bench, r26 2026-11-27: the FM350's mm7 refused once at the engine's start, «the same kind of AT
+		# job is already running», and never came up)
+		proto_notify_error "$interface" DIAL_BUSY
+		sleep "${MEDVEMODEM_PROTO_PAUSE:-10}"
 		return 1
 	fi
 	result=$(printf '%s' "$reply" | jsonfilter -e '@.result' 2>/dev/null)
 	if [ "$result" != connected ]; then
-		echo "medvemodem: dial failed for $device_id: $(printf '%s' "$reply" | jsonfilter -e '@.error' 2>/dev/null)"
+		why=$(printf '%s' "$reply" | jsonfilter -e '@.error' 2>/dev/null)
+		echo "medvemodem: dial failed for $device_id: $why"
 		proto_notify_error "$interface" DIAL_FAILED
+		case "$why" in
+		*'no network registration'*|*'refused the registration'*) medvemodem_backoff "$interface" ;;
+		esac
 		return 1
 	fi
+	rm -f "${MEDVEMODEM_PROTO_STATE:-/var/run/medvemodem}/proto-$interface.fails"
 	ipv4=$(printf '%s' "$reply" | jsonfilter -e '@.ipv4')
 	plen=$(printf '%s' "$reply" | jsonfilter -e '@.prefix_len')
 	# no gateway: the default route on the link (a cellular link is point to point; the modem names none)

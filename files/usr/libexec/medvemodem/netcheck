@@ -1,6 +1,6 @@
 #!/bin/sh
 # Which services answer through one modem (the «Проверка сервисов» button):
-#   netcheck <dev>
+#   netcheck <dev> [<plmn>]
 # asks every service of the list in parallel through <dev> (curl --interface: the modem's
 # own operator, whatever the default route), TLS verified, 8 s each, and prints
 #   {"device", "at", "results": [{"id", "name", "group", "verdict", "code", "ms"}]}
@@ -8,6 +8,8 @@
 # tls (the handshake failed), cert (the certificate did not verify: interception),
 # tunnel (the router's DNS gave a FakeIP of podkop and its kin, 198.18.0.0/15: the name goes to the tunnel, the
 # modem cannot be judged by it), other (an answer of another code). One run at a time on the router.
+# An operator's own site is asked only for the SIM's operator (<plmn>, else the channel's from `medvemodem channels`);
+# without one, or for an operator the list does not know, all of them.
 # Exit: 0 done; 1 busy; 2 bad device; 3 no curl; 4 no root certificates (package ca-bundle).
 
 # rpcd's file exec hands the caller's environment over (LuCI's fs.exec(cmd, args, env)), and this runs as
@@ -26,9 +28,16 @@ LIST=${MEDVEMODEM_NETCHECK_LIST:-/usr/share/medvemodem/netcheck.list}
 # the Telegram bot runs it as its own user (2026-10-28): its run directory is its own
 if [ "$(id -u)" = 0 ]; then RUN=${MEDVEMODEM_NETCHECK_RUN:-/tmp/medvemodem/netcheck}
 else RUN=${MEDVEMODEM_NETCHECK_RUN:-/tmp/medvemodem-bot/netcheck}; fi
-dev=$1
+dev=$1 plmn=${2:-}
 
 case "$dev" in ''|*[!A-Za-z0-9._@-]*) echo '{"error":"bad device"}'; exit 2 ;; esac
+if [ -z "$plmn" ] && command -v medvemodem >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+	plmn=$(medvemodem channels 2>/dev/null | jsonfilter -e "@[@.device='$dev'].operator" 2>/dev/null | head -n 1)
+fi
+case "$plmn" in [0-9][0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) plmn= ;; esac
+# the operator's sites to skip: none when the SIM's operator has none of its own in the list
+own=
+[ -n "$plmn" ] && own=$(awk -F'|' -v p="$plmn" '$1 !~ /^#/ && $6 != "" { n = split($6, a, " "); for (i = 1; i <= n; i++) if (a[i] == p) print $1 }' "$LIST")
 command -v curl >/dev/null 2>&1 || { echo '{"error":"no curl"}'; exit 3; }
 # without the root certificates every check would read as interception: say so instead
 CA=${MEDVEMODEM_NETCHECK_CA:-/etc/ssl/certs}
@@ -47,8 +56,9 @@ trap 'rm -rf "$RUN"' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; exit 1' INT TERM HUP
 
 n=0
-while IFS='|' read -r id name group url extra; do
+while IFS='|' read -r id name group url extra ops; do
 	case "$id" in ''|\#*) continue ;; esac
+	[ -n "$own" ] && [ -n "$ops" ] && [ "$id" != "$own" ] && continue
 	n=$((n + 1))
 	(
 		# the device in curl's strict form (if!: never taken for an address or a host), no proxy from the environment

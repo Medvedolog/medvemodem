@@ -9,7 +9,10 @@ import { freshen, view } from './engine.uc';
 
 // a card with its place among the modems: the arrows go round, the main one is marked
 function cardOf(id, result) {
-    let ids = state.deviceIds, n = index(ids, id), total = length(ids);
+    // the modems the list shows (BOT-01); a card asked for a hidden one still opens, among all of them
+    let ids = ui.visibleIds({ids:state.deviceIds, devices:state.deviceSafe});
+    if (index(ids, id) < 0) ids = state.deviceIds;
+    let n = index(ids, id), total = length(ids);
     // the data's own time beside the page's (audit R07: an old green card said «Обновлено» now while the engine was down)
     return ui.card(state.deviceSafe[id], {n:n + 1, total, main:ui.mainId(view()) == id, control:CONTROL, now:time(),
         readAt:state.devicesReadAt, stale:state.engine != 'ok' || time() - (state.devicesReadAt || 0) > 3 * REFRESH_SECONDS,

@@ -41,6 +41,8 @@ config notifications 'events'
 	option mode 'smart'
 	# the kinds (1: on): backup modems, ModemManager/QModem restarts, traffic limits, «MedveModem restarted»
 	option backup '1'
+	# a backup channel under the operator's whitelist, after the SMS alerts' minutes (medvemodem.alerts whitelist_min)
+	option whitelist '1'
 	option services '1'
 	# the router's own trouble in the kernel's words (a dead USB controller, voltage, hangs)
 	option kernel '1'

@@ -343,6 +343,8 @@ static void move_or_merge(json_object *ops, json_object *img, const char *type, 
 	json_object_object_add(op, "section", json_object_new_string(sec));
 	/* mm_cfg_check deletes a section only as it was read (review 2026-11-15: without it every merge was skipped) */
 	json_object_object_add(op, "expect", json_object_get(s));
+	/* where it went, for the journal (mm_identity_moves; Gemini's review of r16: a merge that copied no field was lost) */
+	json_object_object_add(op, "into", json_object_new_string(to));
 	json_object_array_add(ops, op);
 }
 
@@ -388,6 +390,186 @@ json_object *mm_identity_follow(json_object *img, json_object *present)
 		}
 	}
 	return ops;
+}
+
+#define VID_PARK "parked:vid:"
+
+/* "parked:vid:<vid>@<port id>" -> its vid and port id; false for anything else */
+static bool vid_parked(const char *id, char *vid, size_t vsize, const char **port)
+{
+	const char *at;
+
+	if (!id || strncmp(id, VID_PARK, strlen(VID_PARK)) || !(at = strchr(id + strlen(VID_PARK), '@')) || !at[1] ||
+	    (size_t)(at - id - strlen(VID_PARK)) >= vsize || at == id + strlen(VID_PARK))
+		return false;
+	snprintf(vid, vsize, "%.*s", (int)(at - id - strlen(VID_PARK)), id + strlen(VID_PARK));
+	*port = at + 1;
+	return true;
+}
+
+bool mm_identity_vid_parked(const char *id, char *vid, size_t vsize, char *port, size_t psize)
+{
+	const char *p;
+
+	if (!vid_parked(id, vid, vsize, &p))
+		return false;
+	snprintf(port, psize, "%s", p);
+	return true;
+}
+
+/*
+ * The parked section back in its port, where a section of unknown maker (no usb_vid: made by the engine or by hand
+ * before a pass stamped it) is: the parked one is the port's proven owner, so its fields win and the other's own extras
+ * stay (Gemini's review of r15: a plain merge kept the other's name). Then the parked one goes.
+ */
+static void merge_over(json_object *ops, json_object *img, const char *type, const char *sec, json_object *s, const char *opt,
+		       const char *to)
+{
+	json_object *t = NULL, *op;
+	const char *tsec = other_section(img, type, opt, to, sec, &t);
+
+	json_object_object_foreach(s, k, v) {
+		json_object *have = NULL;
+
+		if (k[0] == '.' || !strcmp(k, opt) || (json_object_object_get_ex(t, k, &have) && json_object_equal(have, v)))
+			continue;
+		op = json_object_new_object();
+		json_object_object_add(op, "op", json_object_new_string("set"));
+		json_object_object_add(op, "package", json_object_new_string("medvemodem"));
+		json_object_object_add(op, "section", json_object_new_string(tsec));
+		json_object_object_add(op, "option", json_object_new_string(k));
+		json_object_object_add(op, "value", json_object_get(v));
+		json_object_object_add(op, "expect", have ? json_object_get(have) : NULL);
+		json_object_array_add(ops, op);
+	}
+	/* the other modem's keys go: left, the IMEI follow would take this section to that modem (Gemini's review of r16) */
+	for (const char *const *k = (const char *const[]){ "imei_key", "sim_key", NULL }; *k; k++) {
+		json_object *have = NULL;
+
+		if (json_object_object_get_ex(s, *k, NULL) || !json_object_object_get_ex(t, *k, &have))
+			continue;
+		op = json_object_new_object();
+		json_object_object_add(op, "op", json_object_new_string("delete"));
+		json_object_object_add(op, "package", json_object_new_string("medvemodem"));
+		json_object_object_add(op, "section", json_object_new_string(tsec));
+		json_object_object_add(op, "option", json_object_new_string(*k));
+		json_object_object_add(op, "expect", json_object_get(have));
+		json_object_array_add(ops, op);
+	}
+	op = json_object_new_object();
+	json_object_object_add(op, "op", json_object_new_string("delete-section"));
+	json_object_object_add(op, "package", json_object_new_string("medvemodem"));
+	json_object_object_add(op, "section", json_object_new_string(sec));
+	json_object_object_add(op, "expect", json_object_get(s));
+	json_object_object_add(op, "into", json_object_new_string(to));
+	json_object_array_add(ops, op);
+}
+
+json_object *mm_identity_vid_guard(json_object *img, json_object *vids, json_object *present)
+{
+	json_object *ops = json_object_new_array();
+	size_t t;
+
+	if (!img || !vids)
+		return ops;
+	json_object_object_foreach(img, sec, s) {
+		const char *type = ostr(s, ".type"), *opt = NULL, *id, *now, *had, *port, *key = ostr(s, "imei_key"), *here;
+		char vid[16], parked[320];
+
+		for (t = 0; type && t < sizeof(keyed) / sizeof(keyed[0]); t++)
+			if (!strcmp(type, keyed[t].type))
+				opt = keyed[t].opt;
+		if (!opt || !(id = ostr(s, opt)))
+			continue;
+		if (vid_parked(id, vid, sizeof(vid), &port)) {
+			json_object *o = NULL;
+			const char *osec, *ovid;
+
+			/* its own maker's modem is in its port again: back, into the section the engine made there meanwhile, or
+			 * beside another maker's one, parked in this same pass. A modem with an IMEI key in that port that is not
+			 * this section's: the IMEI follow decides, not the maker */
+			if (!(now = ostr(vids, port)) || strcasecmp(now, vid))
+				continue;
+			here = present ? ostr(present, port) : NULL;
+			/* keyed: back to its own modem by the key only; a key not read yet ("") waits (Gemini's review of r16: at
+			 * the discovery pass, before ModemManager read the IMEI, a same-maker modem took it) */
+			if (key && here && strcmp(here, key))
+				continue;
+			osec = other_section(img, type, opt, port, sec, &o);
+			ovid = osec ? ostr(o, "usb_vid") : NULL;
+			if (osec && ovid && strcasecmp(ovid, vid))
+				set_op(ops, sec, opt, port, id);
+			else if (osec && !ovid)
+				merge_over(ops, img, type, sec, s, opt, port);
+			else
+				move_or_merge(ops, img, type, sec, s, opt, port, id);
+			continue;
+		}
+		if (!(now = ostr(vids, id)))
+			continue;
+		had = ostr(s, "usb_vid");
+		here = present ? ostr(present, id) : NULL;
+		/*
+		 * The IMEI key outranks the maker (Gemini's review of r15: the two followed each other round for ever). The
+		 * section's own modem by its key: its maker is what it shows now (one modem, two compositions under two
+		 * VIDs). Another modem by its key: the IMEI follow parks or moves the section, the maker is not stamped.
+		 */
+		if (here && *here && key) {
+			if (!strcmp(here, key) && (!had || strcasecmp(had, now)))
+				set_op(ops, sec, "usb_vid", now, had);
+			continue;
+		}
+		/* keyed, and the port's modem's key not read yet ("": ModemManager drives it and has not read its IMEI) or
+		 * never to be read: no maker stamped on a guess (the r16 bench test); not read yet: no park either, the key
+		 * decides once read (Gemini's review of r16: one modem under two VIDs was parked at the discovery pass) */
+		if (key && (!had || (here && !*here)))
+			continue;
+		if (!had) {
+			set_op(ops, sec, "usb_vid", now, NULL);
+		} else if (strcasecmp(had, now)) {
+			/* another maker's modem in this port (the owner, 2026-11-16: «Подставлять чужое имя по порту … запретить»):
+			 * kept for its own modem, given to no other */
+			snprintf(parked, sizeof(parked), VID_PARK "%s@%s", had, id);
+			set_op(ops, sec, opt, parked, id);
+		}
+	}
+	return ops;
+}
+
+/* the sections that moved in ops, as the follows made them: [{type, from, to}] (a merge is the delete of the old one) */
+json_object *mm_identity_moves(json_object *img, json_object *ops)
+{
+	json_object *out = json_object_new_array();
+	size_t i, t;
+
+	for (i = 0; ops && i < json_object_array_length(ops); i++) {
+		json_object *op = json_object_array_get_idx(ops, i), *s, *m;
+		const char *kind = ostr(op, "op"), *sec = ostr(op, "section"), *type, *opt = NULL, *from = NULL, *to = NULL;
+
+		if (!kind || !sec || !(s = json_object_object_get(img, sec)) || !(type = ostr(s, ".type")))
+			continue;
+		for (t = 0; t < sizeof(keyed) / sizeof(keyed[0]); t++)
+			if (!strcmp(type, keyed[t].type))
+				opt = keyed[t].opt;
+		if (!opt)
+			continue;
+		if (!strcmp(kind, "set") && ostr(op, "option") && !strcmp(ostr(op, "option"), opt)) {
+			from = ostr(op, "expect");
+			to = ostr(op, "value");
+		} else if (!strcmp(kind, "delete-section")) {
+			/* a merge: the deleted section went into the one its op names */
+			from = ostr(s, opt);
+			to = ostr(op, "into");
+		}
+		if (!from || !to)
+			continue;
+		m = json_object_new_object();
+		json_object_object_add(m, "type", json_object_new_string(type));
+		json_object_object_add(m, "from", json_object_new_string(from));
+		json_object_object_add(m, "to", json_object_new_string(to));
+		json_object_array_add(out, m);
+	}
+	return out;
 }
 
 bool mm_identity_shared(json_object *present, json_object *shared)
@@ -548,6 +730,46 @@ json_object *mm_identity_sim_rekey(json_object *img, const char *salt)
 		json_object_object_add(del, "option", json_object_new_string("iccid"));
 		json_object_object_add(del, "expect", json_object_new_string(iccid));
 		json_object_array_add(ops, del);
+	}
+	return ops;
+}
+
+bool mm_identity_of_port(const char *id, const char *port)
+{
+	size_t n, k;
+
+	if (!id || !port || !*port)
+		return false;
+	if (!strcmp(id, port))
+		return true;
+	n = strlen(id);
+	k = strlen(port);
+	/* parked:vid:<vid>@<port>, parked:key:<key>@<port>; a port id holds '@' itself, so by its end */
+	return !strncmp(id, "parked:", 7) && n > k + 1 && id[n - k - 1] == '@' && !strcmp(id + n - k, port);
+}
+
+json_object *mm_identity_forget(json_object *img, const char *port)
+{
+	json_object *ops = json_object_new_array();
+	size_t t;
+
+	if (!img || !port)
+		return ops;
+	json_object_object_foreach(img, sec, s) {
+		const char *type = ostr(s, ".type"), *opt = NULL;
+		json_object *op;
+
+		for (t = 0; type && t < sizeof(keyed) / sizeof(keyed[0]); t++)
+			if (!strcmp(type, keyed[t].type))
+				opt = keyed[t].opt;
+		if (!opt || !mm_identity_of_port(ostr(s, opt), port))
+			continue;
+		op = json_object_new_object();
+		json_object_object_add(op, "op", json_object_new_string("delete-section"));
+		json_object_object_add(op, "package", json_object_new_string("medvemodem"));
+		json_object_object_add(op, "section", json_object_new_string(sec));
+		json_object_object_add(op, "expect", json_object_get(s));
+		json_object_array_add(ops, op);
 	}
 	return ops;
 }

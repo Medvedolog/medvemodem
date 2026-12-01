@@ -14,7 +14,12 @@ import { enqueue } from './queue.uc';
 import { idByKey } from './engine.uc';
 
 const T = lang.T;
-const WAIT_S = 90;	/* the engine answers within 75 s */
+/* the engine: ModemManager up to 75 s, then the same request on the AT port up to 55 s more (a modem whose network
+ * refuses ModemManager's USSD, the owner's T77 on MegaFon); 90 s cut that fallback off and said «no answer» while the
+ * engine still waited (the owner, 2026-11-30: *100# failed on every modem). The chat waits WAIT_S (the owner: «три
+ * минуты слишком долго для ТГ чата»), says the answer comes later, and edits it in when it does, LATE_S at most */
+const WAIT_S = 100;
+const LATE_S = 150;
 
 function code(v) {
     let c = replace(type(v) == 'string' ? trim(v) : '', / /g, '');
@@ -61,18 +66,35 @@ function codePage(job) {
                  (length(job.codes) ? T(', or pick the operator\'s one:', ' или выберите код оператора:') : '.'),
             markup:{inline_keyboard:rows}};
 }
+// why a request failed, from the engine's words (they were all «no answer from the network» before)
+function why(st) {
+    let e = type(st.error) == 'string' ? st.error : '', m;
+    if (st.state == 'running' || st.state == 'idle')
+        return T('No response: the modem timed out waiting for the operator.', 'Модем не дождался ответа оператора.');
+    if (!length(e) || match(e, /no answer from the network/i))
+        return T('The operator did not respond in time.', 'Оператор не ответил вовремя.');
+    if (match(e, /not supported by the network or the modem/i))
+        return T('USSD is not supported by the operator or the modem.', 'Оператор или модем не поддерживают USSD.');
+    if ((m = match(e, /the modem refused the request \((.*)\)/)))
+        return T('The modem rejected the request', 'Модем отклонил запрос') + ' (' + ui.esc(substr(m[1], 0, 60)) + ').';
+    if (match(e, /web asks for a password/i))
+        return T('The modem web interface requires a password.', 'Веб-интерфейс модема требует пароль.');
+    if (match(e, /web gave no answer/i))
+        return T('The modem web interface did not respond.', 'Веб-интерфейс модема не ответил.');
+    return T('The request failed', 'Запрос не выполнен') + ': ' + ui.esc(substr(e, 0, 160));
+}
 // the network's answer, as the modem page says it
 function outcome(job, st) {
     let menu = st.state == 'done' && st.session == 'user-response';
     let lines = [head(job.name) + ' · ' + ui.C(job.code)];
     if (st.state == 'done') push(lines, ui.esc(type(st.reply) == 'string' && length(st.reply) ? substr(st.reply, 0, 1500) :
-                                              T('The network answered without text.', 'Сеть ответила без текста.')));
+                                              T('The operator returned an empty response.', 'Оператор ответил без текста.')));
     else if (st.state == 'cancelled') push(lines, st.closed ? T('The menu is closed: there was no reply within a minute.', 'Меню закрыто: ответа не было в течение минуты.') :
                                                             T('The USSD session ended.', 'Сеанс USSD завершён.'));
-    else if (match(type(st.error) == 'string' ? st.error : '', /terminated by network/i))
-        push(lines, T('The network closed the session without text. Some operators send the answer by SMS: check the incoming messages.',
-                      'Сеть закрыла сеанс без текста. Некоторые операторы присылают ответ по SMS: проверьте входящие.'));
-    else push(lines, T('No answer from the network.', 'Сеть не ответила.'));
+    else if (match(type(st.error) == 'string' ? st.error : '', /terminated by network|network ended the session/i))
+        push(lines, T('The operator closed the session with an empty response. Some operators deliver the reply via SMS — check incoming messages.',
+                      'Оператор закрыл сеанс без текста. Некоторые операторы присылают ответ по SMS: проверьте входящие.'));
+    else push(lines, why(st));
     if (menu) push(lines, '\n' + ui.I(T('Reply with a message within a minute: then the menu closes by itself.',
                                         'Ответьте сообщением в течение минуты: потом меню закроется само.')));
     let keys = menu ? [[{text:T('⏹ End the USSD session', '⏹ Завершить сеанс'), callback_data:'uc'}]] :
@@ -85,16 +107,30 @@ function follow(job) {
     let st = null;
     try { st = state.bus ? state.bus.call('medvemodem', 'ussd_status', {id:job.id}) : null; } catch (e) { st = null; }
     let waited = time() - job.since;
-    if ((type(st) != 'object' || st.state == 'running' || st.state == 'idle') && waited < WAIT_S) {
+    let busy = type(st) != 'object' || st.state == 'running' || st.state == 'idle';
+    if (busy && waited >= WAIT_S && waited < LATE_S) {
+        /* the engine still waits (its AT port after ModemManager): the chat is told once, the answer edited in later */
+        if (!job.late) {
+            job.late = true;
+            send({text:head(job.name) + ' · ' + ui.C(job.code) + '\n' +
+                       T('No response yet: the modem is still waiting for the operator. The reply will appear here once received.',
+                         'Модем ещё ждёт ответа оператора — результат появится здесь, как только придёт.'),
+                  markup:{inline_keyboard:[[{text:T('⏹ End the USSD session', '⏹ Завершить сеанс'), callback_data:'uc'}]]}}, job.mid);
+        }
+        uloop.timer(2000, () => follow(job));
+        return;
+    }
+    if (busy && waited < WAIT_S) {
         if (waited >= 3 && waited % 5 == 0)
-            send({text:head(job.name) + ' · ' + ui.C(job.code) + '\n' + T('Waiting for the network\'s answer… ', 'Ожидание ответа сети… ') +
+            send({text:head(job.name) + ' · ' + ui.C(job.code) + '\n' + T('Waiting for the network\'s answer… ', 'Ожидание ответа оператора… ') +
                        sprintf(T('%d s', '%d с'), waited), markup:{inline_keyboard:[[{text:T('⏹ End the USSD session', '⏹ Завершить сеанс'), callback_data:'uc'}]]}}, job.mid);
         uloop.timer(1000, () => follow(job));
         return;
     }
     let page = type(st) == 'object' ? outcome(job, st) :
                {text:head(job.name) + '\n' + T('The MedveModem service does not answer.', 'Служба MedveModem не отвечает.'), markup:null, menu:false};
-    log.syslog(log.LOG_INFO, 'ussd_' + (type(st) == 'object' ? st.state : 'lost'));
+    /* the engine's reason, never the code or the answer */
+    log.syslog(log.LOG_INFO, 'ussd_' + (type(st) == 'object' ? st.state + (type(st.error) == 'string' ? ': ' + substr(st.error, 0, 120) : '') : 'lost'));
     send(page, job.mid);
     if (page.menu) state.ask = {what:'ussd_reply', until:time() + 60};
     else state.ussdJob = null;
@@ -102,6 +138,18 @@ function follow(job) {
 function run(job, mid, call, args) {
     let r = null;
     try { r = state.bus ? state.bus.call('medvemodem', call, args) : null; } catch (e) { r = null; }
+    // r33: the last USSD on LTE cost this modem its registration: sent again only when asked once more
+    if (call == 'ussd_start' && !args.force && type(r?.refused) == 'string' && match(r.refused, /cost this modem its registration/)) {
+        state.ussdJob = null;
+        job.until = time() + 600;
+        state.ussdDraft = job;
+        send({text:head(job.name) + ' · ' + ui.C(job.code) + '\n' +
+                   T('⚠️ Last time the modem lost its network registration after a USSD on LTE: the operator refused the switch to 3G. Send it anyway?',
+                     '⚠️ В прошлый раз после USSD в LTE модем потерял регистрацию в сети: оператор отклонил переход в 3G. Всё равно отправить?'),
+              markup:{inline_keyboard:[[{text:T('📞 Send anyway', '📞 Всё равно отправить'), callback_data:'uf'},
+                                        {text:T('✖️ Cancel', '✖️ Отмена'), callback_data:'ux'}]]}}, mid);
+        return;
+    }
     if (type(r) != 'object' || r.refused) {
         state.ussdJob = null;
         send({text:head(job.name) + '\n' + T('The modem does not take USSD now', 'Модем сейчас не принимает USSD') +
@@ -111,9 +159,25 @@ function run(job, mid, call, args) {
     job.mid = mid;
     job.since = time();
     state.ussdJob = job;
-    send({text:head(job.name) + ' · ' + ui.C(job.code) + '\n' + T('Waiting for the network\'s answer…', 'Ожидание ответа сети…'),
+    send({text:head(job.name) + ' · ' + ui.C(job.code) + '\n' + T('Waiting for operator response…', 'Ожидание ответа оператора…'),
           markup:{inline_keyboard:[[{text:T('⏹ End the USSD session', '⏹ Завершить сеанс'), callback_data:'uc'}]]}}, mid);
     uloop.timer(1000, () => follow(job));
+}
+// r33: on LTE/5G a USSD may switch the modem to 3G, and some networks then refuse the SIM there and drop the connection
+// (the owner, 2026-11-30: the bot's USSD on a Tele2 modem and on the T99): asked first, for any modem
+function lte(id) {
+    let t = state.deviceSafe[id]?.access_tech;
+    return type(t) == 'array' && (index(t, 'lte') >= 0 || index(t, '5gnr') >= 0);
+}
+function go(job, mid) {
+    if (!lte(job.id)) { run(job, mid, 'ussd_start', {id:job.id, code:job.code}); return; }
+    job.until = time() + 600;
+    state.ussdDraft = job;
+    send({text:head(job.name) + ' · ' + ui.C(job.code) + '\n' +
+               T('The modem is on LTE: to send a USSD it may switch to 3G, and some operators drop the internet connection then. Send?',
+                 'Модем в LTE: для отправки USSD он может переключиться в 3G — у некоторых операторов при этом пропадает интернет. Отправить?'),
+          markup:{inline_keyboard:[[{text:T('📞 Send', '📞 Отправить'), callback_data:'uy'},
+                                    {text:T('✖️ Cancel', '✖️ Отмена'), callback_data:'ux'}]]}}, mid);
 }
 function askCode(d, mid) {
     let job = {id:null, key:ui.shortKey(d), name:d.name, codes:null, code:null, until:time() + 600};
@@ -141,7 +205,8 @@ function start(mid) {
     send({text:head(null) + '\n' + T('From which modem?', 'С какого модема отправить?'), markup:{inline_keyboard:rows}}, mid);
 }
 
-// a press: us start, um:<key> the modem, up:<i> a preset, uc end the session, ux cancel the draft
+// a press: us start, um:<key> the modem, up:<i> a preset, uy send on LTE, uf send again after a lost registration,
+// uc end the session, ux cancel the draft
 function onPress(p, answer, mid) {
     if (!SEND) { answer(''); send(off(), mid); return; }
     if (p.kind == 'ussd_begin') { answer(''); start(mid); return; }
@@ -176,7 +241,16 @@ function onPress(p, answer, mid) {
         answer(T('Sending…', 'Отправка…'));
         state.ask = null; state.ussdDraft = null;
         job.code = c.code;
-        run(job, mid, 'ussd_start', {id:job.id, code:c.code});
+        go(job, mid);
+        return;
+    }
+    if (p.kind == 'ussd_yes' || p.kind == 'ussd_force') {
+        let job = state.ussdDraft;
+        if (!job || !job.code || time() > job.until) { answer(T('Button expired', 'Кнопка устарела')); return; }
+        if (state.ussdJob) { answer(T('A request is already running', 'Запрос уже выполняется')); return; }
+        answer(T('Sending…', 'Отправка…'));
+        state.ask = null; state.ussdDraft = null;
+        run(job, mid, 'ussd_start', p.kind == 'ussd_force' ? {id:job.id, code:job.code, force:true} : {id:job.id, code:job.code});
     }
 }
 
@@ -199,7 +273,7 @@ function onText(m) {
     if (state.ussdJob) { send({text:'⚠️ ' + T('A request is already running.', 'Запрос уже выполняется.'), markup:null}, null); return; }
     state.ussdDraft = null;
     job.code = c;
-    run(job, null, 'ussd_start', {id:job.id, code:c});
+    go(job, null);
 }
 
 export { onPress, onText, start };

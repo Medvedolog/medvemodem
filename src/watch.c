@@ -145,6 +145,15 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 			f->blocked = "a configuration finding is reported, not reset (spec 23)";
 			return true;
 		}
+	/* the modem itself says no SIM (AT+CPIN? on a modem ModemManager does not run, srv.sim_absent): a reset brings none.
+	 * The ladder of a stuck session reset such a modem down to its USB (the owner's T77W968 on its empty eSIM slot,
+	 * 2026-11-28: «SIM in illegal state», then an automatic recovery) */
+	if (json_object_get_boolean(get(srv, "sim_absent"))) {
+		f->reason = "sim";
+		f->evidence = "the modem reports no SIM card";
+		f->blocked = "no SIM card in the modem: a reset brings none, not reset";
+		return true;
+	}
 	if (str(owner, "conflict")) {
 		f->reason = "owner_conflict";
 		f->evidence = str(owner, "conflict");
@@ -215,6 +224,17 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 		f->threshold = cfg->session_ms;
 		return true;
 	}
+	/* r33: a USSD on LTE just cost the registration (its fallback to 3G refused): one re-registration soon, not after
+	 * the search threshold (the owner's T99, 2026-11-30: «searching» for good after the bot's USSD) */
+	if (get(srv, "ussd_fallback") && !registered(mm) && !is(str(mm, "power_state"), "low")) {
+		snprintf(buf, size, "ModemManager %s, not registered since a USSD on LTE %llds ago", mstate ? mstate : "unknown",
+			 (long long)num(get(srv, "ussd_fallback"), "since_s"));
+		f->reason = "ussd_cs_fallback";
+		f->evidence = buf;
+		f->ladder[f->n++] = 3;
+		f->threshold = cfg->registration_ms / 2;
+		return true;
+	}
 	/* the network says no: one re-registration, then a hint, never a module reset (R36) */
 	if (is(str(mm, "registration"), "denied") && !is(str(mm, "power_state"), "low")) {
 		snprintf(buf, size, "the network denied registration (state %s)", mstate ? mstate : "unknown");
@@ -254,7 +274,7 @@ static bool tried(json_object *state, int level)
 static void reset(json_object *state)
 {
 	static const char *const keys[] = { "reason", "since", "tried", "running", "last_end", "stalled", "evidence",
-					    "blocked", "last_start", NULL };
+					    "blocked", "last_start", "ladder", NULL };
 	int i;
 
 	for (i = 0; keys[i]; i++)
@@ -314,6 +334,13 @@ json_object *mm_watch_step(json_object *srv, json_object *state, long long now_m
 	for (i = 0; i < f.n; i++)
 		json_object_array_add(ladder, json_object_new_int(f.ladder[i]));
 	json_object_object_add(fo, "ladder", ladder);
+	/* the ladder of this finding for the view: the card's «Исправить» takes its next level (none when blocked), never
+	 * its own order of the modem's levels (Gemini's review after r20: a SIM problem has no ladder, a refused
+	 * registration only the re-register) */
+	if (f.blocked)
+		json_object_object_del(state, "ladder");
+	else
+		json_object_object_add(state, "ladder", json_object_get(ladder));
 	if (f.blocked)
 		json_object_object_add(fo, "blocked", json_object_new_string(f.blocked));
 	json_object_object_add(o, "finding", fo);
@@ -390,6 +417,20 @@ json_object *mm_watch_view(json_object *state, long long now_ms)
 		json_object_object_add(o, "evidence", json_object_new_string(str(state, "evidence") ? str(state, "evidence") : ""));
 		json_object_object_add(o, "for_s", json_object_new_int64((now_ms - num(state, "since")) / 1000));
 		json_object_object_add(o, "tried", json_object_get(get(state, "tried")));
+		/* the next level of this finding's ladder not tried yet: what a press of «Исправить» may run (no key: none) */
+		if (!str(state, "stalled") && json_object_is_type(get(state, "ladder"), json_type_array)) {
+			json_object *l = get(state, "ladder");
+			size_t k;
+
+			for (k = 0; k < json_object_array_length(l); k++) {
+				int lv = json_object_get_int(json_object_array_get_idx(l, k));
+
+				if (!tried(state, lv)) {
+					json_object_object_add(o, "next_level", json_object_new_int(lv));
+					break;
+				}
+			}
+		}
 	}
 	if (str(state, "stalled"))
 		json_object_object_add(o, "stalled", json_object_new_string(str(state, "stalled")));

@@ -10,6 +10,7 @@ import * as daylog from './daylog.uc';
 import { opaque, label, modem, uplink, stepWordKey, eventPair, reading } from './safe.uc';
 import { BOT_VERSION, HOST, REFRESH_SECONDS, key, live, state } from './conf.uc';
 import { dayNote, report, watchModemManager } from './notify.uc';
+import { whitelists } from './episodes.uc';
 
 function disconnectBus() {
     if (state.bus) {
@@ -208,12 +209,30 @@ function refreshUplink() {
         // (the main modem pulled out, the backup's route not yet up) lost the switch (the owner, 2026-11-16)
         let was = state.lastCarrier;
         if (state.uplinkBaseline && was && next.carrier &&
-            (was.device != next.carrier.device || (was.name || '') != (next.carrier.name || '')))
-            report('failover', null, was.name || was.device, next.carrier.name || next.carrier.device);
+            (was.device != next.carrier.device || (was.name || '') != (next.carrier.name || ''))) {
+            // why the old one lost the traffic, as its path says now (the owner's proofreading, 2026-11-27)
+            let left = filter(next.paths, (p) => p.device == was.device)[0];
+            let why = !left || left.role == 'backup_not_ready' || left.role == 'down' ? 'down' :
+                      left.role == 'backup_limited' ? 'whitelist' : null;
+            report('failover', null, was.name || was.device, next.carrier.name || next.carrier.device, why);
+        }
         if (state.uplinkBaseline && was && next.carrier &&
             (was.device != next.carrier.device || (was.name || '') != (next.carrier.name || '')))
             dayNote('main', 'switch');
         if (next.carrier) state.lastCarrier = {device:next.carrier.device, name:next.carrier.name};
+        // the backups under a whitelist, after the SMS alerts' minutes (medvemodem.alerts whitelist_min, clear_min)
+        if (state.uplinkBaseline) {
+            if (!state.wlBook) state.wlBook = {};
+            if (!state.wlMin || time() - state.wlMin.at > 300) {
+                let c = uci.cursor(), m = int(c.get('medvemodem', 'alerts', 'whitelist_min') || 15), k = int(c.get('medvemodem', 'alerts', 'clear_min') || 3);
+                state.wlMin = {at:time(), hold:(m > 0 && m <= 1440 ? m : 15) * 60, clear:(k > 0 && k <= 1440 ? k : 3) * 60};
+            }
+            for (let ev in whitelists(state.wlBook, next.paths, time(), state.wlMin.hold, state.wlMin.clear)) {
+                let p = filter(next.paths, (x) => x.device == ev.device)[0];
+                ev.name = ev.name || (p?.id ? state.deviceSafe?.[p.id]?.name : null);
+                report('wlbackup', p?.id || null, null, ev);
+            }
+        }
         // spec §44: the whitelist mode turned on or off, or its server moved
         let w0 = state.uplinks?.wlmode, w1 = next.wlmode;
         if (state.uplinkBaseline && w1 && (!!w0?.on != !!w1.on || (w1.on && w0?.server && w1.server && w0.server != w1.server)))
@@ -253,6 +272,13 @@ function refreshEvents() {
                 let name = e.kind;
                 // both words kept: /events says them in the language of the moment it is read; the why only from the
                 // engine's closed lists (eventPair), never the raw detail: it can contain PII or SMS
+                // r33: the watch after a SIM change, told as it ends (never the first batch: an old change is not news);
+                // not an /events line (no title there)
+                if (name == 'sim-watch') {
+                    let sw = opaque(key, id + ':' + e.m + ':' + e.t + ':' + name);
+                    if (!state.seen[sw]) { state.seen[sw] = time(); if (!firstRead) report('simwatch', id, null, e.detail); }
+                    continue;
+                }
                 let summary = eventPair(name, e.detail);
                 if (!summary) continue;
                 let fp = opaque(key, id + ':' + e.m + ':' + e.t + ':' + name);

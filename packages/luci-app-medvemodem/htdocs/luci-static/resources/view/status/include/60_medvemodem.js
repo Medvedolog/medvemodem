@@ -38,7 +38,8 @@ function withReading(d) {
 var ROLE = { carrying: [_('Primary uplink'), 'is-ok'], backup_ready: [_('Backup, ready'), 'is-backup', _('Backup %d, ready')],
 	backup_not_ready: [_('Backup, not ready'), 'is-warn', _('Backup %d, not ready')],
 	backup_limited: [_('Backup, limited access'), 'is-warn', _('Backup #%d (whitelist)')], limited: [_('Whitelist only'), 'is-warn'],
-	no_internet: [_('No internet'), 'is-warn'] };
+	no_internet: [_('No internet'), 'is-warn'], checking: [_('being checked'), 'is-off'], standby: [_('Standing by'), 'is-off'],
+	down: [_('Not connected'), 'is-off'] };
 function words(v) { return typeof v === 'string' && v !== '--' ? v : ''; }
 function list(v) { return Array.isArray(v) ? v : []; }
 
@@ -109,6 +110,7 @@ return baseclass.extend({
 			.map(function(p) { return p[0].device_id; });
 		var names = {}, carrierId = ((data[2] || {}).carrier || {}).device_id;
 		var rows = sorted.map(function(p) {
+			var mrow = (function() {
 			var d = withReading(p[0]), mmd = d.modemmanager || {}, st = stateOf(d, mmFresh), place = ranked.indexOf(d.device_id);
 			if (place > 0 && st[2]) st = [st[2].format(place), st[1]];
 			var model = mm.profileTitle(d, mmd) || words(mmd.model) || words(d.model) || words(d.product) || _('USB modem');
@@ -134,7 +136,26 @@ return baseclass.extend({
 				addr,
 				E('td', { 'class': 'td right', 'data-title': _('State') }, E('span', { 'class': 'mm-pill ' + st[1] }, st[0]))
 			]);
+			})();
+			return [metric(p[0]), mrow];
 		});
+		/* the router's wired channels beside the modems, by the same order of metrics (the owner, 2026-11-20: «везде в
+		 * других таблицах должен быть wan или pppoe или l2tp») */
+		list((data[2] || {}).paths).forEach(function(w) {
+			if (!w || w.device_id || !words(w.interface)) return;
+			var st = ROLE[w.role] || [words(w.role) || '—', 'is-off'], addrText = words(w.address);
+			var addr = E('td', { 'class': 'td left mm-mono' + (addrText ? '' : ' mm-empty'), 'data-title': _('Address') });
+			mm.secret(addr, addrText || '—');
+			var carrying = w.role === 'carrying' || (!!words(w.device) && ((data[2] || {}).carrier || {}).device === w.device && !((data[2] || {}).carrier || {}).device_id);
+			rows.push([typeof w.metric === 'number' ? w.metric : 1e9, E('tr', { 'class': 'tr' + (carrying ? ' is-carrying' : '') }, [
+				/* a browser that kept r14's common.js has no wireName (Gemini's review of r15): the interface's name then */
+				E('td', { 'class': 'td left', 'data-title': _('Channel') }, typeof mm.wireName === 'function' ? mm.wireName(w) : words(w.interface) || words(w.device)),
+				E('td', { 'class': 'td left mm-empty', 'data-title': _('Network') }, '—'),
+				E('td', { 'class': 'td left mm-mono' + (words(w.proto) ? '' : ' mm-empty'), 'data-title': _('Protocol') }, words(w.proto) || '—'),
+				addr,
+				E('td', { 'class': 'td right', 'data-title': _('State') }, E('span', { 'class': 'mm-pill ' + st[1] }, st[0]))])]);
+		});
+		rows = rows.sort(function(a, b) { return a[0] - b[0]; }).map(function(r) { return r[1]; });
 		/* the stylesheet once in the head: the overview redraws this every few seconds (audit 2026-10-20) */
 		if (!document.getElementById('mm-status-css'))
 			document.head.appendChild(E('link', { id: 'mm-status-css', rel: 'stylesheet', href: L.resource('medvemodem/dashboard.css') + '?v=' + mm.VERSION }));
@@ -142,7 +163,7 @@ return baseclass.extend({
 		return E('div', { 'class': 'mm-status' }, [
 			v ? E('p', { 'class': 'mm-status-verdict' }, E('span', { 'class': 'mm-pill ' + v[1] }, v[0])) : '',
 			E('table', { 'class': 'table' }, [E('tr', { 'class': 'tr table-titles' }, [
-				E('th', { 'class': 'th left' }, _('Modem')), E('th', { 'class': 'th left' }, _('Network')), E('th', { 'class': 'th left' }, _('Protocol')), E('th', { 'class': 'th left' }, _('Address')),
+				E('th', { 'class': 'th left' }, _('Channel')), E('th', { 'class': 'th left' }, _('Network')), E('th', { 'class': 'th left' }, _('Protocol')), E('th', { 'class': 'th left' }, _('Address')),
 				E('th', { 'class': 'th right' }, _('State'))])].concat(rows)),
 			E('p', {}, E('a', { href: L.url('admin/modem/medvemodem') }, _('All modems →')))
 		]);

@@ -413,6 +413,7 @@ static void esim_conclude(struct esim_job *j, json_object *r)
 					       json_object_new_boolean(esim_restart_after_switch(jstr(rec, "vidpid"))));
 			daemon_sim_reread(j->device_id);
 			mm_history_add(&history, j->device_id, (long long)time(NULL), now_mono_ms(), "esim-switch", NULL);
+			simwatch_begin(j->device_id, "esim", NULL, NULL);	/* r33: how the modem comes back on it */
 		}
 	}
 	json_object_put(r);
@@ -673,7 +674,9 @@ static int esim_begin(struct ubus_context *ctx, struct ubus_request_data *req, s
 		json_object_object_add(o, "detail", json_object_new_string("enable needs the ICCID of a profile on the chip"));
 		goto reply;
 	}
-	if (!status && !strcmp(action, "enable") && frozen(id)) {
+	/* «Заморозить»: nobody touches the modem, so no probe, chip or profile read either (logical channels on its AT
+	 * port, APDUs over its control port: an external audit of r18); lpac's own version touches no device */
+	if (strcmp(action, "version") && frozen(id)) {
 		json_object_object_add(o, "error", json_object_new_string("frozen"));
 		json_object_object_add(o, "detail", json_object_new_string("the modem is frozen by the operator"));
 		goto reply;

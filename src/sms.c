@@ -481,6 +481,10 @@ json_object *mm_sms_qmodem_list(const char *raw)
 			(void)pk;
 			len += strlen(json_object_get_string(pv));
 		}
+		/* a concatenated SMS has at most 255 parts (its UDH counts them in a byte): a broken or forged total from
+		 * QModem's answer looped the engine's main loop for ages (an external audit of r18) */
+		if (total > 255)
+			total = 255;
 		text = calloc(1, len);
 		for (n = 1; text && n <= (total > 1 ? total : 1); n++) {
 			snprintf(key, sizeof(key), "%d", n);

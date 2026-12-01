@@ -165,8 +165,8 @@ static bool http_complete(const char *buf, size_t got)
 		if (!strncasecmp(line, "Transfer-Encoding:", 18) && strcasestr(line, "chunked") && strcasestr(line, "chunked") < end)
 			return got >= hlen + 5 && !memcmp(buf + got - 5, "0\r\n\r\n", 5);
 	}
-	/* a 204 or 304 has no body */
-	return !strncmp(buf + 9, "204", 3) || !strncmp(buf + 9, "304", 3);
+	/* a 204 or 304 has no body ("HTTP/1.1 204": the code at 9; a shorter answer has none) */
+	return got >= 12 && (!strncmp(buf + 9, "204", 3) || !strncmp(buf + 9, "304", 3));
 }
 
 static int http_once(struct web *w, const char *method, const char *path, const char *headers, const char *body)
@@ -981,7 +981,7 @@ static int hw_sms_box(struct web *w, int box, int page, json_object *msgs)
 				*idx = '\0';	/* the same message in two boxes or pages: once */
 		if (*idx && strspn(idx, "0123456789") == strlen(idx) && text) {
 			bool in = box == 1 || box == 5;
-			struct tm tm;
+			struct tm tm, lt;
 			char ts[40];
 
 			xml_unescape(phone);
@@ -1004,9 +1004,12 @@ static int hw_sms_box(struct web *w, int box, int page, json_object *msgs)
 				tm.tm_mon -= 1;
 				tm.tm_isdst = -1;
 				t = mktime(&tm);
-				strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S%z", localtime(&t));
-				json_object_object_add(m, "timestamp", json_object_new_string(ts));
-				json_object_object_add(m, "epoch", json_object_new_int64((long long)t));
+				/* a date out of range ("99999999-99-99 …" from the modem's web) gives no time: localtime NULL
+				 * reached strftime (an external audit of r18) */
+				if (t != (time_t)-1 && localtime_r(&t, &lt) && strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S%z", &lt)) {
+					json_object_object_add(m, "timestamp", json_object_new_string(ts));
+					json_object_object_add(m, "epoch", json_object_new_int64((long long)t));
+				}
 			}
 			json_object_array_add(msgs, m);
 		}
@@ -1108,7 +1111,13 @@ static const char *zte_login(struct web *w, const char *password, bool chosen, i
 	json_object_put(s);
 	s = zte_get(w, "LD", false);
 	ld = zs(s, "LD");
-	if (ld && strlen(ld) < 128) {
+	/* no answer to the challenge, or one that is not hex: the password is never sent (another modem manager 4.0.23's ZTE
+	 * login cases, 2026-11-29); an answer without LD is an older firmware's, which takes base64 */
+	if (!s || (ld && *ld && (strlen(ld) >= 128 || strspn(ld, "0123456789abcdefABCDEF") != strlen(ld)))) {
+		json_object_put(s);
+		return "failed";
+	}
+	if (ld && *ld) {
 		/* upper-case hex: sha256(sha256(password) + LD) */
 		mm_sha256_hex(password, strlen(password), true, h1);
 		if (asprintf(&mix, "%s%s", h1, ld) < 0) {
@@ -2228,6 +2237,75 @@ static void hw_netmode(struct web *w, json_object *o)
 }
 
 /* code «MODE,LTEHEX» (an empty mask keeps the current one); the 2G/3G mask stays as the modem has it */
+static bool mark_subnet_ok(const char *ip);
+
+/* the value of <tag> in an XML text set to value, in place within size; false when the tag is missing or it does not fit */
+static bool xml_set_tag(char *buf, size_t size, const char *tag, const char *value)
+{
+	char open[48], close[48];
+	char *a, *b;
+	size_t tail, old, len = strlen(value);
+
+	snprintf(open, sizeof(open), "<%s>", tag);
+	snprintf(close, sizeof(close), "</%s>", tag);
+	if (!(a = strstr(buf, open)) || !(b = strstr(a + strlen(open), close)))
+		return false;
+	a += strlen(open);
+	old = (size_t)(b - a);
+	tail = strlen(b) + 1;
+	if (strlen(buf) - old + len + 1 > size)
+		return false;
+	memmove(a + len, b, tail);
+	memcpy(a, value, len);
+	return true;
+}
+
+/*
+ * A HiLink's own network moved (the owner, 2026-11-27: «пусть в вебе сам меняет коллизии айпи»; two Huawei sticks on
+ * 192.168.8.x): its DHCP settings read and posted back as its page does (/api/dhcp/settings), every tag kept but the
+ * address, the mask, the lease range and a DNS that named the stick itself. The stick restarts its network then.
+ */
+static void hw_subnet(struct web *w, const char *ip, json_object *o)
+{
+	char req[2048], old[32] = "", v[32], start[24], end[24];
+	char *r;
+	bool ok;
+	int rc;
+
+	if (!mark_subnet_ok(ip)) {
+		json_object_object_add(o, "error", json_object_new_string("a private address ending in .1"));
+		return;
+	}
+	if ((rc = hw_get(w, "/api/dhcp/settings")) != 0 || !(r = strstr(w->body, "<response>")) ||
+	    mm_web_xml_tag(w->body, "DhcpIPAddress", old, sizeof(old)) <= 0) {
+		json_object_object_add(o, "error", json_object_new_string(rc < 0 ? "the modem's web does not answer" :
+									"the modem's web gives no DHCP settings"));
+		return;
+	}
+	snprintf(start, sizeof(start), "%.*s100", (int)(strrchr(ip, '.') - ip + 1), ip);
+	snprintf(end, sizeof(end), "%.*s200", (int)(strrchr(ip, '.') - ip + 1), ip);
+	snprintf(req, sizeof(req), "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request>%s", r + strlen("<response>"));
+	if ((r = strstr(req, "</response>")))
+		snprintf(r, sizeof(req) - (size_t)(r - req), "</request>");
+	ok = r && xml_set_tag(req, sizeof(req), "DhcpIPAddress", ip) &&
+	     xml_set_tag(req, sizeof(req), "DhcpLanNetmask", "255.255.255.0") &&
+	     xml_set_tag(req, sizeof(req), "DhcpStartIPAddress", start) && xml_set_tag(req, sizeof(req), "DhcpEndIPAddress", end);
+	for (const char *const *t = (const char *const[]){ "PrimaryDns", "SecondaryDns", NULL }; ok && *t; t++)
+		if (mm_web_xml_tag(req, *t, v, sizeof(v)) > 0 && !strcmp(v, old))
+			ok = xml_set_tag(req, sizeof(req), *t, ip);
+	if (!ok) {
+		json_object_object_add(o, "error", json_object_new_string("the modem's settings did not read as expected"));
+		return;
+	}
+	rc = hw_post(w, "/api/dhcp/settings", req);
+	json_object_object_add(o, "ok", json_object_new_boolean(rc == 0 && strstr(w->body, "<response>OK</response>")));
+	if (rc || !strstr(w->body, "<response>OK</response>"))
+		json_object_object_add(o, "error", json_object_new_string(rc < 0 ? "the modem's web did not answer" :
+									"the modem's web refused it"));
+	else
+		json_object_object_add(o, "address", json_object_new_string(ip));
+}
+
 static void hw_netmode_set(struct web *w, const char *code, json_object *o)
 {
 	char mode[8] = "", lte[24] = "", cur_lte[24] = "", cur_band[24] = "", req[512];
@@ -2607,14 +2685,17 @@ static void mark_sms_box(struct web *w, int box, int count, json_object *msgs)
 				if (sscanf(when, "%d-%d-%d %d:%d:%d", &tm.tm_mday, &tm.tm_mon, &tm.tm_year, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) == 6) {
 					char ts[40];
 					time_t t;
+					struct tm lt;
 
 					tm.tm_year -= 1900;
 					tm.tm_mon -= 1;
 					tm.tm_isdst = -1;
 					t = mktime(&tm);
-					strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S%z", localtime(&t));
-					json_object_object_add(m, "timestamp", json_object_new_string(ts));
-					json_object_object_add(m, "epoch", json_object_new_int64((long long)t));
+					/* a date out of range gives no time (the same audit as the Huawei box above) */
+					if (t != (time_t)-1 && localtime_r(&t, &lt) && strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S%z", &lt)) {
+						json_object_object_add(m, "timestamp", json_object_new_string(ts));
+						json_object_object_add(m, "epoch", json_object_new_int64((long long)t));
+					}
 				}
 				json_object_array_add(msgs, m);
 			}
@@ -3099,6 +3180,8 @@ json_object *mm_web_act(const struct mm_web_args *a, const char *op, const char 
 										"the modem's web refused it"));
 	} else if (!strcmp(op, "netmode")) {
 		hw_netmode_set(&w, code, o);
+	} else if (!strcmp(op, "subnet")) {
+		hw_subnet(&w, code, o);
 	} else if (!strcmp(op, "reboot")) {
 		rc = hw_post(&w, "/api/device/control", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Control>1</Control></request>");
 		json_object_object_add(o, "ok", json_object_new_boolean(rc == 0 && strstr(w.body, "<response>OK</response>")));
@@ -3106,7 +3189,7 @@ json_object *mm_web_act(const struct mm_web_args *a, const char *op, const char 
 			json_object_object_add(o, "error", json_object_new_string(rc < 0 ? "the modem's web did not answer" :
 										"the modem's web refused it"));
 	} else {
-		json_object_object_add(o, "error", json_object_new_string("info, ussd, reconnect, clear-traffic, netmode or reboot"));
+		json_object_object_add(o, "error", json_object_new_string("info, ussd, reconnect, clear-traffic, netmode, subnet or reboot"));
 	}
 	if (tried)
 		st.last_login = 0;

@@ -79,6 +79,11 @@ var getAlerts = rpc.declare({ object: 'medvemodem', method: 'alerts', params: ['
 var forwardSmsTest = rpc.declare({ object: 'medvemodem', method: 'alerts', params: ['test', 'forward'], reject: true });
 var wlmodeCall = rpc.declare({ object: 'medvemodem', method: 'wlmode', params: ['action'], reject: true });
 var WLMODE = '/usr/libexec/medvemodem/wlmode';
+/* the whitelist emulation (the owner, 2026-11-25): a table of the helper's own on one channel, gone by itself */
+var WLEMU = '/usr/libexec/medvemodem/wl-emulate';
+var WLEMU_WHY = { 'already running': _('the emulation is already on'), 'no nft': _('nft is not installed on the router'),
+	'nft refused the table': _('nft rejected the rules'), 'the whitelist could not be resolved': _('the whitelist addresses could not be resolved'),
+	'no such device': _('network device not found') };
 /* the router's local tunnel proxies: found read-only in their programs, corrected or added in ours (local-proxy) */
 var PROXY = '/usr/libexec/medvemodem/local-proxy';
 var fwStatus = rpc.declare({ object: 'medvemodem.forward', method: 'status', reject: true });
@@ -148,7 +153,7 @@ function parse(r) { try { return JSON.parse((r && r.stdout) || '{}'); } catch (e
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r14';
+var VIEW_VERSION = '0.16.0-alpha1-r33';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -200,7 +205,7 @@ return view.extend({
 		var c = {};
 		c.service = this.serviceCard(); c.rec = this.recoveryCard(); c.names = this.namesCard();
 		c.priority = this.priorityCard(); c.fo = this.failoverCard(); c.wl = this.wlCard(); c.reach = this.reachNode = this.reachCard(); c.svc = this.servicesCard();
-		c.orphans = this.orphansCard(); c.check = this.checkNode = this.channelsCard(); c.radio = this.radioCard(); c.forward = this.forwardCard(); c.alerts = this.alertsCard(); c.archive = this.archiveCard(); c.bot = this.botCard();
+		c.orphans = this.orphansCard(); c.check = this.movedNote(_('Channel check')); c.radio = this.radioCard(); c.forward = this.forwardCard(); c.alerts = this.alertsCard(); c.archive = this.archiveCard(); c.bot = this.botCard();
 		c.apn = this.apnNode = this.apnCard(); c.qm = this.qmodemCard(); c.up = this.updateCard(); c.pkgs = this.pkgsCard(); c.mmr = this.mmrCard();
 		if (this.wlPage) return this.renderWl(c);
 		/* moved to «Белые списки»: a pointer in their place */
@@ -254,13 +259,14 @@ return view.extend({
 			E('link', { rel: 'stylesheet', href: L.resource('medvemodem/dashboard.css') + '?v=' + CSS_VERSION }),
 			this.head = pageHead(_('Whitelists'), E('p', {}, _('When the operator lets only its list of sites through: what each channel has now, which services open, and what MedveModem does then')),
 				function() { self.applyLevel(); }, 'settings'),
-			this.wlNowCard(), this.wlCheckCard(), this.wlHistoryCard(), this.wlAlertsCard(),
+			this.wlNowCard(), this.wlCheckCard(), this.wlEmuCard(), this.wlHistoryCard(), this.wlAlertsCard(),
 			this.wlAdvanced([this.wlProxyCard(), c.wl, this.sec('set-wl-reach', _('How a whitelist is told'), this.reachWl), c.svc, this.wlTipsCard()]),
 			this.message,
 			this.saveBar = E('div', { 'class': 'mm-actions mm-savebar' }, [this.save, this.undo])]);
 		this.reset();
 		this.applyLevel();
 		this.loadChannels();
+		this.wlEmuPoll();
 		this.pxLoad();
 		this.wlHistoryLoad();
 		return this.root;
@@ -513,18 +519,158 @@ return view.extend({
 		]);
 		k.last = E('p', { 'class': 'mm-faint', role: 'status' });
 		k.run = E('button', { type: 'button', 'class': 'mm-btn is-primary mm-wlc-run', disabled: true, click: mm.busy(function() { return self.wlCheck(); }) }, _('Check the services'));
+		/* the DNS check of the former «Проверка каналов» (the owner, 2026-11-25: one card for both), through one or all */
+		k.dnsBtn = E('button', { type: 'button', 'class': 'mm-btn mm-wlc-dns-run', disabled: true, click: mm.busy(function() { return self.wlDns(); }) }, _('Check DNS'));
+		k.dns = E('div', { 'class': 'mm-wlc-dns', hidden: '' });
 		return this.sec('set-wl-check', _('Service check'), [
 			E('p', { 'class': 'mm-faint' }, _('Through the chosen channel, even if another one is main: do the services open. About 10 seconds a channel and less than 1 MB of traffic. Yandex, VK and Wildberries are for comparison: under whitelists only such open.')),
+			E('p', { 'class': 'mm-faint' }, _('«Check DNS»: whether the operator answers for the public DNS servers itself, and which DNS servers answer under whitelists; up to a minute a channel.')),
 			E('label', { 'for': 'mm-wlc-dev', 'class': 'mm-field' }, [E('span', { 'class': 'mm-dim' }, _('Channel')), k.pick]),
-			E('div', { 'class': 'mm-row mm-wl-check-actions' }, [k.run, k.filter]), k.say, k.last, k.verdict, k.out]);
+			E('div', { 'class': 'mm-row mm-wl-check-actions' }, [k.run, k.dnsBtn, k.filter]), k.say, k.last, k.verdict, k.out, k.dns]);
+	},
+
+	wlDevs: function() {
+		var k = this.wlc;
+		return k.pick.value === '*' ? Array.prototype.slice.call(k.pick.options, 1).map(function(o) { return [o.value, o.textContent]; }) :
+			[[k.pick.value, (k.pick.selectedOptions[0] || {}).textContent]];
+	},
+
+	/* «Эмуляция белых списков»: for a while only the whitelist through one channel; what MedveModem, the whitelist mode and
+	 * the tunnel do meanwhile, read from the engine's uplink as on the status card. No engine change: the helper's table and
+	 * a line in the system log (the owner, 2026-11-25) */
+	wlEmuCard: function() {
+		var self = this, e = this.emu = {};
+		e.pick = E('select', { 'class': 'mm-select', id: 'mm-emu-dev' });
+		e.min = E('select', { 'class': 'mm-select', id: 'mm-emu-min' }, [5, 10, 15, 30].map(function(m) {
+			return E('option', { value: String(m), selected: m === 10 ? '' : null }, _('%d min').format(m));
+		}));
+		e.style = E('select', { 'class': 'mm-select', id: 'mm-emu-style' }, [
+			E('option', { value: 'reset' }, _('Reset (like operators)')), E('option', { value: 'drop' }, _('No answer'))]);
+		e.start = E('button', { type: 'button', 'class': 'mm-btn is-primary mm-emu-start', disabled: true, click: mm.busy(function() { return self.wlEmuStart(); }) },
+			_('Start the emulation'));
+		e.stop = E('button', { type: 'button', 'class': 'mm-btn mm-emu-stop', hidden: '', click: mm.busy(function() { return self.wlEmuStop(); }) }, _('Stop now'));
+		e.say = E('p', { 'class': 'mm-faint mm-emu-say', role: 'status', hidden: '' });
+		e.list = E('ul', { 'class': 'mm-emu-checks', hidden: '' });
+		return this.sec('set-wl-emu', _('Whitelist emulation'), [
+			E('p', { 'class': 'mm-faint' }, _('Whitelist readiness test: temporarily allows only whitelisted sites, probe addresses, and community list subnets through the selected channel, blocking all other traffic just like an operator whitelist. You can verify whether MedveModem detects the restriction, activates whitelist mode, and routes internet through the tunnel. Emulation stops automatically when the timer expires, when you click “Stop now”, or after a reboot. Start and stop events are recorded in the system log. Whitelist mode and tunnel checks only trigger when emulating on the primary channel.')),
+			E('div', { 'class': 'mm-row mm-emu-fields' }, [
+				E('label', { 'for': 'mm-emu-dev', 'class': 'mm-field' }, [E('span', { 'class': 'mm-dim' }, _('Channel')), e.pick]),
+				E('label', { 'for': 'mm-emu-min', 'class': 'mm-field' }, [E('span', { 'class': 'mm-dim' }, _('Duration')), e.min]),
+				E('label', { 'for': 'mm-emu-style', 'class': 'mm-field' }, [E('span', { 'class': 'mm-dim' }, _('Blocking method')), e.style])]),
+			E('div', { 'class': 'mm-row' }, [e.start, e.stop]), e.say, e.list]);
+	},
+
+	wlEmuStart: function() {
+		var self = this, e = this.emu, dev = e.pick.value, where = (e.pick.selectedOptions[0] || {}).textContent || dev;
+		if (!dev || !window.confirm(_('Restrict %s to whitelisted addresses for %d min? All other internet access on this channel will stop.').format(where, +e.min.value)))
+			return Promise.resolve();
+		e.where = where;
+		return fs.exec(WLEMU, ['start', dev, e.min.value, e.style.value]).then(parse, function(err) { return { error: failText(err) }; }).then(function(r) {
+			if (!r || !r.ok) { e.say.hidden = false; text(e.say, _('Failed to start emulation: %s.').format(WLEMU_WHY[(r || {}).error] || (r || {}).error || _('no answer'))); return; }
+			self.wlEmuShow(r);
+		});
+	},
+
+	wlEmuStop: function() {
+		var self = this;
+		return Promise.all([fs.exec(WLEMU, ['stop']).then(parse, function() { return {}; }), getUplink().catch(function() { return null; })]).then(function(r) {
+			if (r[1]) self.uplinkData = r[1];
+			self.wlEmuShow(r[0] || {}, true);
+		});
+	},
+
+	/* the helper's state and the engine's uplink, every 10 s while the emulation is on and the page is open */
+	wlEmuPoll: function() {
+		var self = this;
+		clearTimeout(this.emuTimer);
+		return Promise.all([fs.exec(WLEMU, ['status']).then(parse, function() { return {}; }), getUplink().catch(function() { return null; })]).then(function(r) {
+			if (r[1]) self.uplinkData = r[1];
+			self.wlEmuShow(r[0] || {});
+		});
+	},
+
+	wlEmuShow: function(r, stopped) {
+		var self = this, e = this.emu;
+		if (!e) return;
+		clearTimeout(this.emuTimer);
+		e.active = !!r.active;
+		e.stop.hidden = !e.active; e.start.disabled = e.active || !e.pick.options.length;
+		[e.pick, e.min, e.style].forEach(function(x) { x.disabled = e.active; });
+		var line = function(title, value, tone) {
+			return E('li', {}, [E('span', { 'class': 'mm-light is-' + tone }, [E('i'), title]), ': ' + value]);
+		};
+		var seen = function(dev) {
+			var p = list((self.uplinkData || {}).paths).filter(function(x) { return x.device === dev; })[0] || {};
+			return !!((p.reach || {}).limited || p.role === 'limited' || p.role === 'backup_limited');
+		};
+		if (!e.active) {
+			/* ended: the engine still sees the whitelist until its next checks of the channel (up to a minute); said so, then
+			 * that the whole internet is back (the owner's r26 bench, 2026-11-27: after «Снять сейчас» the light stayed green) */
+			if ((stopped || e.was) && e.dev) { e.endDev = e.dev; e.endAt = Date.now(); }
+			e.was = false;
+			if (!e.endDev) { e.say.hidden = true; e.list.hidden = true; return; }
+			e.say.hidden = false;
+			text(e.say, _('The emulation ended.'));
+			var still = seen(e.endDev), wait = still && Date.now() - e.endAt < 300000;
+			e.list.replaceChildren(line(_('MedveModem sees the whitelists'), wait ? _('still yes — channel recheck takes up to a minute') :
+				still ? _('yes, real restrictions are active on this channel') : _('no: full access restored'), wait ? 'idle' : still ? 'warn' : 'ok'));
+			e.list.hidden = false;
+			if (wait) this.emuTimer = setTimeout(function() { self.wlEmuPoll(); }, 10000);
+			else e.endDev = null;
+			return;
+		}
+		e.was = true; e.dev = r.device; e.endDev = null;
+		var u = this.uplinkData || {}, path = list(u.paths).filter(function(p) { return p.device === r.device; })[0] || {};
+		var limited = seen(r.device);
+		var wl = u.wlmode || {}, tun = u.tunnel;
+		/* the whitelist mode and the tunnel's check follow the main channel only; the alerts (SMS, the bot) any channel (the owner's r26 bench,
+		 * 2026-11-27: an FM350 in backup under the emulation, «ожидает», «пока не проверен», no SMS and no bot's word) */
+		var main = path.role === 'carrying' || path.role === 'limited';
+		var opt = Array.prototype.filter.call(e.pick.options, function(o) { return o.value === r.device; })[0];
+		if (opt && e.pick.value !== r.device) e.pick.value = r.device;
+		var wlmin = parseInt(((this.al || {}).whitelist_min || {}).value, 10) || 15;
+		e.say.hidden = false;
+		text(e.say, _('The emulation is on %s: %s left.').format(e.where || (opt && opt.textContent) || r.device, mm.duration(r.left_s)));
+		e.list.replaceChildren(
+			line(_('MedveModem sees the whitelists'), limited ? _('yes') : _('not yet'), limited ? 'ok' : 'idle'),
+			line(_('The whitelist mode'), wl.on ? _('on: %s').format(words(wl.label) || words(wl.server) || '—') :
+				!wl.enabled ? _('not set up') : main ? _('waiting') : _('activates only during whitelist restrictions on the primary channel'),
+				wl.on ? 'ok' : wl.enabled ? 'idle' : 'warn'),
+			line(_('The internet through the tunnel'), tun && tun.ok ? _('works') : tun ? _('no answer') :
+				main ? _('not checked yet') : _('checked only during whitelist restrictions on the primary channel'),
+				tun && tun.ok ? 'ok' : tun ? 'err' : 'idle'),
+			line(_('Notifications'), _('SMS after %d min of whitelist restrictions on any channel (if enabled); bot per its settings').format(wlmin), 'idle'));
+		e.list.hidden = false;
+		this.emuTimer = setTimeout(function() { self.wlEmuPoll(); }, 10000);
+	},
+
+	/* the engine's DNS check through each chosen channel in turn (up to a minute each): a table a channel */
+	wlDns: function() {
+		var k = this.wlc, devs = this.wlDevs();
+		if (!devs.length || k.running) return Promise.resolve();
+		k.running = true; k.run.disabled = k.dnsBtn.disabled = true; k.say.hidden = false; k.dns.replaceChildren(); k.dns.hidden = false;
+		return devs.reduce(function(p, d) {
+			return p.then(function() {
+				text(k.say, _('Checking DNS through %s…').format(d[1]));
+				var body = E('tbody'), say = E('p', { 'class': 'mm-faint mm-chk-dns-say' });
+				k.dns.appendChild(E('div', { 'class': 'mm-dns' }, [E('h4', {}, d[1]), say, E('div', { 'class': 'mm-table-scroll' }, dnsTable(body))]));
+				return mm.execLong(fs, 'dns-check', CLI, ['dns-check', d[0]]).then(function(r) {
+					var j = null;
+					try { j = JSON.parse((r && r.stdout) || ''); } catch (e) {}
+					if (!j || j.error) throw new Error(NC_ERROR[(j || {}).error] || (j && j.error) || (r && r.stderr) || _('no answer'));
+					body.replaceChildren.apply(body, dnsRows(j));
+					text(say, dnsSummary(j));
+				}).catch(function(e) { text(say, _('The check did not run: %s.').format(failText(e))); });
+			});
+		}, Promise.resolve()).then(function() {
+			k.running = false; k.run.disabled = k.dnsBtn.disabled = false; k.say.hidden = true;
+		});
 	},
 
 	wlCheck: function() {
-		var self = this, k = this.wlc, all = k.pick.value === '*';
-		var devs = all ? Array.prototype.slice.call(k.pick.options, 1).map(function(o) { return [o.value, o.textContent]; }) :
-			[[k.pick.value, (k.pick.selectedOptions[0] || {}).textContent]];
+		var self = this, k = this.wlc, devs = this.wlDevs();
 		if (!devs.length || k.running) return Promise.resolve();
-		k.running = true; k.run.disabled = true; k.say.hidden = false; k.verdict.hidden = true; k.out.replaceChildren();
+		k.running = true; k.run.disabled = k.dnsBtn.disabled = true; k.say.hidden = false; k.verdict.hidden = true; k.out.replaceChildren();
 		var got = [];
 		return devs.reduce(function(p, d) {
 			return p.then(function() {
@@ -538,11 +684,11 @@ return view.extend({
 				}, function(e) { got.push({ dev: d[0], name: d[1], res: null, err: failText(e) }); });
 			});
 		}, Promise.resolve()).then(function() {
-			k.running = false; k.run.disabled = false; k.got = got;
+			k.running = false; k.run.disabled = k.dnsBtn.disabled = false; k.got = got;
 			k.checkedAt = new Date().toLocaleString(mm.LANG);
 			k.say.hidden = true;
 			self.wlDrawResults();
-		}, function(e) { k.running = false; k.run.disabled = false; text(k.say, failText(e)); });
+		}, function(e) { k.running = false; k.run.disabled = k.dnsBtn.disabled = false; text(k.say, failText(e)); });
 	},
 	/* Only a modem's readable name goes in the column. Keep its entire port/USB description in the tooltip. */
 	wlShortChannel: function(g) {
@@ -611,7 +757,10 @@ return view.extend({
 				E('span', { 'class': 'mm-wlc-col-if mm-faint' }, g.dev)
 			]);
 		})));
-		var rows = first.res.filter(function(x) {
+		/* every channel's services: each modem asks only its own operator's site, so the rows are their union */
+		var all = [], seen = {};
+		results.forEach(function(g) { g.res.forEach(function(x) { if (!seen[x.id]) { seen[x.id] = 1; all.push(x); } }); });
+		var rows = all.filter(function(x) {
 			return got.some(function(g) {
 				var y = g.res && g.res.filter(function(z) { return z.id === x.id; })[0];
 				return pass(y);
@@ -655,11 +804,16 @@ return view.extend({
 	wlAlertsCard: function() {
 		var self = this, a = this.al;
 		var save = E('button', { type: 'button', 'class': 'mm-btn is-primary mm-wl-al-save', click: mm.busy(function() { return self.alertsSave(); }) }, _('Save the alert'));
-		var off = E('p', { 'class': 'mm-faint mm-wl-al-off' }, [_('SMS alerts as a whole are switched on, and their recipients chosen, in Settings → Notifications.'), ' ',
+		var off = E('p', { 'class': 'mm-faint mm-wl-al-off' }, [_('SMS alerts are enabled in Settings → Notifications.'), ' ',
 			E('a', { href: L.url('admin/modem/medvemodem/settings') + '#set-alerts' }, _('Open') + ' →')]);
 		var bot = E('a', { 'class': 'mm-btn is-quiet mm-wl-bot', href: L.url('admin/modem/medvemodem/bot/settings') }, _('The bot\'s notifications in LuCI'));
 		return this.sec('set-wl-alerts', _('Notifications'), [
-			this.group(_('SMS alert')), a.wlRows[0], a.wlRows[1], E('div', { 'class': 'mm-actions' }, [save, a.test]), a.out, a.state, off,
+			this.group(_('SMS alert')), a.wlRows[0], a.wlRows[1],
+			/* who gets it, chosen here too (the owner, 2026-11-27: «продублировать выбор получателя белых списков прямо в
+			 * закладке»): the same address book picks as on «Настройки», saved there by the same button */
+			this.group(_('Recipients')), a.book,
+			E('p', { 'class': 'mm-faint' }, _('The numbers come from the address book, one for all modems: add them on any modem\'s SMS tab.')),
+			E('div', { 'class': 'mm-actions' }, [save, a.test]), a.out, a.state, off,
 			this.group(_('Telegram bot')),
 			E('p', { 'class': 'mm-faint' }, _('Telegram alerts are configured separately on the bot page. Enabling an event does not guarantee delivery if Telegram is unreachable.')),
 			E('div', { 'class': 'mm-row' }, bot)]);
@@ -667,7 +821,7 @@ return view.extend({
 
 	wlTipsCard: function() {
 		return this.sec('set-wl-tips', _('Tips'), [E('ul', { 'class': 'mm-wl-tips' }, [
-			E('li', {}, _('The router\'s DNS under a whitelist: 77.88.8.8 and 77.88.8.1 (Yandex) usually answer; foreign resolvers do not.')),
+			E('li', {}, _('The router\'s DNS under a whitelist: these usually answer: %s; foreign resolvers do not.').format(mm.WL_DNS)),
 			E('li', {}, _('A DPI bypass (zapret, byedpi, youtubeUnblock) does not help under a whitelist and may break the tunnel: on a mobile main channel stop it.')),
 			E('li', {}, _('A tunnel survives a whitelist when its server sits on an address the operator lets through: «Suggest by the community lists» in the whitelist mode marks such servers.'))])], '', false);
 	},
@@ -759,7 +913,6 @@ return view.extend({
 		set('set-names', _('modems: %d').format(Object.keys(this.nameInputs || {}).length));
 	},
 
-
 	dirty: function() {
 		var changed = this.read() !== this.saved;
 		this.save.disabled = this.undo.disabled = !changed;
@@ -776,28 +929,7 @@ return view.extend({
 	 * channels, the failback choice and the APN database from «Подробный». Hidden, not reset: a save keeps them */
 	applyLevel: function() {
 		var basic = level() === 'normal';
-		[this.reachNode, this.apnNode, this.checkNode].concat(this.foFine || []).forEach(function(n) { if (n) n.hidden = basic; });
-		/* the channel list only when the card shows: «Базовый» runs nothing for it */
-		if (!basic && this.chk && !this.chk.loaded) { this.chk.loaded = true; this.loadChannels(); }
-	},
-
-	/* «Проверка каналов» (decision 2026-10-14): the service check and the DNS check by hand through any channel with a
-	 * default route — WAN, Wi-Fi, a modem; the same tables as the modem page */
-	channelsCard: function() {
-		var self = this, c = this.chk = {};
-		c.pick = E('select', { 'class': 'mm-select', id: 'mm-chk-dev' });
-		c.say = E('p', { 'class': 'mm-faint mm-chk-say', role: 'status' }, _('Loading the channel list…'));
-		c.ncVerdict = E('div', { 'class': 'mm-callout is-info mm-chk-verdict', hidden: '' });
-		c.ncBody = E('tbody'); c.ncTable = ncTable(c.ncBody);
-		c.dnsBody = E('tbody'); c.dnsSay = E('p', { 'class': 'mm-faint mm-chk-dns-say', role: 'status' });
-		c.dns = E('div', { 'class': 'mm-dns', hidden: '' }, [E('h4', {}, 'DNS'), c.dnsSay, dnsTable(c.dnsBody)]);
-		c.svc = E('button', { type: 'button', 'class': 'mm-btn mm-chk-svc', disabled: true, click: mm.busy(function() { return self.runCheck('svc'); }) }, _('Check the services'));
-		c.dnsBtn = E('button', { type: 'button', 'class': 'mm-btn mm-chk-dns', disabled: true, click: mm.busy(function() { return self.runCheck('dns'); }) }, _('Check DNS'));
-		var card = this.sec('set-check', _('Channel check'), [
-			E('p', { 'class': 'mm-faint' }, _('Tests service reachability and DNS integrity over the selected uplink (even if not primary). Services take ~10 s, DNS up to 1 min (<1 MB traffic).')),
-			E('label', { 'for': 'mm-chk-dev', 'class': 'mm-field' }, [E('span', { 'class': 'mm-dim' }, _('Channel')), c.pick]),
-			E('div', { 'class': 'mm-row' }, [c.svc, c.dnsBtn]), c.say, c.ncVerdict, c.ncTable, c.dns]);
-		return card;
+		[this.reachNode, this.apnNode].concat(this.foFine || []).forEach(function(n) { if (n) n.hidden = basic; });
 	},
 
 	/* a channel by its modem's name, the interface and the device after it (the owner, 2026-11-16: «не понятно какой
@@ -811,50 +943,23 @@ return view.extend({
 		return name ? name + ' (' + x.interface + ' · ' + x.device + ')' : x.interface + ' — ' + x.device;
 	},
 
+	/* the channels of the service and DNS checks: every interface up with a default route (a modem, a wired WAN, Wi-Fi) */
 	loadChannels: function() {
-		var self = this, c = this.chk;
+		var self = this, k = this.wlc;
+		if (!k) return Promise.resolve();
 		return mm.execLong(fs, 'channels', CLI, ['channels']).then(function(r) {
 			var j = [];
 			try { j = JSON.parse((r && r.stdout) || '[]'); } catch (e) {}
-			c.pick.replaceChildren.apply(c.pick, list(j).map(function(x) {
-				return E('option', { value: x.device }, self.chanLabel(x) + (x.dns && x.dns.length ? ' (DNS ' + x.dns[0] + ')' : ''));
-			}));
-			c.svc.disabled = c.dnsBtn.disabled = !j.length;
-			if (self.wlc) {
-				self.wlc.pick.replaceChildren.apply(self.wlc.pick, [E('option', { value: '*' }, _('All channels'))].concat(list(j).map(function(x) {
-					return E('option', { value: x.device }, self.chanLabel(x));
-				})));
-				self.wlc.run.disabled = !j.length;
+			k.pick.replaceChildren.apply(k.pick, [E('option', { value: '*' }, _('All channels'))].concat(list(j).map(function(x) {
+				return E('option', { value: x.device }, self.chanLabel(x));
+			})));
+			k.run.disabled = k.dnsBtn.disabled = !j.length;
+			if (self.emu) {
+				self.emu.pick.replaceChildren.apply(self.emu.pick, list(j).map(function(x) { return E('option', { value: x.device }, self.chanLabel(x)); }));
+				self.emu.start.disabled = !j.length || self.emu.active;
 			}
-			text(c.say, j.length ? '' : _('No channels are up with a route to the internet.'));
-			c.say.hidden = !!j.length;
-		}, function(e) { text(c.say, _('The channel list was not received: %s.').format(failText(e))); });
-	},
-
-	runCheck: function(kind) {
-		var c = this.chk, dev = c.pick.value, where = (c.pick.selectedOptions[0] || {}).textContent;
-		if (!dev || c.running) return Promise.resolve();
-		c.running = true; c.svc.disabled = c.dnsBtn.disabled = true; c.say.hidden = false;
-		text(c.say, (kind === 'svc' ? _('Checking the services through %s…') : _('Checking DNS through %s…')).format(dev));
-		var run = kind === 'svc' ? mm.execLong(fs, 'netcheck', NETCHECK, [dev]) : mm.execLong(fs, 'dns-check', CLI, ['dns-check', dev]);
-		return run.then(function(r) {
-			var j = null;
-			try { j = JSON.parse((r && r.stdout) || ''); } catch (e) {}
-			if (!j || j.error) throw new Error(NC_ERROR[(j || {}).error] || (j && j.error) || (r && r.stderr) || _('no answer'));
-			if (kind === 'svc') {
-				var say = ncSummary(j.results, dev);
-				c.ncBody.replaceChildren.apply(c.ncBody, ncRows(j.results));
-				c.ncTable.hidden = !list(j.results).length;
-				c.ncVerdict.hidden = !say; text(c.ncVerdict, say);
-			} else {
-				c.dnsBody.replaceChildren.apply(c.dnsBody, dnsRows(j));
-				text(c.dnsSay, dnsSummary(j));
-				c.dns.hidden = false;
-			}
-			text(c.say, _('Checked through the channel %s.').format(where));
-		}).catch(function(e) {
-			text(c.say, _('The check did not run: %s.').format(failText(e)));
-		}).then(function() { c.running = false; c.svc.disabled = c.dnsBtn.disabled = !c.pick.value; });
+			if (!j.length) { k.say.hidden = false; text(k.say, _('No channels are up with a route to the internet.')); }
+		}, function(e) { k.say.hidden = false; text(k.say, _('The channel list was not received: %s.').format(failText(e))); });
 	},
 
 	/* «Имена модемов»: a name per modem the engine knows, kept when the modem moves to another USB port */
@@ -990,7 +1095,9 @@ return view.extend({
 					var bits = [words(o.name) || _('no modem record')];
 					if (o.since) bits.push(_('away since %s').format(day(o.since)));
 					if (o.auto_after) bits.push(_('removed by itself on %s').format(day(o.auto_after)));
-					else if (list(o.kept).length) bits.push(_('kept: has your settings (%s)').format(list(o.kept).join(', ')));
+					/* the engine's words for what keeps it: the paused management said as the dashboard says it */
+					else if (list(o.kept).length) bits.push(_('kept: has your settings (%s)').format(list(o.kept).map(function(k) {
+						return k === 'frozen' ? _('management paused') : k; }).join(', ')));
 					var btn = E('button', { type: 'button', 'class': 'mm-btn mm-orphan-rm', click: mm.busy(function() {
 						say.textContent = '';
 						return orphanRemove(o.interface).then(function(x) {
@@ -999,8 +1106,9 @@ return view.extend({
 							return fill();
 						}, function(e) { say.textContent = _('Not removed: %s').format(e.message); });
 					}) }, _('Delete'));
-					ul.appendChild(E('li', { 'class': 'mm-contact' }, [E('div', { 'class': 'mm-field' }, [
-						E('span', {}, [E('b', { 'class': 'mm-mono' }, o.interface), ' ', E('span', { 'class': 'mm-faint' }, bits.join(' · '))]), btn])]));
+					/* a row, the button its own width (the owner, 2026-11-30: «что за красота» — a column stretched it across the card) */
+					ul.appendChild(E('li', { 'class': 'mm-contact' }, [E('div', { 'class': 'mm-row mm-orphan' }, [
+						E('span', { style: 'flex: 1 1 16em; min-width: 0' }, [E('b', { 'class': 'mm-mono' }, o.interface), ' ', E('span', { 'class': 'mm-faint' }, bits.join(' · '))]), btn])]));
 				});
 				note.textContent = (days ? _('An interface of a modem away %d days goes by itself, unless it holds settings of yours.').format(days) + ' ' : '') +
 					_('A removed interface frees its name: the modem plugged in again gets a new one.');
@@ -1053,7 +1161,7 @@ return view.extend({
 			input: function() { self.dirty(); } });
 		/* what the engine asks the modems for their radio (the owner, 2026-10-16: a switch with the why) */
 		var ci = check('cell_info', _('Cells and location from ModemManager'),
-			_('Neighbour cells, the area code (TAC), the distance to the cell. Off by default: on an Orange Pi Zero 3 with a T99W175 the router hung and rebooted 30–90 seconds after these requests (bench, 15 October). Switch it on to test on other hardware and watch whether reboots start. The serving cell and the aggregation are seen without it: Foxconn models read them through the AT port.'));
+			_('Neighbour cells, the area code (TAC), the distance to the cell. Off by default: on an Orange Pi Zero 3 with a T99W175 the router hung and rebooted 30–90 seconds after these requests (on the bench). Switch it on to test on other hardware and watch whether reboots start. The serving cell and the aggregation are seen without it: Foxconn models read them through the AT port.'));
 		var an = check('antennas', _('Levels per antenna'),
 			_('The signal level on each antenna and the aggregated carriers, through qmicli, while the modem\'s page is open, at most once in 30 seconds. Not related to the hangs: the router hung without this function too.'));
 		/* the cell-lock guard (the owner 2026-10-28): minutes without a network, '0' off */

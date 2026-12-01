@@ -25,7 +25,7 @@ static const char *const capability[MM_REC_LEVELS] = {
 static const char *const reasons[] = {
 	"registration_stuck", "session_stuck", "control_port_unresponsive", "mm_object_churn", "owner_conflict",
 	"tty_missing", "wdm_missing", "netdev_missing", "modem_firmware_hang", "usb_link_unstable", "user_requested",
-	"mm_not_holding", "no_internet", "no_data_2g", "registration_denied", "usb_power", "mm_bearer_stuck",
+	"mm_not_holding", "no_internet", "no_data_2g", "registration_denied", "usb_power", "mm_bearer_stuck", "ussd_cs_fallback",
 	NULL
 };
 
