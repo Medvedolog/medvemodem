@@ -5,60 +5,51 @@
 **YAMMM - Yet Another MedveModem Manager**  
 **A profile-driven, multi-modem orchestration engine for OpenWrt.**  
 
-*Медвемодемный менеджер - управление USB-модемами с резервированием каналов и восстановлением связи.*
+*Управление USB-модемами, резервирование каналов и восстановление связи на OpenWrt.*
 
 [![Build](https://github.com/Medvedolog/medvemodem/actions/workflows/build.yml/badge.svg)](https://github.com/Medvedolog/medvemodem/actions/workflows/build.yml)
 [![License: GPLv3](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 ![Status: Alpha](https://img.shields.io/badge/status-alpha-orange.svg)
 ![OpenWrt](https://img.shields.io/badge/OpenWrt-24.10%20%7C%2025.12-00B5E2.svg)
 
-**[🇷🇺 Русский](#русское-описание) · [🇬🇧 English Quick Start](docs/USER-GUIDE.en.md) · [English overview](#english-overview)**
+**[Русское описание](#русское-описание) · [English overview](#english-overview) · [English guide](docs/USER-GUIDE.en.md)**
 
 **RU: [Установка](docs/INSTALL.md) · [Краткая инструкция](docs/USER-GUIDE.md) · [Руководство](docs/MANUAL.md) · [История изменений](docs/CHANGELOG.md) · [Белые списки оператора: настройка](docs/WHITELISTS-RU.md)**  
 **EN: [Installation](docs/INSTALL.en.md) · [Quick Start](docs/USER-GUIDE.en.md) · [Full Manual](docs/MANUAL.en.md) · [Changelog](docs/CHANGELOG.en.md)**  
-**[Documentation / Документация](docs/README.md) · [Telegram bot: architecture & screen layouts / Архитектура и макеты Telegram-бота](docs/BOT-ARCHITECTURE.md) · [Supported modems / Поддерживаемые модемы](docs/SUPPORTED-MODEMS.md) · [Modem Zoo / Зоопарк модемов](docs/modem-zoo/README.md) · [ubus API](docs/UBUS-API.md) · [Releases](https://github.com/Medvedolog/medvemodem/releases)**
+**[Вся документация](docs/README.md) · [Архитектура Telegram-бота](docs/BOT-ARCHITECTURE.md) · [Поддерживаемые модемы](docs/SUPPORTED-MODEMS.md) · [Зоопарк модемов](docs/modem-zoo/README.md) · [ubus API](docs/UBUS-API.md) · [Релизы](https://github.com/Medvedolog/medvemodem/releases)**
 
 [Отправить диагностику](#если-модем-неизвестен-или-не-работает--diagnostic-report)
 
-**[Screenshots / Скриншоты интерфейса — 12 изображений](screenshots/README.md)**
+**[Скриншоты интерфейса (12 изображений)](screenshots/README.md)**
 
 [![MedveModem LuCI: главные карточки модемов, резервные каналы и состояние связи](screenshots/01-modems-cards.png)](screenshots/README.md)
 
 </div>
 
 > [!WARNING]
-> **Alpha software / Альфа-версия.** Не устанавливайте на роутер без резервного способа доступа. CI artifacts are test builds, not a guarantee of production readiness.
+> **Альфа-версия.** Не устанавливайте на роутер без резервного способа доступа. Сборки CI предназначены для испытаний, а не для гарантированно надёжной эксплуатации.
+>
+> **English:** Alpha software. Keep a backup way to access the router; CI builds are for testing, not guaranteed production use.
 
-## Quick install / Быстрая установка (SSH)
+## Быстрая установка (SSH)
 
-On **OpenWrt 24.10 (opkg/IPK)** or **25.12 (apk/APK)**, log in as `root` over SSH and run:
+На **OpenWrt 24.10 (opkg/IPK)** или **25.12 (apk/APK)** войдите по SSH как `root` и выполните:
 
 ```sh
 wget -O /tmp/medvemodem-install.sh https://raw.githubusercontent.com/Medvedolog/medvemodem/main/medvemodem-install.sh && sh /tmp/medvemodem-install.sh
 ```
 
-**RU:** Установщик выбирает **самый новый опубликованный релиз MedveModem, включая prerelease** (не `/releases/latest`, который пропускает предварительные выпуски). Отдельные релизы QModem и черновики игнорируются. Перед установкой проверяются SHA256, зависимости, обнаруженные сторонние менеджеры модемов и риск потери SSH при перезапуске связи. Бот предлагается отдельно; другие менеджеры не удаляются автоматически. Для установки конкретной версии: `sh /tmp/medvemodem-install.sh --tag v0.16.0-alpha1-r7 --install`.
+Установщик выбирает **самый новый опубликованный релиз MedveModem, включая предварительные версии** (не `/releases/latest`, который пропускает предварительные выпуски). Отдельные релизы QModem и черновики игнорируются. Перед установкой проверяются SHA256, зависимости, обнаруженные сторонние менеджеры модемов и риск потери SSH при перезапуске связи. Бот предлагается отдельно; другие менеджеры не удаляются автоматически. Для установки конкретной версии замените `TAG` на нужный тег релиза: `sh /tmp/medvemodem-install.sh --tag TAG --install`.
 
-**EN:** The installer selects the **newest published MedveModem release, stable or pre-release**; draft and separate QModem releases are excluded. It verifies checksums, dependencies and modem-controller conflicts. Optional Telegram bot installation is confirmed separately. Use `--tag v0.16.0-alpha1-r7` to pin a specific version. Keep wired/serial recovery access; an active modem WAN may disconnect during an upgrade.
+**English:** The installer selects the **newest published MedveModem release, stable or pre-release**; draft and separate QModem releases are excluded. It verifies checksums, dependencies and modem-controller conflicts. Optional Telegram bot installation is confirmed separately. Use `--tag TAG` to pin a specific release tag. Keep wired/serial recovery access; an active modem WAN may disconnect during an upgrade.
 
-[Подробно / Full installation instructions](docs/INSTALL.md) · [Latest releases](https://github.com/Medvedolog/medvemodem/releases)
+[Подробная инструкция](docs/INSTALL.md) · [Installation (EN)](docs/INSTALL.en.md) · [Все релизы](https://github.com/Medvedolog/medvemodem/releases)
 
 ## English overview
 
 **[Quick Start (EN)](docs/USER-GUIDE.en.md) · [Installation (EN)](docs/INSTALL.en.md) · [Full Manual (EN)](docs/MANUAL.en.md) · [Telegram bot architecture and screen layouts](docs/BOT-ARCHITECTURE.md)**
 
 MedveModem is a modem orchestration engine for OpenWrt 24.10 / 25.12, with a C daemon, LuCI interface, CLI/TUI and optional Telegram bot. It coordinates modem ownership across ModemManager, QModem and native QMI/MBIM/AT paths; supervises connectivity, failover and staged recovery. The hardware knowledge base covers device profiles, modem-specific quirks and field reports.
-
-**Why it exists.** A modem in a router tends to go wrong in familiar ways: it comes and goes, LuCI says "connected"
-while there is no internet, a reboot gives it another port and someone else's settings, and ModemManager, QModem and
-firmware scripts fight over the same ports. MedveModem recognises the model, picks the one program that drives it,
-creates the interface, finds the APN from the SIM and connects; then it checks that the internet really works and
-repairs it step by step with only the steps that are safe for that model, and moves the traffic to a backup channel
-and back. It stands on what OpenWrt already has (ModemManager, QModem, `uqmi`, `umbim`, `netifd`) and on a knowledge
-base built from field reports. What is new in its design: one owner per modem (an arbiter, not one more manager),
-a modem model as data (a JSON profile with its ports, AT dialect and allowed recovery steps), `netifd` changes as
-transactions with rollback, identity by salted keys instead of the USB port, one C service with thin front ends.
-Supported models and what was checked on hardware: [docs/SUPPORTED-MODEMS.md](docs/SUPPORTED-MODEMS.md).
 
 **eSIM in Alpha 1:** Use **Diagnostics → Check for an eSIM** to detect an embedded eUICC or removable UICC/9eSIM; the **eSIM** tab reads EID and installed profiles and can **switch between existing profiles**. Until **Alpha 2**, download new profiles to the chip using a compatible phone and its card app (or EasyEUICC/OpenEUICC on Android). MedveModem does not yet download or delete eSIM profiles.
 
@@ -68,43 +59,16 @@ Supported models and what was checked on hardware: [docs/SUPPORTED-MODEMS.md](do
 
 # MedveModem
 
-USB-модем на роутере с OpenWrt, который работает сам: подключается, держит связь, чинится и переключает интернет на
-другой канал, если этот упал. Для OpenWrt 24.10 и 25.12: служба, веб-интерфейс LuCI, консоль и Telegram-бот.
+Менеджер USB-модемов для OpenWrt 24.10 и 25.12: движок, веб-интерфейс LuCI, консоль и Telegram-бот.
 
 ## Зачем
 
-**Что не так без него.** Воткнуть модем в роутер просто, а дальше начинается: модем то есть, то нет; интернет
-пропал, а в LuCI всё «подключено»; после перезагрузки модем получил другой порт и чужие настройки; два модема
-путаются; SMS и баланс — только через AT-консоль. Часто модемом пытаются управлять сразу несколько программ —
-ModemManager, QModem, скрипты прошивки, — они дерутся за одни и те же порты, и связь рвётся без видимой причины.
-
-**Что даёт MedveModem.** Вы вставляете модем — он узнаёт модель, сам решает, кто им управляет, создаёт интерфейс,
-подбирает APN по SIM-карте и подключается. Дальше следит, что интернет действительно есть (а не только «сессия
-поднята»), и, если нет, лечит по шагам: от мягкой перерегистрации в сети до переподключения USB — ровно теми шагами,
-которые безопасны для этой модели. Несколько модемов и провод — это каналы с приоритетом: упал основной — трафик
-ушёл на резервный, вернулся — пришёл обратно. Сигнал, соты, SMS, USSD, лимиты трафика, eSIM, оповещения в Telegram —
-на одной странице для каждого модема.
-
-**На чём стоит.** MedveModem не пишет заново то, что в OpenWrt уже работает. Подключение ведут проверенные
-инструменты: ModemManager, QModem, `uqmi`, `umbim`, `netifd` и протоколы самой OpenWrt; MedveModem решает, какой из
-них взять для этой модели, и не пускает к модему остальных. Знания о модемах — из базы, собранной по документации
-производителей, форумам, Telegram-чатам и опыту других проектов, а главное — по отчётам с настоящих роутеров (список
-моделей — [docs/SUPPORTED-MODEMS.md](docs/SUPPORTED-MODEMS.md)).
-
-**Что нового в устройстве.**
-- **Один владелец у каждого модема.** Не ещё один менеджер рядом с остальными, а арбитр: для каждого модема выбран
-  ровно один исполнитель (ModemManager, QModem, сам MedveModem или веб модема-роутера), остальные к его портам не
-  допускаются — через блокировки ModemManager, настройки QModem и правила udev. Заморозка модема — руки прочь для всех.
-- **Модель модема — данные, а не код.** Что умеет модель, какие у неё порты, какой AT-диалект и какие шаги
-  восстановления ей разрешены, записано в профиле (JSON). Новый модем — это профиль и тест, а не правка службы;
-  непроверенной модели всё, что меняет модем, по умолчанию запрещено.
-- **Настройки сети — транзакциями.** Интерфейсы `netifd` создаются и меняются как транзакции с журналом и откатом:
-  служба помнит, что записала сама, и не трогает того, что вы поправили руками.
-- **Модем узнаётся сам по себе, а не по порту.** Имя и настройки держатся за серийным номером, солёным хэшем IMEI или
-  SIM-карты; сами IMEI, ICCID и IMSI не хранятся. Переставили модем в другой порт — настройки поехали за ним.
-- **Одна служба, тонкие интерфейсы.** Движок `medvemodemd` — один процесс на C с API в ubus. LuCI, консоль и бот
-  только показывают и просят: модем трогает одна служба, поэтому они не мешают друг другу. ModemManager служба сама
-  не перезапускает никогда — только по кнопке администратора (подробно — [«Кто и когда трогает модем»](#кто-и-когда-трогает-модем)).
+Модемом на роутере обычно пытаются управлять сразу несколько программ: ModemManager, QModem, скрипты обработки подключения USB.
+Зачастую они мешают друг другу, конкурируют за порты, связь рвётся, а причину не найти. Когда три программы делят один AT-порт, получается не связь, а медвежья борьба за мёд.
+MedveModem сам решает, кто ведёт каждый модем, и не пускает
+к нему остальных. Он создаёт сетевой интерфейс, следит за связью и чинит её по шагам — от переподключения сессии
+до сброса USB. Службу ModemManager сам движок не перезапускает — только по кнопке администратора; как именно он
+обходится с ModemManager и QModem, описано в разделе [«Кто и когда трогает модем»](#кто-и-когда-трогает-модем).
 
 Языки: LuCI — английский и русский (по языку LuCI), бот — русский или английский (в его настройках), консоль и
 системный журнал — английский (`medvemodem top --lang ru` — по-русски).
@@ -249,7 +213,7 @@ SMS в консольном экране пока нет — они в LuCI и �
 - Если в секции QModem указан AT-порт другого модема, движок исправляет его и запускает набор заново.
 
 **Заморозка**
-- Движок перестаёт трогать модем: не подключает, не чинит, не шлёт AT, не трогает драйвер.
+- Режим «медведь в берлоге»: движок не подключает модем, не чинит его, не шлёт AT-команды и не трогает драйвер.
 - QModem получает `enable_dial 0`, его процесс набора для этого модема убирается.
 - ModemManager блокируется на этом модеме, а порты убираются из его кэша. Если модем переподключится по USB,
   скрипт hotplug уберёт порты снова раньше, чем ModemManager их опросит.
@@ -288,6 +252,8 @@ mediatek/filogic, Nokia XG-040G-MD (Airoha AN7581, снапшот), x86_64.
 | Huawei E171 | под ModemManager, после выхода из режима флешки | подключение (2G), SMS |
 | ZTE MF100 (3G) | PPP под ModemManager 1.24 | подключение сразу после подключения модема, без ручных команд (r163) |
 | Телефоны Android и iPhone | режим модема по USB | подключение, своя карточка |
+
+Полный перечень моделей, USB ID и результатов проверки — в [таблице поддерживаемых модемов](docs/SUPPORTED-MODEMS.md).
 
 Остальные модели из каталога опознаются и получают безопасные настройки; всё, что меняет модем, для них выключено
 до проверки на стенде.
@@ -335,6 +301,8 @@ opkg install ./medvemodem_*.ipk ./luci-app-medvemodem_*.ipk
 
 Если MedveModem **не распознал модель, определил её только по общему профилю или не может установить соединение**, отправьте диагностический пакет разработчикам — это помогает исправить профиль, обнаружить неподходящий драйвер или разобраться с ошибкой подключения.
 
+Даже если модем решил залечь в берлогу, отчёт покажет, где искать причину: в USB, SIM, сети или настройках.
+
 1. Откройте LuCI: **«Модем» → «MedveModem» → выберите модем → «Диагностика» → «Отчёт о модеме» → «Собрать отчёт для разбора»**. Сохраните сформированный файл `.json` на телефон или компьютер.
 2. Если LuCI недоступен, по SSH выполните `medvemodem list`, затем `medvemodem diag profile <device-id> --at --stdout > report.json` (замените `<device-id>` идентификатором модема из списка). Если модем вообще не обнаружен, укажите это в Issue и приложите доступные сведения об USB-устройстве и журнал ошибок.
 3. **Откройте [GitHub Issues → «Новый модем»](https://github.com/Medvedolog/medvemodem/issues/new?template=new-modem.yml)**. Укажите модель и прошивку модема, модель роутера, версию OpenWrt и MedveModem, что работает и на каком этапе возникает ошибка.
@@ -358,7 +326,7 @@ opkg install ./medvemodem_*.ipk ./luci-app-medvemodem_*.ipk
 - [История изменений](docs/CHANGELOG.md);
 - [Сборка из исходников](docs/BUILDING.md);
 - [ubus API движка](docs/UBUS-API.md);
-- [Поддерживаемые модемы](docs/SUPPORTED-MODEMS.md): все профили с USB ID и что проверено на железе;
+- [Поддерживаемые модемы](docs/SUPPORTED-MODEMS.md): профили, USB ID и результаты проверок на оборудовании;
 - [Каталог модемов (Modem Zoo)](docs/modem-zoo/README.md): модели, композиции USB, AT-команды, заметки с форумов и
   из Telegram;
 - [Архитектура профилей](docs/PLUGIN-ARCHITECTURE.md) · иерархия источников ·
@@ -371,7 +339,7 @@ opkg install ./medvemodem_*.ipk ./luci-app-medvemodem_*.ipk
 - Движок — C (libubox, ubus, uci, json-c), LuCI — JavaScript, бот — ucode.
 - Пакеты собираются в официальном OpenWrt SDK: `tools/build.sh <архитектура> <версия>` ([BUILDING](docs/BUILDING.md)).
   GitHub Actions собирает их на каждый push в `main` и на каждый pull request для aarch64_cortex-a53, aarch64_generic,
-  x86_64 и mipsel_24kc (MT7621, с r27) на OpenWrt 25.12 и 24.10.
+  x86_64 и mipsel_24kc (MT7621) на OpenWrt 25.12 и 24.10.
 - Стендовые сборки выходят как pre-release `bench-v<версия>-<коммит>` на странице Releases.
 - Сообщить о проблеме или новом модеме — формы в Issues. Отчёт `medvemodem diag profile` не содержит IMEI, ICCID,
   номеров и текстов SMS.
