@@ -29,7 +29,7 @@
 На **OpenWrt 24.10 (opkg/IPK)** или **25.12 (apk/APK)** подключитесь к роутеру по SSH под пользователем `root` и выполните команду:
 
 ```sh
-wget -O /tmp/medvemodem-install.sh [https://raw.githubusercontent.com/Medvedolog/medvemodem/main/medvemodem-install.sh](https://raw.githubusercontent.com/Medvedolog/medvemodem/main/medvemodem-install.sh) && sh /tmp/medvemodem-install.sh
+wget -O /tmp/medvemodem-install.sh https://raw.githubusercontent.com/Medvedolog/medvemodem/main/medvemodem-install.sh && sh /tmp/medvemodem-install.sh
 ```
 
 Установщик выбирает **самый свежий опубликованный выпуск MedveModem, включая предварительные** (в отличие от `/releases/latest`, который их пропускает). Отдельные выпуски QModem и черновики не учитываются. Перед установкой проверяются контрольные суммы SHA-256, зависимости, наличие сторонних менеджеров модемов и риск обрыва SSH-сессии при перезапуске соединения. Установку Telegram-бота скрипт предлагает отдельно; сторонние менеджеры автоматически не удаляются. Чтобы установить конкретную версию, выполните: `sh /tmp/medvemodem-install.sh --tag v0.16.0-alpha1-r7 --install`.
@@ -295,7 +295,7 @@ MedveModem is a profile-driven modem orchestration engine for OpenWrt 24.10 and 
 On **OpenWrt 24.10 (opkg/IPK)** or **25.12 (apk/APK)**, log in as `root` over SSH and run:
 
 ```sh
-wget -O /tmp/medvemodem-install.sh [https://raw.githubusercontent.com/Medvedolog/medvemodem/main/medvemodem-install.sh](https://raw.githubusercontent.com/Medvedolog/medvemodem/main/medvemodem-install.sh) && sh /tmp/medvemodem-install.sh
+wget -O /tmp/medvemodem-install.sh https://raw.githubusercontent.com/Medvedolog/medvemodem/main/medvemodem-install.sh && sh /tmp/medvemodem-install.sh
 ```
 
 The installer selects the **newest published MedveModem release, stable or pre-release**; draft and separate QModem releases are excluded. It verifies checksums, dependencies, and modem-controller conflicts. Optional Telegram bot installation is confirmed separately. Use `--tag v0.16.0-alpha1-r7 --install` to pin a specific version. Full release layout and manual installation steps: [docs/INSTALL.en.md](docs/INSTALL.en.md).
