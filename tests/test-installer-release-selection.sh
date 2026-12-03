@@ -4,6 +4,16 @@ set -eu
 cd "$(dirname "$0")/.."
 sh -n medvemodem-install.sh
 sh -n files/usr/libexec/medvemodem/neighbours
+# SNAPSHOT uses the 25.12.6 APK bundle but still checks the exact package architecture.
+grep -Fq '25.12.*|SNAPSHOT) PM=apk; EXT=apk; SDK_RELEASE=25.12.6 ;;' medvemodem-install.sh
+grep -Fq 'aarch64_cortex-a53|aarch64_generic|x86_64|mipsel_24kc' medvemodem-install.sh
+# Cleanup handler must exist before its EXIT trap: unsupported firmware exits early.
+awk '
+    /^restore_services\(\) \{/ { restore = NR }
+    /^installer_exit\(\) \{/ { handler = NR }
+    /^trap '\''installer_exit'\'' EXIT$/ { trapline = NR }
+    END { if (!restore || !handler || !trapline || restore >= handler || handler >= trapline) exit 1 }
+' medvemodem-install.sh
 grep -Fq 'TAG=${MEDVEMODEM_TAG:-}' medvemodem-install.sh
 grep -Fq "releases?per_page=100" medvemodem-install.sh
 grep -Fq "'@[*].published_at'" medvemodem-install.sh
