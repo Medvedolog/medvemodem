@@ -50,13 +50,20 @@ function off() {
                    'Отправка SMS и USSD из Telegram отключена. Включите опцию «Разрешить отправку SMS и USSD из Telegram» на странице бота в LuCI.'),
             markup:null};
 }
+// the engine's titles are English ids (profiles/presets/ussd-codes.json): said in the chat's language
+const TITLES = {'Account balance': ['Balance', 'Баланс'], 'Bundle balance': ['Bundle balance', 'Остатки пакетов'],
+                'My number': ['My number', 'Мой номер']};
+function title(t) {
+    let w = TITLES[t];
+    return w ? T(w[0], w[1]) : t;
+}
 // the operator's codes the engine knows for this SIM (ubus presets: ussd.codes [{title, code}]), eight at most
 function presets(id) {
     let r = null;
     try { r = state.bus ? state.bus.call('medvemodem', 'presets', {id}) : null; } catch (e) { r = null; }
     let out = [];
     for (let c in (type(r?.ussd?.codes) == 'array' ? r.ussd.codes : []))
-        if (type(c?.title) == 'string' && code(c.code) && length(out) < 8) push(out, {title:substr(c.title, 0, 40), code:code(c.code)});
+        if (type(c?.title) == 'string' && code(c.code) && length(out) < 8) push(out, {title:substr(title(c.title), 0, 40), code:code(c.code)});
     return out;
 }
 function codePage(job) {
@@ -71,6 +78,13 @@ function why(st) {
     let e = type(st.error) == 'string' ? st.error : '', m;
     if (st.state == 'running' || st.state == 'idle')
         return T('No response: the modem timed out waiting for the operator.', 'Модем не дождался ответа оператора.');
+    // r34.1: the engine's reasons for a SIM taken for SMS only and for no answer on LTE (the owner's bench, 2026-12-01)
+    if (match(e, /registered the SIM for SMS only/i))
+        return T('The network registered this SIM for SMS only: USSD is not possible on it.',
+                 'SIM зарегистрирована в сети только для SMS — USSD недоступен.');
+    if (match(e, /on LTE a USSD goes through 3G/i))
+        return T('No answer: on LTE a USSD goes through 3G, and the network did not answer there.',
+                 'Нет ответа — в LTE USSD идёт через 3G, но сеть там не откликнулась.');
     if (!length(e) || match(e, /no answer from the network/i))
         return T('The operator did not respond in time.', 'Оператор не ответил вовремя.');
     if (match(e, /not supported by the network or the modem/i))

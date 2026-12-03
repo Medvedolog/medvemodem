@@ -415,6 +415,11 @@ const WHY_WORD = {no_sim:['no SIM card', 'нет SIM-карты'], bad_sim:['SIM
 const SIM_OPS = {'25001':['MTS', 'МТС'], '25002':['MegaFon', 'МегаФон'], '25099':['Beeline', 'Билайн'], '25020':['T2', 'T2'],
                  '25011':['Yota', 'Yota'], '25035':['Motiv', 'Мотив'], '25039':['Rostelecom', 'Ростелеком'],
                  '25062':['T-Mobile', 'Т-Мобайл'], '25050':['SberMobile', 'СберМобайл']};
+// the network's name, or by its code when the modem gave only the code (an FM350 over AT: «25020», the owner 2026-12-03)
+function opName(d) {
+    if (d.operator) return esc(d.operator);
+    return d.operator_code ? (SIM_OPS[d.operator_code] ? W(SIM_OPS[d.operator_code]) : d.operator_code) : null;
+}
 function backupLines(s) {
     let list = [];
     for (let p in (type(s.uplinks?.paths) == 'array' ? s.uplinks.paths : [])) if (BACKUP_WORD[p.role]) push(list, p);
@@ -453,7 +458,9 @@ function header(s) {
     let connected = 0, mid = mainId(s), main = mid ? s.devices[mid] : null;
     let here = 0, fell = 0;
     for (let id in s.ids) {
-        if (s.devices[id].session.state == 'connected') connected++;
+        // only a modem on USB counts as connected: an unplugged one keeps its last session state (the owner's bot,
+        // 2026-12-03: «Модемы: 5, подключено 6»)
+        if (s.devices[id].present && s.devices[id].session.state == 'connected') connected++;
         if (s.devices[id].present) here++;
         else if (recentlyGone(s.devices[id])) fell++;
     }
@@ -615,7 +622,7 @@ function modemList(s, page) {
     for (let i = page * PER_PAGE; i < n && i < (page + 1) * PER_PAGE; i++) {
         let id = s.ids[i], d = s.devices[id];
         push(lines, (i + 1) + '. ' + dot(d) + ' ' + B(d.name) + (id == mid ? ' ➡️' : '') +
-             (d.present ? sep(joined([esc(d.operator), sigPct(d) != null ? sigPct(d) + '%' : null, usbWords(d)])) :
+             (d.present ? sep(joined([opName(d), sigPct(d) != null ? sigPct(d) + '%' : null, usbWords(d)])) :
                           T(' · unplugged from USB ', ' · отключён от USB ') + duration(time() - d.gone_at) + T(' ago', ' назад')));
         if (simWords(d)) push(lines, '    SIM ' + simWords(d));
         // 64 bytes, not 40: about 30 Cyrillic letters before the cut (audit r29dev BOT-09)
@@ -690,11 +697,13 @@ function card(d, ctx) {
              (ctx.stale ? T(' (last known)', ' (последнее известное)') : ''));
         if (d.uplink.role) push(lines, B(T('Channel:', 'Канал:')) + ' ' + (ctx.main ? '➡️ ' : '') + channelWords(d.uplink.role, d.uplink.reach));
         if (simWords(d)) push(lines, B('SIM:') + ' ' + simWords(d));
-        let net = joined([esc(d.operator), techWords(d.access_tech), W(REGISTRATION[d.registration])]);
+        let net = joined([opName(d), techWords(d.access_tech), W(REGISTRATION[d.registration])]);
         // an MVNO's SIM on another network (the owner, 2026-11-05: Yota's SIM, the network MegaFon): the SIM's operator too
         if (d.sim_operator_code && d.sim_operator_code != d.operator_code)
             net = joined([net, T('SIM: ', 'SIM: ') + (SIM_OPS[d.sim_operator_code] ? W(SIM_OPS[d.sim_operator_code]) : d.sim_operator_code)]);
         if (net) push(lines, B(T('Network:', 'Сеть:')) + ' ' + net);
+        // the bands carried together (the owner, 2026-12-03), bands only
+        if (d.ca) push(lines, B(T('Carrier aggregation:', 'Агрегация:')) + ' ' + esc(d.ca));
         let sig = signalWords(d.signal, sigPct(d));
         if (sig) push(lines, B(T('Signal:', 'Сигнал:')) + ' ' + joined([sig, noiseWords(d.signal)]));
         // the internet check of this modem: its delay, or that it does not answer (audit 9.3)
@@ -1255,7 +1264,7 @@ function wlPage(info) {
 }
 
 // ucode as pinned by OpenWrt 24.10 and 25.12 does not parse `export function` declarations
-export { visibleIds, backupWlText, svcPick, kernelNotice, dayLine, journalKeys, menuKeyboard, buttonCommand, commandList, parseCallback, shortKey, plural, bytes, techWords, stamp, stampFresh,
+export { opName, channelName, channelWords, internetLine, NET_DOT, sigPct, visibleIds, backupWlText, svcPick, kernelNotice, dayLine, journalKeys, menuKeyboard, buttonCommand, commandList, parseCallback, shortKey, plural, bytes, techWords, stamp, stampFresh,
          header, status, menu, back, uplinkKeys, modemList, card, confirm, asks, quotas, uplinks, help, duration, incidentText,
          failoverText, wlmodeText, journal, mainId, smsPage, smsNew, smsCode, serviceNotice, memLine, excludePage, stampWords, notice, restartText, netPage, wlPage, blocksConfirm, blockVerdict,
          B, C, I, esc, joined, shortName, quotaWords, quotaKeys };

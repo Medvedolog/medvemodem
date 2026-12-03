@@ -1,7 +1,5 @@
 config core 'core'
 	option enabled '1'
-	# Published releases are the safe default; bench is an explicit test channel.
-	option update_channel 'release'
 	option settle_ms '2500'
 	option log_level 'info'
 	# driver bindings bench-validated profiles declare (an AT port the stock driver misses)
@@ -12,6 +10,9 @@ config core 'core'
 	option auto_recovery '1'
 	# the modem's network interface: device path of this boot, a firewall zone (wan) when it has none
 	option repair_interfaces '1'
+	# a modem held in its fastboot loader (ff/42/03; a grounded pin 67 in some M.2 slots) is sent «reboot», never
+	# a write; at most 3 tries a port, told in the journal and the bot (0: left there, said once)
+	option fastboot_exit '1'
 	# the interface of a modem away this many days goes by itself unless it holds the user's settings (0: never)
 	# option orphan_days '10'
 	# ModemManager's cell info and 3GPP location (neighbour cells, eNodeB, distance): off, they hung an

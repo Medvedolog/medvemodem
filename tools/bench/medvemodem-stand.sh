@@ -25,6 +25,11 @@
 #       whitelist mode on (podkop-exp 0.8 or forkop 2, spec 44), the main channel's phase must switch it on (a phase
 #       longer than its hold_s, 60 s by default) and the release off again (after clear_s, 180 s); podkop's and forkop's
 #       settings must be as before
+#   medvemodem-stand.sh radio <device_id> --yes
+#       destructive, one modem (r34.1; a colleague's stand test does the same): only when it is online (connected, its
+#       check ok or limited), through the engine's own calls as the page makes them: one LTE band it is not on taken
+#       off (radio_set), online again; the bands as they were, online again and read back the same; a soft radio
+#       restart (recover radio), online again. A step that leaves it offline for MM_STAND_RADIO_WAIT s (180) fails
 #
 # Every mode compares `uci show` of network, firewall and medvemodem before and after. Output: /tmp/mm-stand-<time>/
 # (report.txt, samples.tsv); the exit status is the number of failures. Run it on the router (ssh), from LAN or
@@ -475,6 +480,93 @@ scenarios() {
 	phase release release "$MIN"
 }
 
+RWAIT="${MM_STAND_RADIO_WAIT:-180}"
+RSTEP="${MM_STAND_RADIO_STEP:-5}"
+
+dev_json() { ubus call medvemodem device "{\"id\":\"$1\"}" 2>/dev/null; }
+
+online() {
+	d=$(dev_json "$1")
+	[ "$(jget "$d" '@.session.state')" = connected ] || return 1
+	case "$(jget "$d" '@.uplink.reach.level')" in ok|limited) return 0 ;; esac
+	return 1
+}
+
+# online within RWAIT s; the seconds it took on stdout
+online_within() {
+	t0=$(date +%s)
+	sleep "$RSTEP"
+	while :; do
+		online "$1" && { echo $(($(date +%s) - t0)); return 0; }
+		[ $(($(date +%s) - t0)) -ge "$RWAIT" ] && return 1
+		sleep "$RSTEP"
+	done
+}
+
+# a radio change over: its state once it is not waiting or rolling back (RWAIT s at most)
+change_settled() {
+	t0=$(date +%s)
+	while :; do
+		st=$(jget "$(dev_json "$1")" '@.radio_settings.change.state')
+		case "$st" in waiting|rolling_back|applying|'') ;; *) echo "$st"; return 0 ;; esac
+		[ $(($(date +%s) - t0)) -ge "$RWAIT" ] && { echo "${st:-none}"; return 1; }
+		sleep "$RSTEP"
+	done
+}
+
+json_list() { l=""; for x in "$@"; do [ -n "$x" ] && l="$l${l:+,}\"$x\""; done; echo "[$l]"; }
+is_true() { case "$1" in true|True|1) return 0 ;; esac; return 1; }
+
+radio_set() {
+	r=$(ubus call medvemodem radio_set "{\"id\":\"$1\",\"bands\":$2,\"wait_s\":$RWAIT}" 2>&1)
+	why=$(jget "$r" '@.refused')
+	[ -z "$why" ] || { bad "$3: refused ($why)"; return 1; }
+	why=$(jget "$r" '@.error')
+	[ -z "$why" ] || { bad "$3: $why"; return 1; }
+	st=$(change_settled "$1") || { bad "$3: the change is still $st after $RWAIT s"; return 1; }
+	case "$st" in rolled_back|failed|rollback_failed) bad "$3: the change ended $st"; return 1 ;; esac
+	s=$(online_within "$1") || { bad "$3: not online within $RWAIT s"; return 1; }
+	ok "$3: online after ${s} s ($st)"
+}
+
+radio() {
+	id=$1
+	step "radio on $id: a band off and back, then a soft radio restart"
+	online "$id" || { bad "$id is not online (connected, its check ok or limited): nothing started"; return; }
+	d=$(dev_json "$id")
+	is_true "$(jget "$d" '@.radio_settings.writable')" || { bad "$id: its radio settings are read only ($(jget "$d" '@.radio_settings.why_read_only'))"; return; }
+	BANDS=$(jget "$d" '@.radio_settings.bands[*]')
+	c=$(ubus call medvemodem cells "{\"id\":\"$id\"}" 2>/dev/null)
+	SERVING="" i=0
+	while [ -n "$(jget "$c" "@.cells[$i].type")" ]; do
+		[ "$(jget "$c" "@.cells[$i].type")" = lte ] && is_true "$(jget "$c" "@.cells[$i].serving")" &&
+			SERVING="$SERVING $(jget "$c" "@.cells[$i].band")"
+		i=$((i + 1))
+	done
+	note "bands: $(echo $BANDS); serving LTE: ${SERVING:-unknown}"
+	DROP=""
+	if [ -n "$SERVING" ] && [ "$(printf '%s\n' $BANDS | grep -c '^eutran-')" -ge 2 ]; then
+		for b in $BANDS; do
+			case "$b" in eutran-*) ;; *) continue ;; esac
+			printf '%s\n' $SERVING | grep -qx "${b#eutran-}" || { DROP=$b; break; }
+		done
+	fi
+	if [ -z "$DROP" ]; then
+		note "no LTE band to spare (one band, or the serving one unknown): the band step skipped"
+	else
+		REST=$(json_list $(printf '%s\n' $BANDS | grep -vx "$DROP"))
+		radio_set "$id" "$REST" "$DROP off" || return
+		radio_set "$id" "$(json_list $BANDS)" "the bands as they were" || return
+		now=$(jget "$(dev_json "$id")" '@.radio_settings.bands[*]' | sort | tr '\n' ' ')
+		[ "$now" = "$(printf '%s\n' $BANDS | sort | tr '\n' ' ')" ] && ok "the bands read back as they were" ||
+			bad "the bands read back $now, not $(echo $BANDS)"
+	fi
+	r=$(ubus call medvemodem recover "{\"id\":\"$id\",\"level\":\"radio\",\"reason\":\"user_requested\",\"wait\":true}" 2>&1)
+	why=$(jget "$r" '@.refused')
+	[ -z "$why" ] || { bad "radio restart: refused ($why)"; return; }
+	s=$(online_within "$id") && ok "radio restart: online after ${s} s" || bad "radio restart: not online within $RWAIT s"
+}
+
 mkdir -p "$OUT" || exit 1
 : >"$OUT/report.txt"
 configs >"$OUT/uci-before.txt"
@@ -516,8 +608,13 @@ scenarios)
 	[ "$YES" = 1 ] || { echo "scenarios take each modem's internet away in turn, $2 min a phase: add --yes" >&2; exit 2; }
 	scenarios "$2"
 	;;
+radio)
+	case "${2:-}" in ''|--*) echo "usage: medvemodem-stand.sh radio <device_id> --yes" >&2; exit 2 ;; esac
+	case " $* " in *" --yes "*) ;; *) echo "radio changes the bands of $2 and restarts its radio: add --yes" >&2; exit 2 ;; esac
+	radio "$2"
+	;;
 *)
-	sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac

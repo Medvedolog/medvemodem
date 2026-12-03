@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <json-c/json.h>
 
+/* r34.1: +CREG 6/7 before a USSD start (the owner's FM350 on Beeline): nothing is sent */
+#define MM_USSD_SMS_ONLY "the network registered the SIM for SMS only: USSD is not possible on it"
+
 /*
  * The AT path of SMS and USSD (spec 38):
  * one exchange on the engine's AT port, run in a worker under the port's lease.

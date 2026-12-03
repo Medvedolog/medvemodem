@@ -30,6 +30,7 @@
 
 /* the refusal for a firmware that never answers USSD (the profile's hints.ussd) */
 #define MM_USSD_UNSUPPORTED "this modem's firmware does not answer USSD (known for the FM350: the network never replies)"
+#define MM_USSD_LTE_NO_ANSWER "no answer from the network in time: on LTE a USSD goes through 3G, and the network did not answer there"
 #define MM_USSD_LTE_BROKE "the last USSD on LTE cost this modem its registration (the network refused its fallback to 3G); send force to try again"
 
 extern struct mm_registry registry;
@@ -71,6 +72,9 @@ bool frozen(const char *id);		/* «Заморозить»: no service touches th
 bool bringup_busy(const char *id);	/* a bring-up or a release of the device runs */
 bool netifd_do(const char *iface, const char *method);	/* ubus network.interface.<iface> up|down; false: no answer */
 json_object *netifd_status(const char *iface);		/* its netifd status, or NULL (a new reference) */
+bool netifd_add_dynamic(json_object *config);	/* ubus network add_dynamic (r34.1: mgr_mbimdns.c) */
+bool device_options_set(const char *id, const char *const *keys, const char *const *values, int n);	/* config device */
+json_object *config_apply_device(const char *id);	/* the modem's interface from its settings, as config_apply */
 void schedule_pass(bool now);		/* a discovery pass */
 
 /* tty leases (spec 11.6) */
@@ -98,7 +102,7 @@ extern json_object *uplinks;
 /* AT workers (spec 11.5, 11.6): one job per device and kind */
 #define MM_AT_RADIO_MS 3000
 #define MM_RADIO_MAX_AGE_MS 600000
-enum at_kind { AT_CONSOLE, AT_METRICS, AT_PROBE, AT_DIAL, AT_HANGUP, AT_SMS, AT_RADIO, AT_CELLS, AT_SIM, AT_SLOT };
+enum at_kind { AT_CONSOLE, AT_METRICS, AT_PROBE, AT_DIAL, AT_HANGUP, AT_SMS, AT_RADIO, AT_CELLS, AT_SIM, AT_SLOT, AT_DNS };
 struct at_job {
 	bool active, deferred, eof, exited, killed;
 	enum at_kind kind;
@@ -203,6 +207,7 @@ json_object *sms_badge(const char *id);	/* the dashboard's envelope, or NULL */
 bool sms_capable(const char *id, json_object *srv, const char **why);	/* SMS/USSD reach the modem now; else why */
 const char *sms_center_of(const char *id);
 void ussd_watch_mark(const char *id, json_object *srv);	/* mgr_sms.c: srv.ussd_fallback after a USSD on LTE */
+void watch_poke(void);		/* medvemodemd.c: one watch pass soon (a module's timer ran out) */
 bool ussd_running(const char *id);	/* a USSD request of the modem is on its way: background reads wait */	/* the SMS centre of the SIM's label (config sim, by ICCID), or NULL */
 void sms_at_exited(struct at_job *j, json_object *r, const char *error);	/* an AT_SMS job ended */
 extern const struct blobmsg_policy sms_policy[6], ussd_policy[4];
@@ -220,7 +225,9 @@ void esim_set_timeout(int ms);			/* -G */
 void esim_mgr_start(void);
 void esim_mgr_stop(void);			/* kills the running jobs */
 bool esim_reserved(const char *id);
-extern const struct blobmsg_policy esim_policy[3];
+void esim_hold(const char *id, bool on);	/* medvemodemd.c: ModemManager kept off the modem for its eSIM, or not */
+bool mm_kept_off(const char *id);		/* medvemodemd.c: its inhibition runs now */
+extern const struct blobmsg_policy esim_policy[4];
 int m_esim_status(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 		  const char *method, struct blob_attr *msg);
 int m_esim_action(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
@@ -393,6 +400,7 @@ json_object *mmlog_of(const char *id);	/* [{kind, port?, at, count}] or NULL (a 
 void neighbours_start(void);
 void neighbours_stop(void);
 void neighbours_refresh(void);
+json_object *neighbours_ttl_of(const char *id);	/* TTL rules not ours on this modem's device, or NULL (new array) */
 json_object *neighbours_of(const char *id);	/* [{pid, comm, node, device_id}] on its ports, or NULL (a new reference) */
 extern const struct blobmsg_policy neighbours_policy[1];
 int m_neighbours(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
@@ -449,6 +457,7 @@ json_object *kfault_status(void);	/* {kinds, previous_boot?} (a new object) */
 bool sim_label_key_of(const char *iccid, char out[MM_IMEI_KEY_SIZE]);
 /* the router's salted hash of any text (the IMEI key's own): what the engine keeps instead of the text */
 bool salted_key_of(const char *text, char out[MM_IMEI_KEY_SIZE]);
+bool sim_key_now(const char *id, char out[MM_IMEI_KEY_SIZE]);	/* the SIM key of a present modem (IMEI|IMSI, salted) */
 
 /* the USB rescue job stopped with the service (mgr_usbrescue.c) */
 void usbrescue_stop(void);
@@ -470,5 +479,16 @@ int m_orphans(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_req
 extern const struct blobmsg_policy orphan_remove_policy[1];
 int m_orphan_remove(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 		    const char *method, struct blob_attr *msg);
+
+/* mgr_mbimdns.c (r34.1): a native MBIM interface on OpenWrt 25.12 gets the network's DNS umbim's mbim.sh left out */
+void mbimdns_tick(void);	/* each uplink pass */
+void mbimdns_at_exited(struct at_job *j, json_object *responses, const char *error);	/* an AT_DNS job ended */
+
+/* mgr_fastboot.c (R14): a modem held in its fastboot loader is sent «reboot» over usbfs, told in the journal and the log */
+void fastboot_tick(void);	/* each uplink pass */
+void fastboot_stop(void);
+/* mgr_fcc.c: the Foxconn FCC unlock for a modem no ModemManager holds, on the operator's consent (the hook's button) */
+void fcc_native_tick(void);	/* each uplink pass */
+void fcc_native_stop(void);
 
 #endif

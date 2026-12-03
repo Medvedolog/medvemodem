@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "foxconn-t99w175-1e2d-00b9",
   "extends": "generic-qmi",
-  "description": "Foxconn T99W175 platform under VID 1e2d (Cinterion/Thales MV31, \"RmNet based on new baseline\"; Dell DW5930e in another modem manager 3.5.8), QMI composition 1e2d:00b9 with QMI on interface 0. Not among the Compal prototype IDs. Interface numbers of the ttys not known to us: no AT interface declared, ModemManager keeps its ttys, no driver binding. Sources: Linux 6.12 qmi_wwan.c (QMI_FIXED_INTF 1e2d:00b9, 0) and option.c (CINTERION_PRODUCT_MV31_2_RMNET), another modem manager 3.5.8 modem/usb/1e2d00b9. Reference only, no bench of ours; profiles audit 2026-10-19",
+  "description": "Foxconn T99W175 platform under VID 1e2d (Cinterion/Thales MV31, \"RmNet based on new baseline\"; Dell DW5930e in another modem manager 3.5.8), QMI composition 1e2d:00b9 with QMI on interface 0. Not among the Compal prototype IDs. Interface numbers of the ttys not known to us: no AT interface declared, ModemManager keeps its ttys, no driver binding. Sources: Linux 6.12 qmi_wwan.c (QMI_FIXED_INTF 1e2d:00b9, 0) and option.c (CINTERION_PRODUCT_MV31_2_RMNET), another modem manager 3.5.8 modem/usb/1e2d00b9. Reference only, no bench of ours; profiles audit 2026-10-19. FCC unlock: ModemManager's Foxconn SDX55 script (data/dispatcher-fcc-unlock/105b, CC0): the v2 hash, then the plain authentication; offered on the operator's word, never by itself (the owner, 2026-12-02: «fcc unlock тоже для семейства»)",
   "match": {
     "bus": "usb",
     "vid": "1e2d",
@@ -18,7 +18,8 @@
     ],
     "allow_direct_at_when_mm_owned": false,
     "allow_dynamic_new_id": false,
-    "allow_usb_rebind": false
+    "allow_usb_rebind": false,
+    "fcc_unlock": "foxconn-qmi"
   },
   "hints": {
     "protocols": [

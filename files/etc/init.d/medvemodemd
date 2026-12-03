@@ -38,6 +38,9 @@ start_service() {
 	procd_append_param command -b "$auto_connect"
 	[ "$mm_poll_s" -gt 0 ] 2>/dev/null && procd_append_param command -g "$((mm_poll_s * 1000))"
 	procd_set_param respawn 3600 5 5
+	# a stop has time to finish: the day's traffic goes to flash then, and an engine still starting answers late
+	# (procd's 5 s killed one on the owner's bench, 2026-12-01)
+	procd_set_param term_timeout 15
 	procd_set_param stderr 1
 	procd_close_instance
 }

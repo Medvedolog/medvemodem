@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "foxconn-t99w175-1e2d-00b8",
   "extends": "generic-mbim",
-  "description": "Foxconn T99W175 platform under VID 1e2d (Cinterion/Thales MV31, the kernel's MV31_2 \"new baseline\" IDs; Dell DW5930e in another modem manager 3.5.8), MBIM composition 1e2d:00b8. Not among the Compal prototype IDs. Interface numbers not known to us: no AT interface declared, ModemManager keeps its ttys, no driver binding. Sources: Linux 6.12 option.c (CINTERION_PRODUCT_MV31_2_MBIM), another modem manager 3.5.8 modem/usb/1e2d00b8 (the T99W175 metrics). Reference only, no bench of ours; profiles audit 2026-10-19",
+  "description": "Foxconn T99W175 platform under VID 1e2d (Cinterion/Thales MV31, the kernel's MV31_2 \"new baseline\" IDs; Dell DW5930e in another modem manager 3.5.8), MBIM composition 1e2d:00b8. Not among the Compal prototype IDs. Interface numbers not known to us: no AT interface declared, ModemManager keeps its ttys, no driver binding. Sources: Linux 6.12 option.c (CINTERION_PRODUCT_MV31_2_MBIM), another modem manager 3.5.8 modem/usb/1e2d00b8 (the T99W175 metrics). Reference only, no bench of ours; profiles audit 2026-10-19. FCC unlock: ModemManager's Foxconn SDX55 script (data/dispatcher-fcc-unlock/105b, CC0): the v2 hash, then the plain authentication; offered on the operator's word, never by itself (the owner, 2026-12-02: «fcc unlock тоже для семейства»)",
   "match": {
     "bus": "usb",
     "vid": "1e2d",
@@ -18,7 +18,8 @@
     ],
     "allow_direct_at_when_mm_owned": false,
     "allow_dynamic_new_id": false,
-    "allow_usb_rebind": false
+    "allow_usb_rebind": false,
+    "fcc_unlock": "foxconn-qmi"
   },
   "hints": {
     "protocols": [

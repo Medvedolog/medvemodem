@@ -7,8 +7,9 @@
 #   self-update start [--lang=ru|en]    install the newer build in the background (one run at a time)
 #   self-update run                     the installation itself, logged
 #
-# The releases of medvemodem.core.update_repo (owner/name on GitHub), the channel medvemodem.core.update_channel: «bench»
-# takes the bench pre-releases (bench-v<version>-<commit>), «release» only v<version>. The archive for this router's
+# The releases of medvemodem.core.update_repo (owner/name on GitHub, the public repository by default): v<version>, the
+# pre-releases among them (the owner, 2026-12-02: «убрать бенч и пусть проверяет по пре релизам тоже»; the bench builds
+# live in a private repository a router cannot read, so their channel only ever said «Not Found»). The archive for this router's
 # package architecture and OpenWrt line (medvemodem-<version>-<arch>-<openwrt>.tar.gz) is checked against the release's
 # SHA256SUMS before anything is installed. GitHub straight first, then each local tunnel proxy (local-proxy: podkop,
 # forkop, clash/mihomo, JustClash), as the QModem installer does. The engine and LuCI are installed as a pair, the bot and
@@ -40,20 +41,16 @@ if command -v apk >/dev/null 2>&1; then PM=apk
 elif command -v opkg >/dev/null 2>&1; then PM=opkg
 else PM=
 fi
-CHANNEL=$(uci -q get medvemodem.core.update_channel 2>/dev/null)
-[ "$CHANNEL" = bench ] || CHANNEL=release
-# each channel from where it is published (2026-11-20): the releases from the public repository, the bench builds from
-# the working one; a router of a bench build asked its private repository for releases and read «no build»
+# one channel since 2026-12-02: a «bench» left in medvemodem.core.update_channel is not read
+CHANNEL=release
 REPO=$(uci -q get medvemodem.core.update_repo 2>/dev/null)
-if [ -z "$REPO" ]; then
-	if [ "$CHANNEL" = bench ]; then REPO=Medvedolog/medvemodem; else REPO=Medvedolog/medvemodem; fi
-fi
-case "$REPO" in */*) case "$REPO" in *[!A-Za-z0-9_./-]*|*..*) REPO= ;; esac ;; *) REPO= ;; esac
+[ -n "$REPO" ] || REPO=Medvedolog/medvemodem
+# owner/name exactly: one slash, both parts there (the r36 audit: a/b/c and / passed)
+case "$REPO" in */*/*|/*|*/|*[!A-Za-z0-9_./-]*|*..*) REPO= ;; */*) ;; *) REPO= ;; esac
 
 T() { if [ "$(cat "$LANG_FILE" 2>/dev/null)" = ru ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
-# the working repository is not named on the router (the owner, 2026-11-20: «не светим дев репо»): the public one is,
-# any other is said as the bench builds' source
-shown() { case "$REPO" in Medvedolog/medvemodem) printf '%s' "$REPO" ;; *) T "the bench builds' source" "источник стендовых сборок" ;; esac; }
+# the public repository, or one the admin set by hand (the working repository is never the default: «не светим дев репо»)
+shown() { printf '%s' "$REPO"; }
 say() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 installed_version() {
@@ -122,15 +119,15 @@ assets() {
 
 # the newest release of the channel with an archive for this router: «<version> <tag> <archive url> <sums url>»
 pick() {
-	assets "$1" | awk -v ch="$CHANNEL" -v arch="$ARCH" -v line="$LINE" '
+	assets "$1" | awk -v arch="$ARCH" -v line="$LINE" '
+		BEGIN { gsub(/\./, "\\.", line) }	# 24.10 is no pattern: its dot is a dot
 		{ tag = $1; url = $2; n = split(url, p, "/"); f = p[n] }
-		ch == "release" && tag !~ /^v[0-9]/ { next }
-		ch == "bench" && tag !~ /^bench-v[0-9]/ { next }
+		tag !~ /^v[0-9]/ { next }
 		f == "SHA256SUMS" { sums[tag] = url; next }
 		f ~ ("^medvemodem-[0-9].*-" arch "-" line "\\.[0-9]+\\.tar\\.gz$") && !(tag in arch_url) { arch_url[tag] = url; order[++k] = tag }
 		END {
 			for (i = 1; i <= k; i++) {
-				t = order[i]; v = t; sub(/^(bench-)?v/, "", v); sub(/-[0-9a-f]{7,}$/, "", v)
+				t = order[i]; v = t; sub(/^v/, "", v)
 				print v, t, arch_url[t], (t in sums ? sums[t] : "-"); exit
 			} }'
 }
@@ -291,13 +288,14 @@ addon() {
 	case "$kind" in lpac|bot|bot-luci) ;; *) echo "usage: self-update addon lpac|bot|bot-luci" >&2; exit 2 ;; esac
 	[ -n "$PM" ] || { say "$(T "the router has no package manager (apk or opkg)" "на роутере нет менеджера пакетов (apk или opkg)")"; exit 1; }
 	fail() { say "$(T ERROR ОШИБКА): $1"; rm -rf "$RUN/work"; exit 1; }
-	RUN="$RUN/addon"; mkdir -p "$RUN"; CHECK="$RUN/check"
+	# a directory of this run alone: two installs at once never share the archive or its check (the r36 audit)
+	mkdir -p "$RUN"
+	RUN=$(mktemp -d "$RUN/addon.XXXXXX") || exit 1
+	CHECK="$RUN/check"
+	trap 'pm_unlock; rm -rf "$RUN"' EXIT
 	say "$(T "Asking the releases of $(shown) for $kind" "Проверка релизов: $(shown), пакет $kind")"
-	# Explicitly select a published MedveModem release; bench artifacts are not
-	# permanent release downloads and may not have these optional packages.
-	CHANNEL=release
 	check || fail "$(sed 's/^error //' "$CHECK")"
-	set -- $(cat "$CHECK"); latest=$4; tag=$5; url=$6; sums=$7	# ok <channel> <time> <version> <tag> <url> <sums>
+	read -r _ _ _ latest tag url sums _ < "$CHECK"	# ok <channel> <time> <version> <tag> <url> <sums>; read, never globbed (the r36 audit)
 	[ -s "$RUN/fetch.log" ] && sed 's/^/    /' "$RUN/fetch.log"
 	say "$(T "Downloading the archive of $latest ($tag)" "Загрузка архива $latest ($tag)")"
 	archive "$url" "$sums"
@@ -353,7 +351,7 @@ run() {
 	say "$(T "Router: OpenWrt ${REL:-?} ($ARCH), packages: $PM; installed: $(installed_version medvemodem)" "Роутер: OpenWrt ${REL:-?} ($ARCH), пакеты: $PM; установлено: $(installed_version medvemodem)")"
 	say "$(T "Asking the releases of $(shown) ($CHANNEL)" "Проверка релизов: $(shown) ($CHANNEL)")"
 	check || fail "$(sed 's/^error [^ ]* [^ ]* //' "$CHECK")"
-	set -- $(cat "$CHECK"); latest=$4; tag=$5; url=$6; sums=$7
+	read -r _ _ _ latest tag url sums _ < "$CHECK"	# no field is globbed (the r36 audit)
 	[ -s "$RUN/fetch.log" ] && sed 's/^/    /' "$RUN/fetch.log"
 	needs_update "$latest" || { say "$(T "All installed MedveModem packages are current: $latest" "Все установленные пакеты MedveModem актуальны: $latest")"; finish done "current"; }
 	say "$(T "Downloading $latest ($tag)" "Загрузка $latest ($tag)")"

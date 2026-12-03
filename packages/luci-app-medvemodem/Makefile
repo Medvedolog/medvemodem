@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-medvemodem
 # the engine's version (the owner, 2026-10-17): one number for both packages, tests/test_bench_notes.py checks it
 PKG_VERSION:=0.16.0_alpha1
-PKG_RELEASE:=33
+PKG_RELEASE:=38
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=Medvedolog
 # po2lmo from LuCI's host tools: the pages' Russian (po/ru) becomes the catalog LuCI reads (the owner, 2026-10-23)
@@ -46,14 +46,16 @@ define Package/luci-app-medvemodem/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/i18n/*.lmo $(1)/usr/lib/lua/luci/i18n/
 endef
 
-# After an install or upgrade (the owner, 2026-10-25): the engine runs the new
-# binary, rpcd is restarted rather than reloaded (its ACLs and rpcd plugins are
-# read anew, and every LuCI session ends: the browser logs in again and loads
-# the new pages), and LuCI's caches go.
+# After an install or upgrade (the owner, 2026-10-25): rpcd is restarted rather
+# than reloaded (its ACLs and rpcd plugins are read anew, and every LuCI session
+# ends: the browser logs in again and loads the new pages), and LuCI's caches
+# go. The engine is not restarted here: medvemodem's own postinst did it a moment
+# before (this package needs that very version), and a second restart 5 s later
+# found the new engine still starting and procd killed it (the owner's bench,
+# r34, 2026-12-01: counted as a crash).
 define Package/luci-app-medvemodem/postinst
 #!/bin/sh
 if [ -z "$$IPKG_INSTROOT" ]; then
-	/etc/init.d/medvemodemd enabled 2>/dev/null && /etc/init.d/medvemodemd restart >/dev/null 2>&1
 	rm -f /tmp/luci-indexcache*
 	rm -rf /tmp/luci-modulecache
 	/etc/init.d/rpcd restart >/dev/null 2>&1 || true

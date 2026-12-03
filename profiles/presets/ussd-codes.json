@@ -1,6 +1,6 @@
 {
   "schema": "medvemodem.ussd-codes/1",
-  "note": "USSD codes by the SIM's operator (MCC+MNC, spec 38). Operators change codes: each code names where it comes from and whether it was checked on a live SIM ('checked': true) — none is yet. The operator's own codes (UCI config ussd) are shown next to these.",
+  "note": "USSD codes by the SIM's operator (MCC+MNC, spec 38). Operators change codes: each code names where it comes from and whether it was checked on a live SIM ('checked': true) — none is yet. The operator's own codes (UCI config ussd) are shown next to these. Titles are English ids the modem page translates; LuCI keeps one catalog for all applications, so a title is a phrase no other application uses (r34.1: «Balance» showed as another application's word for load balancing).",
   "operators": [
     {
       "name": "MTS",
@@ -9,7 +9,7 @@
       ],
       "codes": [
         {
-          "title": "Balance",
+          "title": "Account balance",
           "code": "*100#",
           "source": "reference snapshot (ussdcodes.user, dev/reference-snapshots); hi-tech.mail.ru",
           "checked": false
@@ -35,7 +35,7 @@
       ],
       "codes": [
         {
-          "title": "Balance",
+          "title": "Account balance",
           "code": "*100#",
           "source": "reference snapshot (ussdcodes.user, dev/reference-snapshots); 4g-faq.ru",
           "checked": false
@@ -61,7 +61,7 @@
       ],
       "codes": [
         {
-          "title": "Balance",
+          "title": "Account balance",
           "code": "*102#",
           "source": "reference snapshot (ussdcodes.user, dev/reference-snapshots); hi-tech.mail.ru",
           "checked": false
@@ -81,7 +81,7 @@
       ],
       "codes": [
         {
-          "title": "Balance",
+          "title": "Account balance",
           "code": "*105#",
           "source": "reference snapshot (ussdcodes.user, dev/reference-snapshots)",
           "checked": false
@@ -101,7 +101,7 @@
       ],
       "codes": [
         {
-          "title": "Balance",
+          "title": "Account balance",
           "code": "*100#",
           "source": "help.yota.ru/ussd_commands",
           "checked": false

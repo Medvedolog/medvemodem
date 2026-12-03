@@ -143,6 +143,48 @@ The SDX55 family profile provides `BAND_PREF`, `SLMODE`, LTE/WCDMA/NR5G cell loc
 
 Important: the T99W175 `AT^SLMODE` mask is different from T77W968. Reusing mode values between those families is wrong.
 
+## T99W368 (Snapdragon X65) beside the T99W175 (the owner, 2026-12-01, from 4PDA)
+
+- 4PDA (the owner's reading, 2026-12-01): the T99W368 takes **the T99W175's commands with the `AT+` prefix** instead of
+  `AT^` (`AT+SLMODE`, `AT+BAND_PREF`, …). QModem agrees (`AT+` for T99W640/T99W368, HANDOFF 82).
+- In MBIM it is `05c6:90d5`, the T99W175's ID: it lands in `foxconn-t99w175-mbim`, whose dialect `foxconn-sdx` writes `AT^`
+  only (`src/radio.c`). Its AT port: QModem's port rule names interfaces 2, 3 or 5 as candidates; the T99W175 profile
+  takes 5 (a T99W175 bench report). Neither checked on a T99W368.
+- another modem manager (2026-12-01) has no T99W368: 90d5 is «T99W175 or a Compal prototype» there.
+- Done blind (the owner, 2026-12-01: «вслепую, будет полезно и для W373»): the `foxconn-sdx` dialect asks both
+  `AT^…?` and `AT+…?` (SLMODE, BAND_PREF, LTE_LOCK) and writes with the prefix that answered (`raw.prefix` "+"); the "+"
+  firmwares' NR lock (`<band>,<scs>,<arfcn>,<pci>` on the MV32-W) is neither read nor written. The T99W373 (`0489:e0f0`)
+  profile has the dialect too (another modem manager reads the MV32-W manual the same way: `+` first, `^` on ERROR). To check
+  on a T99W368 or T99W373: ModemManager's model, the AT interface, `ATI`, the page's mode and band reading.
+
+## USSD on LTE that leaves the modem «emergency only» (the owner's bench, r35, 2026-12-02)
+Beeline (25099) on LTE, a USSD over AT: the CS fallback landed on MegaFon's UMTS (25002), which rejected it
+(`plmn-not-allowed`, cs, umts). The modem then stayed `cs/ps emergency-only, eps searching` on that 3G cell (RSCP −66)
+with Beeline's LTE at RSRP −88 next to it, through ModemManager's re-registration, disable/enable, the engine's
+«power» recovery (a USB reconnect that does not cut the M.2 power) and repeated `cdc-wdm0 no longer controllable`
+reprobes for an hour and a half. A physical replug (power off) brought it back on LTE at once. The engine since r36:
+radio off/on, then the modem's own reboot for `ussd_cs_fallback`; the refusal kept by SIM so the USSD is not sent
+again on LTE unasked.
+
+## T99W373 live (a tester via the owner, 2026-12-02)
+`ATI`: Qualcomm T99W373, firmware `FDE.F0.3.0.1.1.VF.001 [May 11 2023]`, `+GCAP: +CGSM`, `MPN: 10`. It answers **both**
+forms: `AT^SLMODE?` and `AT+SLMODE?` both say `+SLMODE:1,7` (the «+» tag even to the «^» query; mask 7 = WCDMA+LTE+NR),
+`AT^BAND_PREF?` and `AT+BAND_PREF?` the same list (WCDMA 1,2,4,5,8; LTE 1…71; NR5G_NSA and NR5G_SA 1…79, separate lines,
+each with an empty «Disable Bands» line). `AT^CUSTOMER?` → `+CUSTOMER :1`; `AT+USBSWITCH?` → `+usbswitch: E0F0`. The engine
+takes the «^» reading, so its writes go with «^» as the T99W175's (tests/test_radio.py); writes on this firmware are not
+seen live yet.
+
+Under ModemManager the same modem (`mmcli -m`, the tester, 2026-12-02): MegaFon (25002) «home», packet service attached,
+a bearer up — so ModemManager runs it as it is (no FCC lock in the way, or ModemManager's own hook took it); EPS «ue mode of
+operation: csps-2» (data-centric: a failed CS fallback does not cost it LTE); 3G, LTE and NR bands as the AT reading;
+IP ipv4, ipv6, ipv4v6; **«enabled locks: fixed-dialing»** — the SIM's FDN is on (calls, SMS and USSD to numbers outside
+its list may be refused by the SIM itself); SIM slots «slot 1 (active), slot 2: none» — two slots, the second empty.
+The top of the same `mmcli -m`: manufacturer «FII», model «OLYMPIC USB WWAN Adapter», firmware `FDE.F0.3.0.1.1.VF.001`,
+**carrier config «Vodafone» (0A000401)**, «Qualcomm Snapdragon X62»; ModemManager's **foxconn** plugin; drivers
+`cdc_mbim` and `option1` (the kernel's option table knows `0489:e0f0`); ports `cdc-wdm0` (mbim), `ttyUSB0` (at),
+`wwan0` (net); lock `sim-pin2` (3 tries: the FDN above); modes offered with a preferred technology (3g/4g/5g, any
+combination; current «3g, 4g, 5g; preferred 5g»), which the AT dialect's SLMODE has not (ModemManager's path keeps it).
+
 ## Provenance
 
 - a field report / another modem manager: live profile/transport logic;

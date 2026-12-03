@@ -1742,6 +1742,10 @@ msgstr ""
 msgid "%s “%s”"
 msgstr ""
 
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "%s, TTL %s"
+msgstr ""
+
 #: htdocs/luci-static/resources/medvemodem/common.js htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "%s, channel %s, PCI %s"
 msgstr ""
@@ -1768,6 +1772,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "10–30 s outage"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "A TTL rule not from MedveModem"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
@@ -1888,6 +1896,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "FCC unlock switched on"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "FCC unlock without ModemManager"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
@@ -2023,7 +2035,15 @@ msgid "ModemManager does not manage the modem"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "ModemManager has the modem again"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "ModemManager holds a broken connection"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "ModemManager let go of the modem to read its eSIM"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
@@ -2303,6 +2323,10 @@ msgid "The modem returned to ModemManager"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "The modem was in its fastboot loader"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "The modem's USB composition changed"
 msgstr ""
 
@@ -2348,6 +2372,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "The network refused the registration"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "The network's DNS servers added"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
@@ -2471,6 +2499,10 @@ msgid "all checks passed (standby)"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "another program holds it, left alone"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "answer"
 msgstr ""
 
@@ -2579,6 +2611,10 @@ msgid "did not help"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "did not leave it after 3 restarts: check the M.2 slot or adapter and the power"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "disconnected and reconnected"
 msgstr ""
 
@@ -2596,6 +2632,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "eSIM settings"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "eSIM: ModemManager and the modem"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js htdocs/luci-static/resources/view/medvemodem/modem.js
@@ -2651,6 +2691,18 @@ msgid "interface %s"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "interface %s: %s from the modem's connection"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "interface %s: %s read from the modem over AT"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "interface %s: the modem reported no DNS servers"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "issue at \"%s\": %s"
 msgstr ""
 
@@ -2694,6 +2746,10 @@ msgstr ""
 msgid "name not found"
 msgstr ""
 
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "netifd did not accept them"
+msgstr ""
+
 #: htdocs/luci-static/resources/medvemodem/common.js htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "new: %s"
 msgstr ""
@@ -2704,6 +2760,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "no address"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "no answer to the restart command"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
@@ -2791,11 +2851,23 @@ msgid "rescan"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "restart command sent"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "restarted, the modem works again (%s)"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "rollback"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "sent to the router's tunnel"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "sent, the radio turned on"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
@@ -2820,6 +2892,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "switched off by the administrator"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the automatic exit is off (fastboot_exit 0)"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
@@ -2848,6 +2924,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem came back"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the modem did not take it"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
@@ -2912,6 +2992,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the path to the modem updated"
+msgstr ""
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the restart command was refused"
 msgstr ""
 
 #: htdocs/luci-static/resources/medvemodem/common.js
@@ -5553,6 +5637,10 @@ msgid "; the profile prefers QModem, but it is not installed"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "A TTL rule not from MedveModem is set for this modem: %s (TTL %s)."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "A check by hand is needed"
 msgstr ""
 
@@ -5750,6 +5838,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "Billing month"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "Both rules act at once: remove the other one so they do not get in each other's way."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
@@ -6699,6 +6791,10 @@ msgid "ModemManager %s: the modem is not refreshed and not recovered."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "ModemManager accepted the bands, but the modem kept the previous ones"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "ModemManager already has another FCC unlock handler for this modem. MedveModem does not touch it."
 msgstr ""
 
@@ -6760,6 +6856,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "ModemManager has not taken the modem back"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "ModemManager is letting go of the modem…"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
@@ -7384,6 +7484,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "Read through the AT port at %s"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "Read, taking the modem from ModemManager for a while"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
@@ -8121,6 +8225,10 @@ msgid "The cell lock is %s"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "The change did not stay: when the connection came back up, the interface set its own network mode again."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The change failed"
 msgstr ""
 
@@ -8206,6 +8314,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The details below are the last received."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "The eSIM chip cannot be reached now: ModemManager holds the modem's control channel, and its AT ports do not reach the chip."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
@@ -8570,6 +8682,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The modem will re-register on the network (connection drops for 10–60 s). If internet does not recover within 2 minutes, previous settings will be restored automatically."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "The modem works as a router and lowers the TTL by one itself, so MedveModem sets %s: the network sees 64."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
@@ -8959,11 +9075,15 @@ msgid "Through the router, port %s"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
-msgid "To see the antennas, install the qmi-utils package (the qmicli program)."
+msgid "Tick “Force TTL” here and remove the other one: MedveModem follows the modem when its network device changes."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
-msgid "To use cell locking on EP06, switch management to \"MedveModem direct (QMI)\" — ModemManager holds the AT port."
+msgid "To read the eSIM, MedveModem takes this modem from ModemManager for about two minutes: the internet through this modem is off meanwhile, then ModemManager takes it back and connects it. Continue?"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "To see the antennas, install the qmi-utils package (the qmicli program)."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
@@ -9805,6 +9925,10 @@ msgid "no address given: retrying with the other type"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "no answer: on LTE a USSD goes through 3G, and the network did not answer there"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "no eSIM chip answered"
 msgstr ""
 
@@ -10317,6 +10441,10 @@ msgid "the model's profile hands it to QModem"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "the modem answered OK, but its settings stayed as they were"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "the modem answers that the MBIM session is not open: two programs drive the port in turn"
 msgstr ""
 
@@ -10554,6 +10682,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "the network refused the registration: the SIM card, the tariff or the IMEI"
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "the network registered this SIM for SMS only: USSD is not possible on it"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
@@ -11269,10 +11401,6 @@ msgid "Found: %s."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
-msgid "From the project's releases on GitHub; when GitHub does not open directly, through the router's tunnel proxies (Whitelists → Local proxies). The archive is checked against the release's SHA256SUMS before anything is installed. Bench builds are tests, not releases."
-msgstr ""
-
-#: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "From where"
 msgstr ""
 
@@ -11374,10 +11502,6 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "Main addresses"
-msgstr ""
-
-#: htdocs/luci-static/resources/view/medvemodem/settings.js
-msgid "Main channel: official versioned releases (including tagged Alpha prereleases). Experimental test builds (bench) may not cover all architectures or OpenWrt versions. Save after changing the channel before checking."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
@@ -11813,10 +11937,6 @@ msgid "Save the alert"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
-msgid "Save the selected update channel first."
-msgstr ""
-
-#: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "Save the whitelist mode"
 msgstr ""
 
@@ -11986,10 +12106,6 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "Telegram alerts are configured separately on the bot page. Enabling an event does not guarantee delivery if Telegram is unreachable."
-msgstr ""
-
-#: htdocs/luci-static/resources/view/medvemodem/settings.js
-msgid "Test builds (bench)"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
@@ -12287,10 +12403,6 @@ msgid "Update all outdated packages to %s"
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
-msgid "Update channel"
-msgstr ""
-
-#: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "Update check failed: %s"
 msgstr ""
 
@@ -12304,6 +12416,10 @@ msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "Updated to version %s (%s records)."
+msgstr ""
+
+#: htdocs/luci-static/resources/view/medvemodem/settings.js
+msgid "Updates are downloaded from GitHub Releases, or via a local proxy on the router if direct access is blocked (Whitelists → Local proxies). The archive is verified against SHA256SUMS before installation."
 msgstr ""
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
@@ -13019,7 +13135,7 @@ msgid "MedveModem"
 msgstr ""
 
 #: ussd-codes.json
-msgid "Balance"
+msgid "Account balance"
 msgstr ""
 
 #: ussd-codes.json

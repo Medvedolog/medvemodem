@@ -1,6 +1,6 @@
 # ubus API for other interfaces (read-only first)
 
-Checked against the engine of 0.16.0-alpha1-r33 (30.11.2026): every method it registers is named here
+Checked against the engine of 0.16.0-alpha1-r38 (03.12.2026): every method it registers is named here
 (`tests/test_docs_contract.py`).
 
 The contract an interface other than luci-app-medvemodem (for example the
@@ -58,7 +58,10 @@ or `null` on real hardware, and the interface must show «нет данных»,
 
 Not for polling: `metrics` (`id`, `max_age_ms`) answers from ModemManager when
 it owns the modem, but sends AT commands when the engine itself owns the AT
-port; `esim_status` talks to the eUICC (seconds). Use them on demand only.
+port; `esim_status` talks to the eUICC (seconds). Use them on demand only. Since r34 `esim_status` takes `takeover` (bool): on a modem ModemManager holds over QMI
+(`target.takeover_possible`), ModemManager lets go of it while its eSIM is read (`error: taking_over` until it has,
+the journal `esim-takeover`) and gets it back 90 s after the last eSIM request; `euicc.state` is `unreachable` when only
+the AT ports were tried and the control port is ModemManager's.
 `metrics` with `kept: true` (r151) answers only from what the engine already read, whatever its age, and refuses
 («no reading of the modem kept yet») rather than ask a port: the modem report uses it.
 
@@ -291,12 +294,12 @@ carry `{refused}` with the reason when the engine will not do it.
 | `fcc_unlock` | `id`, `enable` bool | links (or unlinks) the engine's FCC-unlock hook in ModemManager's `fcc-unlock.d` for a profile that names one |
 | `sim_slot` | `id`, `slot` | ModemManager's `--set-primary-sim-slot`: the modem is probed again with the other SIM. A modem MedveModem holds, with `sim_slots.via` in its profile: the vendor's AT command (r30), the slot read back within 12 s, then only this modem's session redialled; the reply is the `sim_slots` view (`state` `ok`, `switching` or `failed` with `error`; a firmware's ERROR is `failed`, never a success) |
 | `sim_slots` | `id`, `refresh` (bool) | r30: the slots of a modem MedveModem holds by its profile's command (`foxconn` `AT^SWITCH_SLOT`, `foxconn-plus` `AT+SWITCH_SLOT`, `quectel` `AT+QUIMSLOT`, `fibocom` `AT+GTDUALSIM`): `{device_id, via, slots: [{id, label, active}], active (0 unknown), state, error, age_ms, want, switchable, why}`; a reading under a minute old from the cache, else one read on the engine's AT port. Reads only, never switches |
-| `sim_watch` | `id` | r33: how the modem came back after its last eSIM profile or SIM slot change, watched by the engine for up to 3 min (every 5 s; ends early once online): `{device_id, kind (esim\|slot), label, prev, started_at, done, state (online\|no-data\|denied\|searching\|no-sim\|unknown), tech (2G\|3G\|LTE\|5G), operator, age_ms}`; `{device_id}` alone when there was none. The end is also the journal event `sim-watch` and the broadcast `medvemodem.simwatch`. Reads only; the engine never switches back |
+| `sim_watch` | `id` | r33: how the modem came back after its last eSIM profile or SIM slot change, watched by the engine for up to 3 min (every 5 s; ends early once online): `{device_id, kind (esim\|slot), label, prev, started_at, done, state (online\|no-data\|denied\|searching\|no-sim\|unknown), tech (2G\|3G\|LTE\|5G), operator, age_ms}`; `{device_id}` alone when there was none. The end is also the journal event `sim-watch` and the broadcast `medvemodem.simwatch`. Reads only; the engine never switches back. A modem held in its fastboot loader is sent «reboot» by the engine (R14, `core.fastboot_exit`, default 1): the journal event `fastboot-exit` and the broadcast `medvemodem.fastboot` `{device_id, what}`, what one of sent, back <vid:pid>, busy, no-answer, refused, gave-up, off |
 | `sms_clear` | `id` | the modem's SMS storage emptied over the engine's AT port (not where ModemManager holds it); the page asks first |
 | `alerts` | `test` bool, `forward` | SMS alerts and forwarding by SMS: `{enabled, recipients, senders, queued, recent}`; `test` sends a test SMS now |
 | `failover_manual` | `devices` [ids], `expect` | the order of the channels set by hand (the priority card), checked against the expected current order |
 | `traffic_history` | `id`, `range` | a device's traffic over 5 min, an hour or a day (RAM) |
-| `neighbours` | `refresh` bool | the neighbouring programs that may hold a modem (packages, port holders, scripts); `refresh` runs the helper |
+| `neighbours` | `refresh` bool | the neighbouring programs that may hold a modem (packages, port holders, scripts) and the TTL rules not MedveModem's (`ttl: [{source, device, ttl}]`, r35); `refresh` runs the helper. A rule on a modem's network device is the journal event `ttl-foreign` («<source> <ttl>», once) and the device's `ttl_foreign: [{source, ttl}]`; a modem in router mode gets one more than its `ttl` (65 for 64: it lowers the TTL itself), said as `connection.ttl.router_mode` |
 | `usbtree` / `usbtree_detail` | — / `path` | the USB tree with the modems on it; one node's details |
 | `usb_rescue` | `id` | the last resort (r180), what it would touch: `{device_id, controller: {name, driver}, devices: [{usb, vidpid, product, device_id?, name?}], blocked?, gpios: [{name, value}], gpio_blocked?, confirm, running}`; `blocked` when a mounted USB disk (the router's own storage or any other) is on the controller, `gpio_blocked` when one is mounted on any controller (r181); `gpios` are the board's output lines named like USB or modem power; `{refused}` for a modem off USB |
 | `usb_rescue_run` | `id`, `what` (`controller` / `gpio`), `gpio`, `confirm` | by hand only: the controller's driver unbind, 3 s, bind; or the line off (its other value), 5 s, back; in a child with a 30 s limit; `confirm` must be the fingerprint `usb_rescue` gave (the devices and lines unchanged); every modem on the controller gets `usb-rescue` in its journal; `{result: started, target}` or `{refused}` |

@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "trafhist.h"
@@ -9,77 +11,138 @@
 #define RAW_S 300		/* every sample of the last 5 minutes */
 #define MIN_S 3600		/* one-minute buckets of the last hour */
 #define DAY_S 86400		/* five-minute buckets of the last day */
+/* hard caps beside the time window: a clock set back never keeps a series growing */
+#define RAW_MAX (RAW_S / 5 + 4)
+#define MIN_MAX (MIN_S / 60 + 2)
+#define DAY_MAX (DAY_S / 300 + 2)
 
-static long long num(json_object *o, const char *k)
+/*
+ * The samples and buckets are kept outside json-c, in plain arrays hung on the history object as its userdata, as the
+ * signal history is (sighist.c): as json objects a modem's day of buckets took about half a megabyte and grew all day
+ * (the owner's bench, 2026-12-02: the engine's RSS 8.1 → 9.9 MB in 12 h with 6 modems), each 5 s tick allocated and
+ * freed a dozen small objects besides. Here a modem's whole history is about 20 KB (48 bytes a point), allocated once.
+ */
+struct tpt {
+	long long t, rx, tx, rxp, txp;	/* a raw sample: rx, tx; a bucket: their sums and peaks */
+	unsigned int n;
+};
+
+struct series {
+	struct tpt *p;
+	int len, cap;
+};
+
+struct tstore {
+	struct series raw, min, five;
+	struct tpt raw_p[RAW_MAX], min_p[MIN_MAX], five_p[DAY_MAX];
+};
+
+static void store_free(json_object *o, void *ud)
 {
-	return json_object_get_int64(json_object_object_get(o, k));
+	(void)o;
+	free(ud);
 }
 
-static json_object *arr(json_object *hist, const char *k)
+static struct tstore *store_of(json_object *hist, bool make)
 {
-	json_object *a = json_object_object_get(hist, k);
+	struct tstore *st = hist ? json_object_get_userdata(hist) : NULL;
 
-	if (!json_object_is_type(a, json_type_array)) {
-		a = json_object_new_array();
-		json_object_object_add(hist, k, a);
+	if (!st && make && hist && (st = calloc(1, sizeof(*st)))) {
+		st->raw.p = st->raw_p;
+		st->raw.cap = RAW_MAX;
+		st->min.p = st->min_p;
+		st->min.cap = MIN_MAX;
+		st->five.p = st->five_p;
+		st->five.cap = DAY_MAX;
+		json_object_set_userdata(hist, st, store_free);
 	}
-	return a;
+	return st;
 }
 
-/* entries older than the window go from the front */
-static void trim(json_object *a, long long from)
+static void drop_front(struct series *s, int n)
 {
-	size_t n = 0;
+	if (n <= 0)
+		return;
+	if (n >= s->len) {
+		s->len = 0;
+		return;
+	}
+	memmove(s->p, s->p + n, (size_t)(s->len - n) * sizeof(s->p[0]));
+	s->len -= n;
+}
 
-	while (n < json_object_array_length(a) && num(json_object_array_get_idx(a, n), "t") < from)
+/* entries older than the window go from the front, and the oldest beyond the cap */
+static void trim(struct series *s, long long from)
+{
+	int n = 0;
+
+	while (n < s->len && s->p[n].t < from)
 		n++;
-	if (n)
-		json_object_array_del_idx(a, 0, n);
+	drop_front(s, n);
+	if (s->len > s->cap)
+		drop_front(s, s->len - s->cap);
+}
+
+static struct tpt *push(struct series *s)
+{
+	if (s->len >= s->cap)
+		drop_front(s, 1);
+	memset(&s->p[s->len], 0, sizeof(s->p[0]));
+	return &s->p[s->len++];
 }
 
 /* a bucket of step s: sums for the average and the peaks */
-static void bucket_add(json_object *a, long long step, long long rx, long long tx, long long t)
+static void bucket_add(struct series *s, long long step, long long rx, long long tx, long long t)
 {
 	long long start = t - t % step;
-	size_t n = json_object_array_length(a);
-	json_object *b = n ? json_object_array_get_idx(a, n - 1) : NULL;
+	struct tpt *b = s->len ? &s->p[s->len - 1] : NULL;
 
-	if (!b || num(b, "t") != start) {
-		b = json_object_new_object();
-		json_object_object_add(b, "t", json_object_new_int64(start));
-		json_object_array_add(a, b);
+	if (!b || b->t != start) {
+		b = push(s);
+		b->t = start;
 	}
-	json_object_object_add(b, "n", json_object_new_int64(num(b, "n") + 1));
-	json_object_object_add(b, "rx", json_object_new_int64(num(b, "rx") + rx));
-	json_object_object_add(b, "tx", json_object_new_int64(num(b, "tx") + tx));
-	if (rx > num(b, "rxp"))
-		json_object_object_add(b, "rxp", json_object_new_int64(rx));
-	if (tx > num(b, "txp"))
-		json_object_object_add(b, "txp", json_object_new_int64(tx));
+	b->n++;
+	b->rx += rx;
+	b->tx += tx;
+	if (rx > b->rxp)
+		b->rxp = rx;
+	if (tx > b->txp)
+		b->txp = tx;
 }
 
 void mm_trafhist_add(json_object *hist, long long rx, long long tx, long long t)
 {
-	json_object *raw, *s;
-	size_t n;
+	struct tstore *st;
+	struct tpt *p;
 
-	if (!hist || rx < 0 || tx < 0 || t <= 0)
+	if (!hist || rx < 0 || tx < 0 || t <= 0 || !(st = store_of(hist, true)))
 		return;
-	raw = arr(hist, "raw");
-	n = json_object_array_length(raw);
-	/* a read in the same second replaces the one before (as the signal history) */
-	if (n && num(json_object_array_get_idx(raw, n - 1), "t") == t)
-		json_object_array_del_idx(raw, n - 1, 1);
-	s = json_object_new_object();
-	json_object_object_add(s, "t", json_object_new_int64(t));
-	json_object_object_add(s, "rx", json_object_new_int64(rx));
-	json_object_object_add(s, "tx", json_object_new_int64(tx));
-	json_object_array_add(raw, s);
-	bucket_add(arr(hist, "min"), 60, rx, tx, t);
-	bucket_add(arr(hist, "five"), 300, rx, tx, t);
-	trim(raw, t - RAW_S);
-	trim(arr(hist, "min"), t - MIN_S);
-	trim(arr(hist, "five"), t - DAY_S);
+	/* a read in the same second is the one already counted: kept once in every series (the r36 audit: the raw point was
+	 * replaced, the buckets took both) */
+	if (st->raw.len && st->raw.p[st->raw.len - 1].t == t)
+		return;
+	/* the clock went back (NTP): points «from the future» go, every series starts again from now */
+	while (st->raw.len && st->raw.p[st->raw.len - 1].t > t)
+		st->raw.len--;
+	while (st->min.len && st->min.p[st->min.len - 1].t > t)
+		st->min.len--;
+	while (st->five.len && st->five.p[st->five.len - 1].t > t)
+		st->five.len--;
+	p = push(&st->raw);
+	p->t = t;
+	p->rx = rx;
+	p->tx = tx;
+	p->n = 1;
+	bucket_add(&st->min, 60, rx, tx, t);
+	bucket_add(&st->five, 300, rx, tx, t);
+	trim(&st->raw, t - RAW_S);
+	trim(&st->min, t - MIN_S);
+	trim(&st->five, t - DAY_S);
+}
+
+static long long num(json_object *o, const char *k)
+{
+	return json_object_get_int64(json_object_object_get(o, k));
 }
 
 int mm_trafpeak_add(json_object *peak, long long rx, long long tx, long long t)
@@ -103,36 +166,40 @@ int mm_trafpeak_add(json_object *peak, long long rx, long long tx, long long t)
 
 json_object *mm_trafhist_view(json_object *hist, const char *range, long long now)
 {
-	json_object *o = json_object_new_object(), *pts = json_object_new_array(), *src, *peak = json_object_new_object();
+	json_object *o = json_object_new_object(), *pts = json_object_new_array(), *peak = json_object_new_object();
+	struct tstore *st;
+	const struct series *src;
 	const char *r = range && (!strcmp(range, "5m") || !strcmp(range, "24h")) ? range : "1h";
 	long long span = !strcmp(r, "5m") ? RAW_S : !strcmp(r, "24h") ? DAY_S : MIN_S, step = !strcmp(r, "5m") ? 5 : !strcmp(r, "24h") ? 300 : 60;
 	long long brx = 0, btx = 0, prx = -1, ptx = -1, prx_at = 0, ptx_at = 0;
 	bool raw = !strcmp(r, "5m");
-	size_t i;
+	int i;
 
-	src = hist ? json_object_object_get(hist, raw ? "raw" : !strcmp(r, "24h") ? "five" : "min") : NULL;
-	for (i = 0; json_object_is_type(src, json_type_array) && i < json_object_array_length(src); i++) {
-		json_object *e = json_object_array_get_idx(src, i), *p;
-		long long t = num(e, "t"), n = raw ? 1 : num(e, "n"), rx, tx, rxp, txp;
+	st = store_of(hist, false);
+	src = !st ? NULL : raw ? &st->raw : !strcmp(r, "24h") ? &st->five : &st->min;
+	for (i = 0; src && i < src->len; i++) {
+		const struct tpt *e = &src->p[i];
+		json_object *p;
+		long long t = e->t, n = raw ? 1 : e->n, rx, tx, rxp, txp;
 
-		if (t < now - span || n <= 0)
+		if (t < now - span || t > now + 60 || n <= 0)
 			continue;
-		rx = raw ? num(e, "rx") : num(e, "rx") / n;
-		tx = raw ? num(e, "tx") : num(e, "tx") / n;
-		rxp = raw ? rx : num(e, "rxp");
-		txp = raw ? tx : num(e, "txp");
+		rx = raw ? e->rx : e->rx / n;
+		tx = raw ? e->tx : e->tx / n;
+		rxp = raw ? rx : e->rxp;
+		txp = raw ? tx : e->txp;
 		p = json_object_new_object();
 		json_object_object_add(p, "t", json_object_new_int64(t));
 		json_object_object_add(p, "rx_bps", json_object_new_int64(rx * 8));
 		json_object_object_add(p, "tx_bps", json_object_new_int64(tx * 8));
 		json_object_object_add(p, "rx_peak_bps", json_object_new_int64(rxp * 8));
 		json_object_object_add(p, "tx_peak_bps", json_object_new_int64(txp * 8));
-		json_object_object_add(p, "rx_bytes", json_object_new_int64(raw ? rx * 5 : num(e, "rx") * 5));
-		json_object_object_add(p, "tx_bytes", json_object_new_int64(raw ? tx * 5 : num(e, "tx") * 5));
+		json_object_object_add(p, "rx_bytes", json_object_new_int64(raw ? rx * 5 : e->rx * 5));
+		json_object_object_add(p, "tx_bytes", json_object_new_int64(raw ? tx * 5 : e->tx * 5));
 		json_object_array_add(pts, p);
 		/* bytes of the range: each sample stands for 5 s (raw), a bucket for its samples' 5 s each */
-		brx += raw ? rx * 5 : num(e, "rx") * 5;
-		btx += raw ? tx * 5 : num(e, "tx") * 5;
+		brx += raw ? rx * 5 : e->rx * 5;
+		btx += raw ? tx * 5 : e->tx * 5;
 		if (rxp > prx) { prx = rxp; prx_at = t; }
 		if (txp > ptx) { ptx = txp; ptx_at = t; }
 	}

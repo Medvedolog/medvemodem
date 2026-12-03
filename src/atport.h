@@ -36,6 +36,8 @@ struct mm_at_port *mm_at_open(const char *path, int settle_ms, char *err, size_t
 int mm_at_command(struct mm_at_port *p, const char *cmd, int timeout_ms, char *buf, size_t size, char *err,
 		  size_t err_size);
 void mm_at_close(struct mm_at_port *p);
+/* what the modem sent unasked is dropped (a late answer of a command given up on) */
+void mm_at_discard(struct mm_at_port *p);
 
 /*
  * A command that prompts ("> ") for a payload, as AT+CMGS in PDU mode: the

@@ -18,9 +18,20 @@ static long long num(json_object *o, const char *k)
 	return o ? json_object_get_int64(json_object_object_get(o, k)) : 0;
 }
 
+/* a number set in place when the key holds one already: no allocation on the 5 s tick (musl's heap, 2026-12-02) */
+static void setn(json_object *o, const char *k, long long v)
+{
+	json_object *x = json_object_object_get(o, k);
+
+	if (json_object_is_type(x, json_type_int))
+		json_object_set_int64(x, v);
+	else
+		json_object_object_add(o, k, json_object_new_int64(v));
+}
+
 static void add(json_object *o, const char *k, long long v)
 {
-	json_object_object_add(o, k, json_object_new_int64(num(o, k) + v));
+	setn(o, k, num(o, k) + v);
 }
 
 static bool bad(const char *s)
@@ -89,11 +100,11 @@ void mm_downtime_add(json_object *book, const char *state, const char *day, long
 		json_object_object_del(book, "since_ms");
 		json_object_object_del(book, "counted");
 	}
-	if (state)
+	if (state && (!was || strcmp(was, state)))
 		json_object_object_add(book, "state", json_object_new_string(state));
-	else
+	else if (!state)
 		json_object_object_del(book, "state");
-	json_object_object_add(book, "last_ms", json_object_new_int64(now_ms));
+	setn(book, "last_ms", now_ms);
 }
 
 json_object *mm_downtime_view(json_object *book, long long now_ms)

@@ -86,7 +86,10 @@ static long long ussd_gen(const char *id)
  * engine watches the modem for USSD_LTE_WATCH_MS after such a request: a loss of registration then marks the attachment,
  * the watch re-registers it at once (srv.ussd_fallback, watch.c), and its next USSD on LTE is refused unless forced.
  */
+#ifndef USSD_LTE_WATCH_MS
 #define USSD_LTE_WATCH_MS 120000LL
+#endif
+#define USSD_LOST_HOLD_MS 1800000LL	/* a registration lost after a USSD: re-registered within this */
 static json_object *ussd_lte;	/* device_id -> {t: mono ms of the request, gen, broke: bool, broke_at: epoch} */
 
 static bool ussd_tech_lte(json_object *rec)
@@ -116,11 +119,118 @@ static json_object *ussd_lte_of(const char *id)
 	return e;
 }
 
-/* the last USSD on LTE of this attachment cost its registration */
+/*
+ * The refusal outlives the attachment, kept by SIM (the owner's T99 on r35, 2026-12-02: a USSD on Beeline's LTE fell back to
+ * a 3G network that refused the SIM, the modem stayed «emergency-only» through every reset, and each reconnect made the
+ * modem a new attachment whose USSD was sent again). The SIM key (IMEI|IMSI, salted) -> when, on flash, USSD_BROKE_KEEP_S;
+ * a USSD on LTE that keeps the registration (sent with force) clears it.
+ */
+#define USSD_BROKE_KEEP_S (30LL * 86400)
+static json_object *ussd_broke_sims;
+
+static const char *ussd_broke_path(char *buf, size_t size)
+{
+	snprintf(buf, size, "%s/ussd-broke.json", state_dir);
+	return buf;
+}
+
+static json_object *ussd_broke_load(void)
+{
+	char path[512];
+
+	if (!ussd_broke_sims) {
+		json_object *read = json_object_from_file(ussd_broke_path(path, sizeof(path)));
+		long long now = (long long)time(NULL);
+
+		/* only well-formed entries of the last 30 days come in: older, future or other shapes are dropped and the file
+		 * does not carry them on (the r36 audit) */
+		ussd_broke_sims = json_object_new_object();
+		if (json_object_is_type(read, json_type_object)) {
+			json_object_object_foreach(read, k, at) {
+				long long t = json_object_get_int64(at);
+
+				if (json_object_is_type(at, json_type_int) && strlen(k) < MM_IMEI_KEY_SIZE && strchr(k, ':') &&
+				    t <= now + 86400 && now - t < USSD_BROKE_KEEP_S)
+					json_object_object_add(ussd_broke_sims, k, json_object_new_int64(t));
+			}
+		}
+		json_object_put(read);
+	}
+	return ussd_broke_sims;
+}
+
+/* on flash: the directory made, the file synced before it replaces the old one (the second r36 audit) */
+static void ussd_broke_save(void)
+{
+	char path[512], tmp[520];
+	const char *text = json_object_to_json_string_ext(ussd_broke_sims, JSON_C_TO_STRING_PLAIN);
+	size_t len = strlen(text);
+	int fd;
+	bool ok;
+
+	mkdir(state_dir, 0755);
+	ussd_broke_path(path, sizeof(path));
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	ok = fd >= 0 && write(fd, text, len) == (ssize_t)len && !fsync(fd);
+	if (fd >= 0)
+		ok = !close(fd) && ok;
+	if (!ok || rename(tmp, path)) {
+		unlink(tmp);
+		ULOG_WARN("ussd: %s not written\n", path);
+	}
+}
+
+/* by the key taken when the request started (the r36 audit: the SIM may have changed since) */
+static void ussd_broke_set(const char *key, bool broke)
+{
+	json_object *m = ussd_broke_load();
+
+	if (!key || !*key)
+		return;
+	if (broke)
+		json_object_object_add(m, key, json_object_new_int64((long long)time(NULL)));
+	else if (json_object_object_get_ex(m, key, NULL))
+		json_object_object_del(m, key);
+	else
+		return;
+	ussd_broke_save();
+}
+
+static bool ussd_broke_sim(const char *id)
+{
+	char key[MM_IMEI_KEY_SIZE];
+	json_object *at;
+
+	if (!sim_key_now(id, key) || !json_object_object_get_ex(ussd_broke_load(), key, &at))
+		return false;
+	return (long long)time(NULL) - json_object_get_int64(at) < USSD_BROKE_KEEP_S;
+}
+
+/* the last USSD on LTE of this attachment, or of this SIM in this modem, cost its registration */
 static bool ussd_lte_broke(const char *id)
 {
-	return json_object_get_boolean(json_object_object_get(ussd_lte_of(id), "broke"));
+	return json_object_get_boolean(json_object_object_get(ussd_lte_of(id), "broke")) || ussd_broke_sim(id);
 }
+
+/* «no answer» of a request that started on LTE says where the answer was to come from (r34.1: the owner's bench) */
+static const char *ussd_no_answer(const char *id, const char *err)
+{
+	json_object *e = ussd_lte_of(id);
+
+	if (err && !strcmp(err, "no answer from the network in time") && e && json_object_get_int64(json_object_object_get(e, "t")))
+		return MM_USSD_LTE_NO_ANSWER;
+	return err;
+}
+
+/* the window's end is a moment of its own: nothing else may wake the watch then (the r36 audit's case, a USSD that
+ * changed nothing) */
+static void ussd_window_end(struct uloop_timeout *t)
+{
+	(void)t;
+	watch_poke();
+}
+static struct uloop_timeout ussd_window_timer = { .cb = ussd_window_end };
 
 static void ussd_lte_started(const char *id)
 {
@@ -133,7 +243,18 @@ static void ussd_lte_started(const char *id)
 		json_object_object_add(e, "gen", json_object_new_int64(ussd_gen(id)));
 		json_object_object_add(ussd_lte, id, e);
 	}
+	/* each request its own window: a forced one after a loss starts clean, the SIM's key taken now */
+	uloop_timeout_set(&ussd_window_timer, (int)USSD_LTE_WATCH_MS + 1000);
 	json_object_object_add(e, "t", json_object_new_int64(now_mono_ms()));
+	json_object_object_add(e, "lost", json_object_new_boolean(0));
+	{
+		char key[MM_IMEI_KEY_SIZE];
+
+		if (sim_key_now(id, key))
+			json_object_object_add(e, "key", json_object_new_string(key));
+		else
+			json_object_object_del(e, "key");
+	}
 }
 
 /* each watch pass (medvemodemd.c, before mm_watch_step): srv.ussd_fallback while a USSD on LTE just cost the registration */
@@ -146,8 +267,17 @@ void ussd_watch_mark(const char *id, json_object *srv)
 
 	if (!e || !t || !mm)
 		return;
-	if (now_mono_ms() - t > USSD_LTE_WATCH_MS) {
+	/* the window is for losing the registration; once lost the mark stays until the modem is back (or half an hour):
+	 * it ended 2 min after the request while the re-registration waited 2.5 min after the loss, so none came (the
+	 * owner's T99 on r35, 2026-12-02: left on a refused 3G cell, «searching» until the interface was raised by hand) */
+	if (now_mono_ms() - t > (json_object_get_boolean(json_object_object_get(e, "lost")) ? USSD_LOST_HOLD_MS : USSD_LTE_WATCH_MS)) {
 		json_object_object_add(e, "t", json_object_new_int64(0));	/* the watch is over; «broke» stays */
+		/* the whole window registered: the network takes this SIM's fallback now, its old refusal goes (the attachment's
+		 * and the SIM's both: the r36 audit, a forced USSD that kept the registration left the next one refused) */
+		if (!json_object_get_boolean(json_object_object_get(e, "lost"))) {
+			json_object_object_add(e, "broke", json_object_new_boolean(0));
+			ussd_broke_set(jstr(e, "key"), false);
+		}
 		return;
 	}
 	reg = (r && (!strcmp(r, "home") || !strcmp(r, "roaming"))) ||
@@ -163,6 +293,7 @@ void ussd_watch_mark(const char *id, json_object *srv)
 		json_object_object_add(e, "lost", json_object_new_boolean(1));
 		json_object_object_add(e, "broke", json_object_new_boolean(1));
 		json_object_object_add(e, "broke_at", json_object_new_int64((long long)time(NULL)));
+		ussd_broke_set(jstr(e, "key"), true);
 	}
 	f = json_object_new_object();
 	json_object_object_add(f, "since_s", json_object_new_int64((now_mono_ms() - t) / 1000));
@@ -2081,6 +2212,7 @@ void sms_at_exited(struct at_job *j, json_object *r, const char *error)
 					err = "the network ended the session";
 				json_object_object_add(st, "session", json_object_new_string(m == 1 ? "user-response" : "idle"));
 			}
+			err = ussd_no_answer(j->device_id, err);
 			json_object_object_add(st, "state", json_object_new_string(err ? "failed" : "done"));
 			json_object_object_add(st, "reply", !err && u ? json_object_new_string(jstr(u, "reply") ? jstr(u, "reply") : "") : NULL);
 			/* r31: the AT port failed the request: ModemManager's turn next time (one request each time); an answer
@@ -2326,7 +2458,8 @@ static void sms_exited(struct uloop_process *p, int ret)
 			/* r31: ModemManager failed too: the AT port's turn again next time */
 			if (!jstr(r, "reply") && ussd_mm_first)
 				json_object_object_del(ussd_mm_first, j->device_id);
-			json_object_object_add(st, "error", e ? json_object_new_string(late ? "no answer from the network in time" : e) : NULL);
+			json_object_object_add(st, "error", e ? json_object_new_string(ussd_no_answer(j->device_id,
+							 late ? "no answer from the network in time" : e)) : NULL);
 			json_object_object_add(st, "via", json_object_new_string("modemmanager"));
 			if (!jstr(r, "reply") && (late || open)) {
 				/* end whatever is left of it, so the next request starts clean (U: a stale session refuses it) */
@@ -2986,6 +3119,16 @@ int m_ussd(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_reques
 			return sms_refuse(ctx, req, id, "the code: digits, *, # and + only, 2 to 32 characters");
 		if (ussd_lte_broke(id) && !(tb[USSD_FORCE] && blobmsg_get_bool(tb[USSD_FORCE])) && ussd_tech_lte(rec))
 			return sms_refuse(ctx, req, id, MM_USSD_LTE_BROKE);
+		/* r34.1: ModemManager says the network took the SIM for SMS only (registration *-sms-only): nothing is sent */
+		{
+			json_object *srv = served(rec);
+			const char *reg = jstr(json_object_object_get(srv, "modemmanager"), "registration");
+			bool sms_only = reg && strstr(reg, "sms-only");
+
+			json_object_put(srv);
+			if (sms_only)
+				return sms_refuse(ctx, req, id, MM_USSD_SMS_ONLY);
+		}
 		kind = USSD_START;
 	} else if (!strcmp(method, "ussd_respond")) {
 		value = tb[USSD_REPLY] ? blobmsg_get_string(tb[USSD_REPLY]) : NULL;

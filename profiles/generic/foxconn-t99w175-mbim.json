@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "foxconn-t99w175-mbim",
   "extends": "generic-mbim",
-  "description": "Foxconn T99W175 / Dell Snapdragon X55 in MBIM composition (05c6:90d5, AT^USBSWITCH=90d5). Matched by the ID and cdc_mbim alone: in MBIM ModemManager reads the firmware's own MBIM identity, «Generic Mobile Broadband Adapter» with USB strings Microsoft / Generic Mobile Broadband Adapter, not DELL Snapdragon X55 as in QMI (bench 2026-10-28, OPi Zero 3, firmware T99W175.F0.6.0.0.6.GC.004 056: it fell back to generic-mbim). The same ID is used by the Compal RXM-G1 prototype: compal-rxm-g1-05c6-90d5 takes it by ModemManager's model and outscores this one, as another modem manager tells them apart (the Compal names, Foxconn otherwise). No kernel table names 05c6:90d5 for a serial driver, so the composition shows no tty (the bench: 00 ff/ff/30, 01 ff/42/01 ADB, 02-03 MBIM, 04 ff/ff/ff, 05 ff/ff/40, none bound); the AT port is taken as interface 05 (ff/ff/40), the platform's modem port by its protocol: the same T99 in 1e2d:00b3 MBIM shows 02 ff/ff/40, 04 ff/ff/60, 05 ff/ff/30 DIAG, 06 ADB (HANDOFF 238), and the QMI composition's MODEM is its 02. Bound as the QMI composition is on the owner's unit (option, DIAG and the modem port; ADB, the ff/ff/ff port and MBIM left alone); field-reported, not bench-validated in MBIM. QMI services also answer inside MBIM (qmicli --device-open-mbim), which the antennas read already uses. Sources: the modem zoo page foxconn-t99w175 (05c6:90d5 MBIM, 05c6:9025 QMI), HANDOFF 82 (the switch and its hazards), 4PDA 1102595 (a manual serial binding for 90d5)",
+  "description": "Foxconn T99W175 / Dell Snapdragon X55 in MBIM composition (05c6:90d5, AT^USBSWITCH=90d5). Matched by the ID and cdc_mbim alone: in MBIM ModemManager reads the firmware's own MBIM identity, «Generic Mobile Broadband Adapter» with USB strings Microsoft / Generic Mobile Broadband Adapter, not DELL Snapdragon X55 as in QMI (bench 2026-10-28, OPi Zero 3, firmware T99W175.F0.6.0.0.6.GC.004 056: it fell back to generic-mbim). The same ID is used by the Compal RXM-G1 prototype: compal-rxm-g1-05c6-90d5 takes it by ModemManager's model and outscores this one, as another modem manager tells them apart (the Compal names, Foxconn otherwise). No kernel table names 05c6:90d5 for a serial driver, so the composition shows no tty (the bench: 00 ff/ff/30, 01 ff/42/01 ADB, 02-03 MBIM, 04 ff/ff/ff, 05 ff/ff/40, none bound); the AT port is taken as interface 05 (ff/ff/40), the platform's modem port by its protocol: the same T99 in 1e2d:00b3 MBIM shows 02 ff/ff/40, 04 ff/ff/60, 05 ff/ff/30 DIAG, 06 ADB (HANDOFF 238), and the QMI composition's MODEM is its 02. Bound as the QMI composition is on the owner's unit (option, DIAG and the modem port; ADB, the ff/ff/ff port and MBIM left alone); field-reported, not bench-validated in MBIM. QMI services also answer inside MBIM (qmicli --device-open-mbim), which the antennas read already uses. Sources: the modem zoo page foxconn-t99w175 (05c6:90d5 MBIM, 05c6:9025 QMI), HANDOFF 82 (the switch and its hazards), 4PDA 1102595 (a manual serial binding for 90d5). FCC unlock: ModemManager's Foxconn SDX55 script (data/dispatcher-fcc-unlock/105b, CC0): the v2 hash, then the plain authentication; offered on the operator's word, never by itself (the owner, 2026-12-02: «fcc unlock тоже для семейства»)",
   "match": {
     "bus": "usb",
     "vid": "05c6",
@@ -19,7 +19,8 @@
     "allow_direct_at_when_mm_owned": false,
     "allow_dynamic_new_id": false,
     "allow_usb_rebind": false,
-    "mm_ports": "control"
+    "mm_ports": "control",
+    "fcc_unlock": "foxconn-qmi"
   },
   "hints": {
     "protocols": [

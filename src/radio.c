@@ -18,6 +18,10 @@
 #include <string.h>
 #include <strings.h>
 
+/* defined with the plans below; the FM350's reading uses them too */
+static bool listed(json_object *arr, const char *s);
+static bool has_kind(json_object *bands, const char *want);
+
 static const char *const quectel_cmds[] = {
 	"AT+QNWPREFCFG=\"mode_pref\"", "AT+QNWPREFCFG=\"lte_band\"", "AT+QNWPREFCFG=\"nsa_nr5g_band\"",
 	"AT+QNWPREFCFG=\"nr5g_band\"", "AT+QCFG=\"nwscanmode\"", "AT+QCFG=\"band\"", NULL };
@@ -30,7 +34,10 @@ static const char *const xact_cmds[] = { "AT+XACT?", NULL };
 /* ^SYSCFG first: the older sticks (E171, E1550, E173) know only it, and one that does not answer ^SYSCFGEX
  * ends the exchange (field 2026-10-17, an E171: no answer to AT^SYSCFGEX? within 3 s) */
 static const char *const huawei_cmds[] = { "AT^SYSCFG?", "AT^SYSCFGEX?", NULL };
-static const char *const sdx55_cmds[] = { "AT^SLMODE?", "AT^BAND_PREF?", "AT^LTE_LOCK?", "AT^NR5G_LOCK?", NULL };
+/* the T99W175's commands answer with "^"; the T99W368 (the owner from 4PDA, 2026-12-01) and the T99W373 / MV32-W
+ * (its manual, as another modem manager reads it) take the same ones with "+": both are asked, the one that answered is kept */
+static const char *const sdx55_cmds[] = { "AT^SLMODE?", "AT+SLMODE?", "AT^BAND_PREF?", "AT+BAND_PREF?",
+					  "AT^LTE_LOCK?", "AT+LTE_LOCK?", "AT^NR5G_LOCK?", NULL };
 static const char *const t77_cmds[] = { "AT^SLMODE?", "AT^SLBAND?", "AT^SLBAND=?", NULL };
 /* the families ModemManager drives when it is there (the owner, 2026-11-13: «на роутерах с ограниченной оперативной памятью
  * где ММ может быть лишним»): read only, on the engine's own AT port. SIMCom: the preferred RAT and the band masks;
@@ -505,6 +512,21 @@ static json_object *fibocom_mtk(json_object *r)
 				json_object_array_add(combos, one);
 			}
 	}
+	/* r34.1: a 4G-only module (FM350-GL-16, RW350-GL-16) shares the id and lists no NR group: no 5G combination is
+	 * offered (a colleague's finding: rows of 5G it does not have, refused when written) */
+	if (json_object_array_length(supported) && !has_kind(supported, "ngran")) {
+		json_object *only = json_object_new_array();
+
+		for (k = 0; k < json_object_array_length(combos); k++) {
+			json_object *c = json_object_array_get_idx(combos, k);
+
+			if (!listed(json_object_object_get(c, "allowed"), "5g"))
+				json_object_array_add(only, json_object_get(c));
+		}
+		json_object_put(combos);
+		combos = only;
+		json_object_object_add(raw, "lte_only", json_object_new_boolean(1));
+	}
 	if (json_object_array_length(combos))
 		json_object_object_add(out, "supported_modes", json_object_get(combos));
 	if (json_object_array_length(supported))
@@ -744,13 +766,35 @@ static void tidy_list(char *list, size_t size)
 		used += (size_t)snprintf(list + used, size - used, "%s%ld", i ? "," : "", nums[i]);
 }
 
+/* the answer of "AT^<what>" when it says "<tag>", else that of "AT+<what>"; *plus when the "+" one answered */
+static const char *fx_answer(json_object *r, const char *what, const char *tag, bool *plus)
+{
+	char cmd[48], buf[16];
+	const char *text;
+
+	snprintf(cmd, sizeof(cmd), "AT^%s", what);
+	text = json_object_get_string(json_object_object_get(r, cmd));
+	if (text && line_after(text, tag, buf, sizeof(buf)))
+		return text;
+	snprintf(cmd, sizeof(cmd), "AT+%s", what);
+	text = json_object_get_string(json_object_object_get(r, cmd));
+	if (text && line_after(text, tag, buf, sizeof(buf))) {
+		if (plus)
+			*plus = true;
+		return text;
+	}
+	return NULL;
+}
+
 static json_object *foxconn(json_object *r, bool t77)
 {
 	static const struct { const char *tech, *kind; } techs[] = { { "WCDMA", "utran" }, { "LTE", "eutran" }, { "NR5G", "ngran" } };
 	json_object *allowed = json_object_new_array(), *bands = json_object_new_array(), *supported = json_object_new_array();
 	json_object *raw = json_object_new_object(), *out = NULL, *lock_rats = NULL, *lock_held = NULL;
-	const char *bt = json_object_get_string(json_object_object_get(r, t77 ? "AT^SLBAND?" : "AT^BAND_PREF?"));
-	long mode = slmode(json_object_get_string(json_object_object_get(r, "AT^SLMODE?")));
+	bool plus = false;	/* the T99W368 / T99W373 form: the writes go with "+" too */
+	long mode = slmode(t77 ? json_object_get_string(json_object_object_get(r, "AT^SLMODE?")) : fx_answer(r, "SLMODE?", "SLMODE:", &plus));
+	const char *bt = t77 ? json_object_get_string(json_object_object_get(r, "AT^SLBAND?")) :
+			       fx_answer(r, "BAND_PREF?", "Bands", plus ? NULL : &plus);
 	bool seen = false;
 	char on[512], off[512], buf[24];
 	size_t t;
@@ -780,11 +824,15 @@ static json_object *foxconn(json_object *r, bool t77)
 	for (t = 0; t < sizeof(techs) / sizeof(techs[0]); t++) {
 		if (t77 && t == 2)
 			break;	/* Snapdragon X20: LTE Cat.16, no NR */
-		if (!tech_list(bt, techs[t].tech, false, on, sizeof(on)))
+		if (!bt || !tech_list(bt, techs[t].tech, false, on, sizeof(on)))
 			continue;
 		seen = true;
 		tidy_list(on, sizeof(on));
 		json_object_object_add(raw, techs[t].tech, json_object_new_string(on));
+		/* NR in two lines (the T99W373 / MV32-W, live 2026-12-02): written as two, NR5G_NSA and NR5G_SA, as
+		 * another modem manager does for this family; the T99W175's one NR5G line keeps one write */
+		if (t == 2 && strstr(bt, "NR5G_NSA,") && strstr(bt, "NR5G_SA,"))
+			json_object_object_add(raw, "nr_split", json_object_new_boolean(1));
 		list_bands(on, bands, techs[t].kind);
 		list_bands(on, supported, techs[t].kind);
 		if (tech_list(bt, techs[t].tech, true, off, sizeof(off)))
@@ -803,11 +851,14 @@ static json_object *foxconn(json_object *r, bool t77)
 		 * one reads the same way. ERROR: this firmware has no such lock.
 		 */
 		static const struct { const char *cmd, *tag, *rat, *key; } locks[] = {
-			{ "AT^LTE_LOCK?", "LTE_LOCK:", "lte", "lte_lock" }, { "AT^NR5G_LOCK?", "NR5G_LOCK:", "nr", "nr_lock" } };
+			{ "LTE_LOCK?", "LTE_LOCK:", "lte", "lte_lock" }, { "NR5G_LOCK?", "NR5G_LOCK:", "nr", "nr_lock" } };
 		json_object *rats = json_object_new_array(), *held = NULL;
 
 		for (t = 0; t < sizeof(locks) / sizeof(locks[0]); t++) {
-			const char *text = json_object_get_string(json_object_object_get(r, locks[t].cmd));
+			/* the "+" firmwares' NR lock is <band>,<scs>,<arfcn>,<pci> (the MV32-W manual): another form, never
+			 * read as the T99W175's <pci>,<arfcn> nor written; a wrong pair leaves the module without service */
+			/* the LTE lock may be the one that answered with "+" (the second r36 audit) */
+			const char *text = plus && t == 1 ? NULL : fx_answer(r, locks[t].cmd, locks[t].tag, plus || t ? NULL : &plus);
 			long pci = -1, arfcn = -1;
 			char *p, *q;
 
@@ -836,6 +887,9 @@ static json_object *foxconn(json_object *r, bool t77)
 			json_object_put(rats);
 		}
 	}
+	/* whichever reading answered with "+": the writes go with it (not only when the mode was read) */
+	if (plus)
+		json_object_object_add(raw, "prefix", json_object_new_string("+"));
 	if (seen) {
 		/* what SLMODE can say, in ModemManager's shape: the page offers these only */
 		static const char *const t99_sets[][3] = { { "3g" }, { "4g" }, { "3g", "4g" }, { "5g" }, { "3g", "5g" },
@@ -1059,9 +1113,12 @@ static bool listed(json_object *arr, const char *s)
 {
 	size_t i;
 
-	for (i = 0; arr && json_object_is_type(arr, json_type_array) && i < json_object_array_length(arr); i++)
-		if (!strcmp(json_object_get_string(json_object_array_get_idx(arr, i)), s))
+	for (i = 0; arr && json_object_is_type(arr, json_type_array) && i < json_object_array_length(arr); i++) {
+		const char *e = json_object_get_string(json_object_array_get_idx(arr, i));
+
+		if (e && s && !strcmp(e, s))
 			return true;
+	}
 	return false;
 }
 
@@ -1219,11 +1276,16 @@ json_object *mm_radio_plan(const char *via, const char *dialect, json_object *cu
 		if (!json_object_is_type(allowed, json_type_array) || !json_object_array_length(allowed))
 			return fail(why, size, "modes.allowed: at least one technology", steps);
 		for (i = 0; i < json_object_array_length(allowed); i++) {
-			const char *m = json_object_get_string(json_object_array_get_idx(allowed, i));
-			bool known = !strcmp(m, "any") && json_object_array_length(allowed) == 1;
+			json_object *e = json_object_array_get_idx(allowed, i);
+			const char *m = json_object_is_type(e, json_type_string) ? json_object_get_string(e) : NULL;
+			bool known = m && !strcmp(m, "any") && json_object_array_length(allowed) == 1;
+			size_t j;
 
-			for (k = 0; k < 4; k++)
+			for (k = 0; m && k < 4; k++)
 				known = known || !strcmp(m, mode_order[k]);
+			/* each once (the r36 audit: repeats reached the writers of the kept modes) */
+			for (j = 0; known && j < i; j++)
+				known = strcmp(m, json_object_get_string(json_object_array_get_idx(allowed, j))) != 0;
 			if (!known)
 				return fail(why, size, "modes.allowed: 2g, 3g, 4g, 5g, or any alone", steps);
 		}
@@ -1483,7 +1545,12 @@ bands_step:
 		bool t77 = !strcmp(dialect, "foxconn-t77");
 		static const struct { const char *tech, *kind; } techs[] = { { "WCDMA", "utran" }, { "LTE", "eutran" }, { "NR5G", "ngran" } };
 		json_object *have = rollback ? raw : json_object_object_get(current, "raw");
-		const char *cmd = t77 ? "AT^SLBAND" : "AT^BAND_PREF";
+		/* "+" when the reading answered so (T99W368, T99W373), else the T99W175's "^" */
+		const char *pf = !t77 && json_object_get_string(json_object_object_get(have, "prefix")) &&
+				 !strcmp(json_object_get_string(json_object_object_get(have, "prefix")), "+") ? "+" : "^";
+		char cmd[24];
+
+		snprintf(cmd, sizeof(cmd), "AT%s%s", pf, t77 ? "SLBAND" : "BAND_PREF");
 
 		if (!have || !json_object_object_get(have, "slmode"))
 			return fail(why, size, "read the settings first: the modem did not answer AT^SLMODE?", steps);
@@ -1493,7 +1560,7 @@ bands_step:
 			const char *m = json_object_get_string(json_object_object_get(raw, "slmode"));
 
 			if (m && *m) {
-				snprintf(buf, sizeof(buf), "AT^SLMODE=1,%s", m);
+				snprintf(buf, sizeof(buf), "AT%sSLMODE=1,%s", pf, m);
 				json_object_array_add(steps, step(buf, NULL));
 			}
 		} else if (allowed) {
@@ -1510,7 +1577,7 @@ bands_step:
 				code = listed(allowed, "any") ? 0 : (listed(allowed, "3g") ? 1 : 0) | (listed(allowed, "4g") ? 2 : 0) |
 								  (listed(allowed, "5g") ? 4 : 0);
 			}
-			snprintf(buf, sizeof(buf), "AT^SLMODE=1,%ld", code);
+			snprintf(buf, sizeof(buf), "AT%sSLMODE=1,%ld", pf, code);
 			json_object_array_add(steps, step(buf, NULL));
 		}
 		for (k = 0; k < sizeof(techs) / sizeof(techs[0]); k++) {
@@ -1540,7 +1607,13 @@ bands_step:
 					continue;
 				return fail(why, size, "T77W968: only the LTE bands can be changed (its 3G set is read only)", steps);
 			}
-			snprintf(buf, sizeof(buf), "%s=%s,2,%s", cmd, techs[k].tech, list);
+			if (k == 2 && json_object_get_boolean(json_object_object_get(have, "nr_split"))) {
+				snprintf(buf, sizeof(buf), "%s=NR5G_NSA,2,%s", cmd, list);
+				json_object_array_add(steps, step(buf, NULL));
+				snprintf(buf, sizeof(buf), "%s=NR5G_SA,2,%s", cmd, list);
+			} else {
+				snprintf(buf, sizeof(buf), "%s=%s,2,%s", cmd, techs[k].tech, list);
+			}
 			json_object_array_add(steps, step(buf, NULL));
 		}
 		if (lock_asked) {
@@ -1551,7 +1624,7 @@ bands_step:
 			 * step. The NR5G write form is by symmetry, not seen live: an ERROR stops before the restart.
 			 */
 			static const struct { const char *rat, *cmd, *key; } locks[] = {
-				{ "lte", "AT^LTE_LOCK", "lte_lock" }, { "nr", "AT^NR5G_LOCK", "nr_lock" } };
+				{ "lte", "LTE_LOCK", "lte_lock" }, { "nr", "NR5G_LOCK", "nr_lock" } };
 			json_object *rats = json_object_object_get(current, "cell_lock_rats");
 
 			if (lock && lk_pci < 0)
@@ -1562,11 +1635,11 @@ bands_step:
 				if (!listed(rats, locks[k].rat))
 					continue;
 				if (rollback && was && *was)
-					snprintf(buf, sizeof(buf), "%s=%s", locks[k].cmd, was);
+					snprintf(buf, sizeof(buf), "AT%s%s=%s", pf, locks[k].cmd, was);
 				else if (!rollback && lock && !strcmp(lk_rat, locks[k].rat))
-					snprintf(buf, sizeof(buf), "%s=%ld,%ld", locks[k].cmd, lk_pci, lk_arfcn);
+					snprintf(buf, sizeof(buf), "AT%s%s=%ld,%ld", pf, locks[k].cmd, lk_pci, lk_arfcn);
 				else
-					snprintf(buf, sizeof(buf), "%s", locks[k].cmd);
+					snprintf(buf, sizeof(buf), "AT%s%s", pf, locks[k].cmd);
 				json_object_array_add(steps, step(buf, NULL));
 			}
 			json_object_array_add(steps, step("AT+CFUN=1,1", NULL));
@@ -1701,6 +1774,8 @@ bands_step:
 				snprintf(prefix, sizeof(prefix), "%ld,,", new_rat);
 			snprintf(buf, sizeof(buf), "AT+GTACT=%s,%s", prefix, codes);
 			json_object_array_add(steps, step(buf, NULL));
+			/* read back (r34.1): a form the firmware ignores answers OK all the same (RW350-GL-16 in LTE-only) */
+			json_object_array_add(steps, step("AT+GTACT?", NULL));
 		} else if (allowed && new_rat != cur_rat) {
 			/* the mode alone: the rat with its preferences where it has two technologies, else bare */
 			if (new_rat == 20 || new_rat == 17 || new_rat == 16 || new_rat == 4)
@@ -2379,6 +2454,20 @@ static void put_tenth(json_object *c, const char *key, const char *v, double lo,
 		json_object_object_add(c, key, json_object_new_double(n / 10.0));
 }
 
+/* a physical cell id as the modem printed it: digits only, 0..1007 (r34.1: broken replies, «xx» kept as a PCI) */
+static void put_pci(json_object *c, const char *v)
+{
+	const char *p;
+
+	if (!v || !*v || strlen(v) > 4)
+		return;
+	for (p = v; *p; p++)
+		if (!isdigit((unsigned char)*p))
+			return;
+	if (atoi(v) <= 1007)
+		json_object_object_add(c, "pci", json_object_new_string(v));
+}
+
 /*
  * SIMCom +CPSI (SIM7600/SIM8200 AT manuals; the layout is per RAT, read the RAT first: a GSM line's RSSI is no band):
  *   LTE:      +CPSI: LTE,Online,250-01,0x1A2B,12345678,123,EUTRAN-BAND3,1300,5,5,-94,-1050,-750,15
@@ -2401,8 +2490,7 @@ static json_object *cells_cpsi(const char *raw)
 			c = new_cell(cells, "lte", "primary");
 			put_int(c, "band", f[6] + 11, 1, 255);
 			put_int(c, "earfcn", f[7], 0, 262143);
-			if (*f[5])
-				json_object_object_add(c, "pci", json_object_new_string(f[5]));
+			put_pci(c, f[5]);
 			put_tenth(c, "rsrq", f[10], -43, 20);
 			put_tenth(c, "rsrp", f[11], -156, -31);
 			put_tenth(c, "rssi", f[12], -130, 0);
@@ -2412,8 +2500,7 @@ static json_object *cells_cpsi(const char *raw)
 			c = new_cell(cells, "5gnr", "primary");
 			put_int(c, "band", f[6] + 9, 1, 999);
 			put_int(c, "nrarfcn", f[7], 0, 3279165);
-			if (*f[5])
-				json_object_object_add(c, "pci", json_object_new_string(f[5]));
+			put_pci(c, f[5]);
 			put_tenth(c, "rsrp", f[8], -156, -31);
 			put_tenth(c, "rsrq", f[9], -43, 20);
 			put_tenth(c, "sinr", f[10], -23, 40);
@@ -2421,8 +2508,7 @@ static json_object *cells_cpsi(const char *raw)
 			c = new_cell(cells, "5gnr", "scg-primary");
 			put_int(c, "band", f[2] + 9, 1, 999);
 			put_int(c, "nrarfcn", f[3], 0, 3279165);
-			if (*f[1])
-				json_object_object_add(c, "pci", json_object_new_string(f[1]));
+			put_pci(c, f[1]);
 			put_tenth(c, "rsrp", f[4], -156, -31);
 			put_tenth(c, "rsrq", f[5], -43, 20);
 			put_tenth(c, "sinr", f[6], -23, 40);

@@ -115,6 +115,12 @@ static bool read_lost(ssize_t n)
 	usleep(20000);
 	return false;
 }
+void mm_at_discard(struct mm_at_port *p)
+{
+	if (p)
+		tcflush(p->fd, TCIFLUSH);
+}
+
 int mm_at_command(struct mm_at_port *p, const char *cmd, int timeout_ms, char *buf, size_t size, char *err,
 		  size_t err_size)
 {

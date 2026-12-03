@@ -213,7 +213,7 @@ Since r174, all modem-related global settings share this tab.
 ### 6.5 Diagnostics and components
 
 - **Check services** through every active channel.
-- **MedveModem updater** (early implementation, r193): installed/latest GitHub release, update check, Update action and progress log. Downloads matching firmware/architecture archives and verifies their `SHA256SUMS`; updates engine/LuCI and bot if installed, preserving settings. Supports configured local proxies for blocked GitHub access. Options: `medvemodem.core.update_repo` (default `Medvedolog/medvemodem`), `medvemodem.core.update_channel` (`bench` or `release`).
+- **MedveModem updater** (early implementation, r193): installed/latest GitHub release, update check, Update action and progress log. Downloads matching firmware/architecture archives and verifies their `SHA256SUMS`; updates engine/LuCI and bot if installed, preserving settings. Supports configured local proxies for blocked GitHub access. Options: `medvemodem.core.update_repo` (default `Medvedolog/medvemodem`); `v…` releases, pre-releases included (no bench channel since 2026-12-02).
 - **APN database:** check and update.
 - **QModem:** installation from the build archive with log.
 - **Drivers and ModemManager:** installed/missing components, assisted installation.
@@ -348,13 +348,13 @@ Options of `core` (the ones commented out in the default file show the service's
 | Option | Default | Effect |
 |---|---|---|
 | `enabled` | `1` | The service runs |
-| `update_channel` | `release` | Update channel: `release` (published releases) or `bench` (bench builds) |
 | `settle_ms` | `2500` | How long a USB modem is given to finish appearing before its ports are read |
 | `log_level` | `info` | Log detail: `info` or `debug` |
 | `host_fixes` | `1` | Driver bindings that bench-validated profiles declare (an AT port the stock driver misses) |
 | `auto_connect` | `1` | A new modem without an interface connects by itself, APN from the SIM (once per USB attachment) |
 | `auto_recovery` | `1` | Automatic recovery: gentle steps always, disruptive ones only from bench-validated profiles |
 | `repair_interfaces` | `1` | The modem's network interface is rewritten for this boot's device; into `wan` when it has no zone |
+| `fastboot_exit` | `1` | A modem held in its fastboot loader (as after a power-up in some M.2 slots) is sent the restart command: never a firmware write, at most 3 tries a port; the modem's journal and the bot say so. `0` leaves the modem in the loader |
 | `orphan_days` | `10` | The interface of a modem away this many days is removed by itself unless it holds your settings other than the metric (`0`: never; the list and «Delete»: Settings → Modems → Interfaces without a modem) |
 | `pin` | none | the `device_id` of the pinned modem («Pin as the only channel» in the card's menu): the internet goes through it alone, with or without its internet, with automatic switching on or off; written by the service (ubus `pin`) |
 | `cell_info` | `0` | ModemManager's cell info and 3GPP location (hung an Orange Pi Zero 3 with a T99W175) |

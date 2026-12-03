@@ -2,8 +2,106 @@
 
 Newest changes first. For acceptance checks specific to a build, see its release description in [GitHub Releases](https://github.com/Medvedolog/medvemodem/releases). This English history follows the [Russian changelog](CHANGELOG.md); earlier pre-release and source-only notes below are retained as historical snapshots.
 
+## 0.16.0-alpha1-r38 — 2026-12-03
+
+- **Telegram bot, the «Channels» screen:** each channel with its delay, operator and signal; ⬆️/⬇️ with a number change
+  a modem's priority (after a confirmation); ⚡ measures the speed of any channel — a modem, a wired or Wi-Fi one — with
+  a warning about the traffic, its result on the same page a minute later.
+- **The bot's modem card** shows carrier aggregation: «B3 + B7 + B20 · n78», bands only.
+- **The FM350's operator in the bot:** over AT the modem gives only the network's code; the bot now names the operator
+  from it.
+- **«Modems: 5, connected 6»** in the bot's summary: an unplugged modem no longer counts as connected.
+- **The SIM of a router-mode modem (ZTE, HiLink):** «—» instead of «not found» when the modem's web says nothing of it.
+
+## 0.16.0-alpha1-r37 — 2026-12-02
+
+- **Foxconn FCC unlock without ModemManager:** a modem in native mode whose radio is off is unlocked by the service
+  itself when its «FCC unlock» is turned on (T77W968, T99W175, T99W373), in ModemManager's order: the new unlock, then
+  the old one, then the radio on. The modem's journal says how it went.
+- **T99W373:** its network mode and bands are read (checked on a tester's live modem); its 5G bands are written in two
+  commands, NSA and SA, as the modem lists them.
+- **Band guard:** once it gave the old bands back after the network was lost, the restriction no longer returns at the
+  modem's next connection.
+- **A second change of a kept network mode** (4G to 3G, say) is kept now; before, the service said «saved» and kept the
+  old one.
+- **USSD on LTE:** a forced USSD that keeps the registration clears the SIM's refusal.
+- **Fastboot exit:** the command goes only to a known modem maker's loader, the very one seen, and never during a
+  recovery, a connection or an eSIM operation.
+- **Day and month traffic** reach the flash more reliably: a failed write is retried a minute later; a clock behind
+  (a router without a battery before its time sync) no longer zeroes the month.
+- **TTL rules set outside MedveModem** are found in sets too (`oifname { "wwan0", "usb0" }`); a value from a variable is
+  no longer shown as «TTL 0».
+- Fixes from two external audits of r36: a buffer overrun on repeated modes in a request, eSIM under ModemManager,
+  MBIM DNS, temporary files, the FM350's redial after a mode change tied to its modem.
+- The note in «MedveModem update» rewritten.
+
+## 0.16.0-alpha1-r36 — 2026-12-02
+
+- **FM350 stays in «4G only»:** the mode change drops the session and the service dials it again. The one try two
+  seconds later met a busy service (another modem's recovery, a ModemManager read) and gave up, so the change was
+  rolled back after 120 s without internet. The service now asks again every 3 s for a minute.
+- **A USSD on LTE that cost the modem its network** (the fallback to 3G landed on a network that refuses the SIM: a
+  T99W175 on Beeline stayed «emergency only» on another operator's 3G): the service turns the radio off and on, then
+  reboots the modem. The refusal is kept by SIM for 30 days, through reconnects and router reboots: the next USSD on
+  LTE waits for a confirmation. A USSD that keeps the registration clears it.
+- **A modem is no longer switched off when its interface goes down:** the service adds `disable_modem '0'` to its
+  ModemManager interfaces.
+- **Updates from LuCI:** one channel, the public releases with their pre-releases. The bench channel is gone (it asked
+  a private repository and always read «Not Found» on a router).
+- «The helper could not add the route» is logged once, not every 10 s while ModemManager connects the modem.
+
+## 0.16.0-alpha1-r35 — 2026-12-02
+Bench build: `bench-v0.16.0_alpha1-r35-27e13fe`.
+
+- **The service's memory no longer grows all day:** a modem's day of traffic history took about 550 KB and grew for
+  24 hours (8.1 → 9.9 MB overnight on a bench with 6 modems). Now about 20 KB a modem, nothing allocated every 5 s.
+- **A modem's day and month traffic survives a reboot:** written to flash once a day and when the service stops (the
+  SIM's quota has been on flash since October).
+- **A modem stuck in its fastboot loader** (as after a power-up in some M.2 slots, e.g. a DW5821e in a Huasifei
+  WH3000 Pro) is restarted by the service: never a firmware write, 3 tries at most; the modem's journal, the system
+  log and the bot say so. `fastboot_exit '0'` turns it off.
+- **TTL:** a modem in router mode (HiLink, ZTE, UFI, a phone) lowers the TTL itself, so the service sets 65 there and
+  64 reaches the network. A TTL rule set outside MedveModem (a file in `/etc/nftables.d`, `firewall.user`, …) is found
+  and pointed out on the modem page and by the bot.
+- **A ZTE's page through the MedveModem link** no longer waits forever: its web ends headers with a bare line feed,
+  which the proxy now reads.
+- **FM350 on Tele2:** when the IPv4 activation hangs without an answer, IPv4v6 is tried (before, only after an error).
+- **T99W368 and T99W373:** network mode, bands and the LTE cell lock with `AT+` commands (the T99W175's set with
+  another prefix); the service finds which prefix the modem takes.
+- **Upgrade:** the service restarts once, not twice, and procd gives it 15 s to stop (a second restart 5 s later
+  killed the just-started service and was counted as a crash).
+- **Supported modems list:** test dates with the year, firmware versions named "OpenWrt 25.12".
+
+## 0.16.0-alpha1-r34 — 2026-12-01
+Bench build: `bench-v0.16.0_alpha1-r34-1305cc7`.
+
+- **USSD says why it failed:** a SIM registered for SMS only (an FM350 can be) is told at once instead of waiting for a
+  timeout; with no answer on LTE the page says a USSD goes through 3G and the network did not answer there; when a USSD on
+  LTE broke the connection before, the service asks first. "Balance" no longer shows as a balancing label; the bot names
+  the codes in Russian.
+- **Native MBIM on OpenWrt 25.12 without DNS:** the modem's interface got an address but not the network's DNS servers
+  (umbim on 25.12 passes them only with dhcp=1). The service adds them itself, from the connection log or over AT
+  (`AT+CGCONTRDP`), event "mbim-dns".
+- **The network mode under ModemManager stays:** OpenWrt's interface wrote its own mode ("any") at every connect and the
+  chosen 4G/3G was lost. The mode is now kept in the interface's settings and written again when lost; if the interface
+  still put back its own, the page says the change did not stay.
+- **Bands through ModemManager are checked:** read back after the write; if the modem kept its old ones, one more try, then
+  a refusal with the reason and a rollback.
+- **A modem on the service's AT port keeps its modes and bands** after a reconnect: the choice is written again.
+- **FM350:** the band write (GTACT) is read back; a 4G-only module offers no 5G.
+- **Cell lock for the EP06 and T99 under ModemManager** over the service's AT port; the modem page shows the lock whatever
+  card is open (the T99's disappeared).
+- **eSIM on a modem ModemManager holds over QMI** (T77): the profiles are read while ModemManager lets go of the modem for a
+  couple of minutes, on the user's confirmed button; "chip unreachable" instead of "no chip".
+- **Cell and band events** are no longer labelled USB.
+- **For the bench:** `medvemodem-baseline` (memory, CPU, mmcli and AT calls a minute, connect and radio restart times,
+  before and after the core split), `medvemodem-stand radio <id> --yes` (a band off and back, a radio restart),
+  `mm-ussd-check.sh` (can the SIM do USSD and through what).
+- **Checks:** the suite runs in parallel (at most 7 minutes), the engine is checked with LeakSanitizer after hundreds of
+  reads, every field reply of a modem also runs in six broken shapes (SIMCom took letters for a PCI: fixed).
+
 ## 0.16.0-alpha1-r33 — 2026-11-30
-Bench build: `bench-v0.16.0_alpha1-r33-c025b39`.
+Bench build: `bench-v0.16.0_alpha1-r33-9f3b275` (the second; the first was `bench-v0.16.0_alpha1-r33-c025b39`).
 
 - **A "SIM" tab on the modem page:** SIM state, slots, PIN/PUK, label, SMSC, data cap, eSIM, the eSIM check and forbidden
   networks in one place (previously spread across Settings and Diagnostics).

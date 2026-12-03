@@ -37,7 +37,7 @@ static const char *const titles[][2] = {
 	{ "recovery-no-internet", "Session restored after recovery, no internet" },
 	{ "hostfix-start", "Binding the service ports" }, { "hostfix-end", "Service ports bound" },
 	{ "radio-change", "Network mode and bands changed" }, { "radio-kept", "Network mode change kept" },
-	{ "radio-rollback", "Network mode and bands rolled back" }, { "radio-guard", "Cell lock guard" }, { "band-guard", "Band lock guard" },
+	{ "radio-rollback", "Network mode and bands rolled back" }, { "mbim-dns", "The network's DNS added to an MBIM interface" }, { "fastboot-exit", "Modem out of its fastboot loader" }, { "ttl-foreign", "A TTL rule not MedveModem's" }, { "radio-guard", "Cell lock guard" }, { "band-guard", "Band lock guard" },
 	{ "reregister", "Registered in the network again" }, { "fplmn-clear", "SIM forbidden network list (FPLMN) cleared" }, { "band-change", "Band changed" }, { "cell-change", "Serving cell changed" }, { "ca-change", "Carrier aggregation changed" },
 	{ "backend-return", "Modem returned to ModemManager" },
 	{ "quota-warn", "SIM data cap nearly reached" }, { "quota-exceeded", "SIM data cap reached" },
@@ -56,6 +56,7 @@ static const char *const titles[][2] = {
 	{ "frozen", "Management paused by user" }, { "unfrozen", "Management resumed by user" },
 	{ "qmodem-release", "Reclaimed from QModem by user" },
 	{ "fcc-unlock-off", "FCC unlock disabled by user" },
+	{ "fcc-native", "FCC unlock sent without ModemManager" },
 	{ "internet", "Internet through the modem" }, { "failover", "Traffic switching" },
 };
 

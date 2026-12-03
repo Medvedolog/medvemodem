@@ -24,6 +24,15 @@ DEV=${MEDVEMODEM_DEV:-/dev}
 
 say() { logger -t medvemodem "FCC unlock: $*"; }
 
+# «native <port>» (the owner, 2026-12-02: «надо сделать нативно fcc unlock тоже для семейства»): the engine itself, for a
+# modem no ModemManager holds, once its radio is off; the authentication, then the radio on. Otherwise ModemManager's
+# hook: <modem path> <port>...
+NATIVE=
+if [ "$1" = native ]; then
+	NATIVE=1
+	[ -n "$2" ] || exit 1
+	set -- x "$2"
+fi
 [ $# -ge 2 ] || exit 1
 shift
 port=
@@ -45,23 +54,60 @@ case "$(readlink -f "$SYS/class/usbmisc/$port/device/driver" 2>/dev/null)" in
 */cdc_mbim) mbim=--device-open-mbim ;;
 esac
 
+# ModemManager holds its proxy; natively the device is opened alone (no ModemManager, no proxy of its)
+proxy=-p
+[ -n "$NATIVE" ] && ! pidof qmi-proxy >/dev/null 2>&1 && ! pidof mbim-proxy >/dev/null 2>&1 && proxy=
 out=$(mktemp) || exit 1
-"$QMICLI" -p $mbim -d "$DEV/$port" --dms-foxconn-set-fcc-authentication=0 >"$out" 2>&1 &
-pid=$!
-# qmicli can hang on a busy channel: four seconds, inside ModemManager's five
-n=0
-while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 4 ]; do
-	sleep 1
-	n=$((n + 1))
-done
-kill -9 "$pid" 2>/dev/null
-wait "$pid" 2>/dev/null
-text=$(tr '\n' ' ' <"$out")
+# one qmicli call, bounded: it can hang on a busy channel (four seconds, inside ModemManager's five; natively more)
+limit=4
+[ -n "$NATIVE" ] && limit=10
+q() {
+	"$QMICLI" $proxy $mbim -d "$DEV/$port" "$@" >"$out" 2>&1 &
+	pid=$!
+	n=0
+	while kill -0 "$pid" 2>/dev/null && [ "$n" -lt "$limit" ]; do
+		sleep 1
+		n=$((n + 1))
+	done
+	kill -9 "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+	tr '\n' ' ' <"$out"
+	[ "$n" -lt "$limit" ] || printf ' (no answer in time)'	# a subshell's count is not the caller's: said in the text
+}
+quoted() { sed -n "s/.*$1[^']*'\([^']*\)'.*/\1/p" | head -n 1; }
+
+text=
+if [ -n "$NATIVE" ]; then
+	# the newer firmwares (SDX55 and later) take a hash of their versions and IMEI first, as ModemManager's own Foxconn
+	# script does (data/dispatcher-fcc-unlock/105b, CC0): "salt" + md5(mcfg version without its last two parts, apps
+	# version, IMEI, "salt", "foxc"), then 48; the older ones the plain authentication. The IMEI stays in this shell.
+	fw=$(q --dms-foxconn-get-firmware-version=firmware-mcfg | quoted Version | sed -e 's/\.[^.]*\.[^.]*$//')
+	apps=$(q --dms-foxconn-get-firmware-version=apps | quoted Version)
+	imei=$(q --dms-get-ids | quoted IMEI)
+	if [ -n "$fw" ] && [ -n "$apps" ] && [ -n "$imei" ] && command -v md5sum >/dev/null 2>&1; then
+		hash="salt$(printf '%s%s%s%s%s' "$fw" "$apps" "$imei" salt foxc | md5sum | head -c 32)"
+		text=$(q "--dms-foxconn-set-fcc-authentication-v2=$hash,48")
+	fi
+	imei=
+	hash=
+	case "$text" in
+	*[Ss]uccessfully*) ;;
+	*) text=$(q --dms-foxconn-set-fcc-authentication=0) ;;
+	esac
+else
+	text=$(q --dms-foxconn-set-fcc-authentication=0)
+fi
 rm -f "$out"
 
 case "$text" in
 *[Ss]uccessfully*)
 	say "authentication sent on $port"
+	# natively nobody turns the radio on after it: online, as ModemManager does once its hook answered
+	if [ -n "$NATIVE" ]; then
+		out=$(mktemp) || exit 0
+		q --dms-set-operating-mode=online >/dev/null
+		rm -f "$out"
+	fi
 	exit 0
 	;;
 *InvalidQmiCommand*|*NotSupported*|*[Nn]ot\ supported*|*InvalidOperation*)
@@ -70,8 +116,8 @@ case "$text" in
 	exit 0
 	;;
 esac
-if [ "$n" -ge 4 ]; then
-	say "no answer on $port within 4 s"
+if case "$text" in *"(no answer in time)"*) true ;; *) false ;; esac; then
+	say "no answer on $port within $limit s"
 else
 	say "not taken on $port"
 fi

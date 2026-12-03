@@ -160,7 +160,19 @@ json_object *mm_sms_at_run(const char *path, json_object *job, int settle_ms, ch
 			cmd(p, out, "cusd", "AT+CUSD=2", 10000, buf, err, err_size);
 		} else if (value) {
 			char line[160];
+			const char *c;
+			int n = -1, stat = -1;
 
+			/* r34.1: a SIM the network registered for SMS only (+CREG 6/7, the owner's FM350 on Beeline) gets no USSD:
+			 * said before anything reaches the network */
+			if (verb && !strcmp(verb, "start") && cmd(p, out, "creg", "AT+CREG?", 5000, buf, err, err_size) &&
+			    (c = strstr(buf, "+CREG:")) && sscanf(c + 6, "%d,%d", &n, &stat) == 2 && (stat == 6 || stat == 7)) {
+				snprintf(err, err_size, "%s", MM_USSD_SMS_ONLY);
+				free(buf);
+				mm_at_close(p);
+				return out;
+			}
+			err[0] = '\0';	/* a CREG the modem does not know is no reason to stop */
 			/* the code as text (U4); the answer comes as +CUSD, during the command or after it */
 			snprintf(line, sizeof(line), "AT+CUSD=1,\"%s\",15", value);
 			if (cmd(p, out, "cusd", line, 10000, buf, err, err_size) && strstr(buf, "OK") && !strstr(buf, "+CUSD:")) {

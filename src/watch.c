@@ -225,13 +225,16 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 		return true;
 	}
 	/* r33: a USSD on LTE just cost the registration (its fallback to 3G refused): one re-registration soon, not after
-	 * the search threshold (the owner's T99, 2026-11-30: «searching» for good after the bot's USSD) */
+	 * the search threshold (the owner's T99, 2026-11-30: «searching» for good after the bot's USSD); then the modem's
+	 * own reboot: on r35 it stayed «emergency-only» on the refused 3G cell through the radio off/on and a USB
+	 * reconnect that did not cut its power (2026-12-02) */
 	if (get(srv, "ussd_fallback") && !registered(mm) && !is(str(mm, "power_state"), "low")) {
 		snprintf(buf, size, "ModemManager %s, not registered since a USSD on LTE %llds ago", mstate ? mstate : "unknown",
 			 (long long)num(get(srv, "ussd_fallback"), "since_s"));
 		f->reason = "ussd_cs_fallback";
 		f->evidence = buf;
 		f->ladder[f->n++] = 3;
+		f->ladder[f->n++] = 4;
 		f->threshold = cfg->registration_ms / 2;
 		return true;
 	}

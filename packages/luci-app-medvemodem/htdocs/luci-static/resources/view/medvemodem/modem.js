@@ -122,7 +122,7 @@ var check = rpc.declare({ object: 'medvemodem', method: 'check', params: ['id'],
 var getStatus = rpc.declare({ object: 'medvemodem', method: 'status', reject: true });
 var signalHistory = rpc.declare({ object: 'medvemodem', method: 'signal_history', params: ['id', 'range'], reject: true });
 /* eSIM reads/probes eUICC on demand (seconds); enabling an already installed profile is supported. Download/delete wait until Alpha 2. */
-var esimStatus = rpc.declare({ object: 'medvemodem', method: 'esim_status', params: ['id'], reject: true });
+var esimStatus = rpc.declare({ object: 'medvemodem', method: 'esim_status', params: ['id', 'takeover'], reject: true });
 var esimAction = rpc.declare({ object: 'medvemodem', method: 'esim_action', params: ['id', 'action'], reject: true });
 /* a switch to a profile already on the chip (the owner, 2026-11-15); download and delete wait for Alpha 2 */
 var esimEnable = rpc.declare({ object: 'medvemodem', method: 'esim_action', params: ['id', 'action', 'iccid'], reject: true });
@@ -646,6 +646,9 @@ var WHY = [
 	 * may well be on the USB (the owner, 2026-11-19: «не надо писать no device если на порту он есть») */
 	[/netifd: NO_DEVICE/, _('the network interface is not linked to the modem (its device setting does not match the modem)')],
 	[/does not answer USSD/, _('the modem\'s firmware does not answer USSD')],
+	/* r34.1: a SIM the network took for SMS only, and no answer on LTE (the owner's bench, 2026-12-01) */
+	[/registered the SIM for SMS only/, _('the network registered this SIM for SMS only: USSD is not possible on it')],
+	[/on LTE a USSD goes through 3G/, _('no answer: on LTE a USSD goes through 3G, and the network did not answer there')],
 	[/cost this modem its registration/, _('the last USSD on LTE cost this modem its network registration (the network refused its switch to 3G)')],
 	/* r94: the cell lock, the FM350's GTACT and a HiLink's SMS through its web */
 	[/cell lock could not be read/, _('this modem\'s cell lock could not be read')],
@@ -815,6 +818,9 @@ var WHY = [
 	[/the connection did not come back in (\d+) s/, _('the internet through the modem did not come back in %s s')],
 	[/taken back by the operator/, _('by your command')],
 	[/the change was refused/, _('the modem refused the change, the previous settings are written')],
+	/* r34.1: bands ModemManager took that never reached the modem (read back, written twice) */
+	[/the modem kept others/, _('ModemManager accepted the bands, but the modem kept the previous ones')],
+	[/answered OK but kept its settings/, _('the modem answered OK, but its settings stayed as they were')],
 	[/keep at least one band of each kind/, _('keep at least one band of each kind (LTE, 5G, 3G)')],
 	[/QModem sets the allowed technologies only/, _('QModem does not set a technology priority')],
 	[/mode_pref has no preferred/, _('Quectel has no technology priority setting')],
@@ -925,10 +931,13 @@ function kindOf(k) {
 	if (/^session-|^ifup/.test(k)) return ['net', _('network')];
 	if (/^mm-|^backend-/.test(k)) return ['dim', 'ModemManager'];
 	if (/^sms-/.test(k)) return ['dim', 'SMS'];
-	if (/^radio-/.test(k)) return ['dim', _('radio')];
-	if (/^quota-/.test(k)) return ['dim', 'SIM'];
-	if (/^config|^iface-repair|^hostfix|^settings-|^usb-config/.test(k)) return ['dim', _('setup')];
-	return ['usb', 'USB'];
+	/* the radio: settings and what the network gave (r34.1: a cell or band change was labelled USB, the owner 2026-12-01) */
+	if (/^radio-|^band-|^cell-|^ca-change$|^reregister$|^registration-denied$/.test(k)) return ['dim', _('radio')];
+	if (/^quota-|^sim-|^esim-/.test(k)) return ['dim', 'SIM'];
+	if (/^internet$|^failover$|^subnet-|^mbim-dns$|^ttl-foreign$/.test(k)) return ['net', _('network')];
+	if (/^config|^iface-repair|^hostfix|^settings-|^usb-config|^fcc-unlock|^frozen$|^unfrozen$|^qmodem-/.test(k)) return ['dim', _('setup')];
+	if (/^usb-|^driver-|^fastboot-|^added$|^reattached$|^changed$|^removed$|^at-port-|^port-/.test(k)) return ['usb', 'USB'];
+	return ['dim', ''];
 }
 /* what a step touches: a tag beside its title, coloured by how hard it hits */
 var STAGE_TAG = { observe: ['soft', _('check')], session: ['soft', _('session')], control: ['soft', _('management')], radio: ['restart', _('radio')],
@@ -1117,7 +1126,7 @@ var SEC_CLOSED = { events: 1, stab: 1, neigh: 1, ant: 1, rset: 1, netcheck: 1, r
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r33';
+var VIEW_VERSION = '0.16.0-alpha1-r38';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -2280,6 +2289,7 @@ return view.extend({
 		/* the engine's auto-connect, per modem (review 2026-10-17: a modem kept for SMS only, a metered standby SIM) */
 		c.autoc = E('input', { type: 'checkbox', id: 'mm-auto-connect', change: function() { c.dirty = true; } });
 		c.ttlSay = E('p', { 'class': 'mm-faint mm-ttl-say', role: 'status', hidden: '' });
+		c.ttlForeign = E('p', { 'class': 'mm-faint mm-warn-text mm-ttl-foreign', hidden: '' });
 		/* QModem picked while it is not on the router: said at once, not after «Сохранить» (audit 2026-10-13) */
 		c.qmNote = E('div', { 'class': 'mm-callout is-warn mm-qm-pick', hidden: true }, [
 			_('QModem is not installed on the router: until it is, MedveModem manages the modem as under "Auto".') + ' ',
@@ -2301,7 +2311,7 @@ return view.extend({
 			E('label', { 'class': 'mm-check mm-apn-auto' }, [c.auto, ' ' + _('Pick the APN by the SIM card automatically when the field is empty')]),
 			E('label', { 'for': 'mm-ip', 'class': 'mm-field mm-x' }, [E('span', { 'class': 'mm-dim' }, _('IP version')), c.ip])];
 		return c.node = this.sec('conn', _('Connection setup'), [c.who, c.routerNote].concat(c.cellOnly, [c.dnsField,
-			E('label', { 'class': 'mm-check mm-ttl' }, [c.ttl, ' ' + _('Force TTL 64 (smartphone plan)')]), c.ttlSay,
+			E('label', { 'class': 'mm-check mm-ttl' }, [c.ttl, ' ' + _('Force TTL 64 (smartphone plan)')]), c.ttlSay, c.ttlForeign,
 			E('label', { 'class': 'mm-check mm-auto-connect' }, [c.autoc, ' ' + _('Connect automatically when the modem has no interface yet')]),
 			c.ownNote, c.qmNote, c.fragileNote, c.adoptNote, c.ownerStatus, E('div', { 'class': 'mm-actions' }, [c.save, c.toggle])]));
 	},
@@ -2352,6 +2362,14 @@ return view.extend({
 		if (!c.dirty && document.activeElement !== c.autoc) c.autoc.checked = k.auto_connect !== false;
 		if (!c.dirty && document.activeElement !== c.auto) c.auto.checked = !!k.apn_auto;
 		this.applyTtl(k.ttl);
+		/* a TTL rule of the operator's own on this modem's device (the owner, 2026-12-02: a tester's nftables file) */
+		var tf = Array.isArray(d.ttl_foreign) ? d.ttl_foreign : [];
+		if (c.ttlForeign) c.ttlForeign.hidden = !tf.length;
+		if (tf.length && c.ttlForeign)
+			text(c.ttlForeign, tf.map(function(r) {
+				return _('A TTL rule not from MedveModem is set for this modem: %s (TTL %s).').format(r.source, r.ttl == null ? '?' : r.ttl);
+			}).join(' ') + ' ' + (k.ttl ? _('Both rules act at once: remove the other one so they do not get in each other\'s way.') :
+				_('Tick “Force TTL” here and remove the other one: MedveModem follows the modem when its network device changes.')));
 		c.suggested = s && s.apn;
 		text(c.suggest, s ? (s.operator ? _('The recommended access point for “%s”: %s').format(s.operator, s.apn) : _('The recommended access point for this SIM card: %s').format(s.apn)) : '');
 		c.suggest.hidden = c.use.hidden = !s || c.apn.value === s.apn;
@@ -2472,6 +2490,9 @@ return view.extend({
 			say += ' ' + _('Hardware flow offloading is enabled (Network → Firewall). Offloaded traffic bypasses firewall rules and keeps its original TTL, exposing tethering. Disable hardware offloading.');
 			c.ttlSay.classList.add('mm-warn-text');
 		}
+		/* a modem in router mode takes one off the TTL itself: the engine sets one more (the owner, 2026-12-02) */
+		if (t.router_mode)
+			say += ' ' + _('The modem works as a router and lowers the TTL by one itself, so MedveModem sets %s: the network sees 64.').format(t.value);
 		text(c.ttlSay, say + ' ' + _('It removes only the check by TTL: the operator may tell a computer by other signs too.'));
 		var now = Date.now();
 		if (t.state === 'on' && !(c.ttlAsked > now - 30000)) {
@@ -2884,6 +2905,12 @@ return view.extend({
 	esimCard: function() {
 		var self = this, e = this.esim = {};
 		e.read = E('button', { type: 'button', 'class': 'mm-btn mm-esim-read', click: mm.busy(function() { return self.readEsim(); }) }, _('Read the eSIM'));
+		/* r34.1: a modem ModemManager holds over QMI: read with its consent, ModemManager letting go for a while */
+		e.take = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-esim-take', hidden: '', click: mm.busy(function() {
+			if (!window.confirm(_('To read the eSIM, MedveModem takes this modem from ModemManager for about two minutes: the internet through this modem is off meanwhile, then ModemManager takes it back and connects it. Continue?')))
+				return Promise.resolve();
+			return self.readEsim(true);
+		}) }, _('Read, taking the modem from ModemManager for a while'));
 		e.state = E('p', { 'class': 'mm-esim-state' });
 		e.kv = E('dl', { 'class': 'mm-kv mm-esim-kv', hidden: '' });
 		e.list = E('tbody');
@@ -2906,26 +2933,37 @@ return view.extend({
 				e.restart])]);
 		this.esimNode = this.sec('esim', 'eSIM', [
 			E('p', { 'class': 'mm-callout is-info mm-esim-note' }, _('Here the eSIM switches between the profiles already on the chip. Download and delete profiles on a smartphone for now, with the app of the card (9eSIM, eSIM.me and the like) or EasyEUICC / OpenEUICC on Android.')),
-			e.slot, E('div', { 'class': 'mm-row' }, e.read), e.state, e.done, e.kv, e.table, e.after,
+			e.slot, E('div', { 'class': 'mm-row' }, [e.read, e.take]), e.state, e.done, e.kv, e.table, e.after,
 			E('p', { 'class': 'mm-faint' }, _('The reading talks to the SIM chip and takes a few seconds; the modem\'s connection is not touched. A modem whose control channel ModemManager or QModem holds is read only where the engine can reach the chip beside them.'))]);
 		this.esimNode.classList.add('mm-esim');
 		return this.esimNode;
 	},
 
-	readEsim: function() {
+	readEsim: function(takeover, tries) {
 		var self = this, e = this.esim, id = this.id;
 		if (!id) return Promise.resolve();
 		e.read.disabled = true;
+		e.take.hidden = true;
 		text(e.state, _('Reading the eSIM chip…'));
 		e.kv.hidden = e.table.hidden = true;
 		var mmd = (this.data || {}).modemmanager || {}, nslots = list(mmd.sim_slots).length;
 		e.slot.hidden = nslots < 2;
 		text(e.slot, nslots > 1 ? _('Reading the SIM card in the active slot (%d of %d). To read the other slot, switch to it above under “SIM slot”.').format(this.esimSlot(), nslots) : '');
-		return esimStatus(id).then(function(st) {
+		return (takeover ? esimStatus(id, true) : esimStatus(id)).then(function(st) {
 			if (id !== self.id) return false;
 			st = st || {};
-			if (!st.ok) { text(e.state, esimWhy(st)); return false; }
-			var eu = st.euicc || {};
+			/* ModemManager is letting go: asked again in a few seconds, half a minute at most */
+			if (takeover && st.error === 'taking_over' && (tries || 0) < 10) {
+				text(e.state, _('ModemManager is letting go of the modem…'));
+				return new Promise(function(res) { window.setTimeout(res, 3000); }).then(function() { return self.readEsim(true, (tries || 0) + 1); });
+			}
+			var eu = st.euicc || {}, canTake = !!(st.target || {}).takeover_possible;
+			if (!st.ok || eu.state === 'unreachable') {
+				text(e.state, eu.state === 'unreachable' ? _('The eSIM chip cannot be reached now: ModemManager holds the modem\'s control channel, and its AT ports do not reach the chip.')
+					: esimWhy(st));
+				e.take.hidden = !canTake;
+				return false;
+			}
 			if (eu.state === 'absent') {
 				text(e.state, _('There is no eSIM chip in this modem (or the SIM inserted is an ordinary one).'));
 				self.esimSeen(false);
@@ -3603,7 +3641,10 @@ return view.extend({
 		text(r.sim_state, !(mm.state || mm.model || mm.sim) ? (d.sim && d.sim.iccid ? _('Inserted') + ' (' + (d.sim.source === 'qmodem' ? _('read through QModem') :
 			_('read over AT')) + ')' : '') : lock === 'sim-pin' ? _('The PIN is needed') : lock === 'sim-puk' ? _('Locked, the PUK is needed') :
 			lock && lock !== 'none' && !soft ? _('Locked (%s)').format(lock) : mm.sim && !simRead ? _('Not read: the modem reports it ready, but gives no IMSI') :
-			mm.sim ? _('Inserted') + (soft && this.level === 'expert' ? ' (' + _('PIN2 not entered: it does not affect the link') + ')' : '') : _('Not found'));
+			mm.sim ? _('Inserted') + (soft && this.level === 'expert' ? ' (' + _('PIN2 not entered: it does not affect the link') + ')' : '') :
+			/* a modem in router mode (ZTE, HiLink): its web says nothing of the SIM, so nothing is said either, never «not
+			 * found» (a tester's ZTE, 2026-12-02) */
+			/^web/.test(words((d.owner || {}).control)) ? '' : _('Not found'));
 		text(r.sim_op, [words(card.operator_name), words(card.operator_code) ? '(' + card.operator_code + ')' : ''].filter(Boolean).join(' '));
 		secret(r.sim_num, words(lab.number) || own.join(', '));
 		this.simAt = !!((d.capabilities || {}).at || {}).ok;
@@ -5098,8 +5139,7 @@ return view.extend({
 			ch.state === 'rolling_back' ? _('the previous lock is being put back…') : (wl && typeof wl === 'object' ?
 				_('being written: %s').format(lockText(wl)) : _('the removal is being written')) + ' · ' +
 				(rs.dialect === 'foxconn-sdx' ? _('the modem takes it after its restart, about a minute') : _('the modem takes it after flight mode'))));
-		else if (!lockable) text(r.rs_lock, rs.dialect === 'quectel-ep06' && rs.via === 'modemmanager' ?
-			_('To use cell locking on EP06, switch management to "MedveModem direct (QMI)" — ModemManager holds the AT port.') : '');
+		else if (!lockable) text(r.rs_lock, '');
 		else r.rs_lock.replaceChildren.apply(r.rs_lock, cl ? [E('span', {}, lockText(cl) + (cl.count > 1 ? ' · ' + _('Locked cells: %d').format(cl.count) : '')), ' ',
 			E('button', Object.assign({ type: 'button', 'class': 'mm-link mm-rs-unlock', click: mm.busy(this.lockCell.bind(this, null)) },
 				rs.writable && this.present ? {} : { disabled: '' }), _('Remove'))] :
@@ -5125,8 +5165,10 @@ return view.extend({
 		this.applyRadioChange(rs);
 		/* QModem's and the AT readers answer on request: once per page when the card is in view; a T99 under
 		 * ModemManager too, for its cell lock that ModemManager has not (the engine reads it over AT) */
-		var lockUnread = rs.via === 'modemmanager' && rs.dialect === 'foxconn-sdx' && !rs.cell_lock_rats;
-		if ((unread || lockUnread) && !this.rsCard.hidden && this.rsAsked !== rs.via + '/' + rs.dialect && this.present) {
+		var lockUnread = rs.via === 'modemmanager' && (rs.dialect === 'foxconn-sdx' || rs.dialect === 'quectel-ep06') && !rs.cell_lock_rats;
+		/* the lock beside ModemManager is read whatever card is in view: «Lock» stands by the cells, wherever they are shown
+		 * (r34.1, the owner 2026-12-01: the T99's neighbours with no «Lock» while the settings card was folded away) */
+		if ((lockUnread || (unread && !this.rsCard.hidden)) && this.rsAsked !== rs.via + '/' + rs.dialect && this.present) {
 			this.rsAsked = rs.via + '/' + rs.dialect;
 			this.readRadioSettings(false);
 		}
@@ -5390,6 +5432,8 @@ return view.extend({
 			waiting: _('The change is applied. Waiting whether the internet comes back through the modem') + (typeof ch === 'object' && typeof ch.left_s === 'number' ? ': ' + _('%d s more').format(ch.left_s) : '') + '. ' + _('If it does not, the previous settings come back by themselves.'),
 			applied: _('The change is applied. There was no link through the modem before it either: nothing to check.'),
 			kept: _('The change is kept.'),
+			/* r34.1: OpenWrt's proto modemmanager writes its own mode at every connect */
+			not_held: _('The change did not stay: when the connection came back up, the interface set its own network mode again.'),
 			rolling_back: _('Putting the previous settings back…'),
 			rolled_back: _('The previous settings are back') + (ch && ch.why ? ': ' + why(ch.why) : '') + '.',
 			failed: _('The change failed') + (ch && ch.why ? ': ' + why(ch.why) : '') + '.',
@@ -5399,13 +5443,13 @@ return view.extend({
 		text(this.rsChText, st ? words_[st] || st : '');
 		/* the end of a change said where the operator is, not only in the card (the owner, 2026-11-03: «нет
 		 * всплывающих сообщений»), and the settings read again: a T99's lock shows only after its restart */
-		var done = { kept: 'ok', applied: 'ok', rolled_back: 'warn', failed: 'err', rollback_failed: 'err' };
+		var done = { kept: 'ok', applied: 'ok', rolled_back: 'warn', not_held: 'warn', failed: 'err', rollback_failed: 'err' };
 		if (this.rsChangeState && this.rsChangeState !== st && done[st]) {
 			mm.toast('lock', words_[st], done[st], done[st] === 'ok' ? 8000 : 15000);
 			if (this.present) this.readRadioSettings(true);
 		}
 		this.rsChangeState = st;
-		this.rsChange.className = 'mm-callout mm-rs-change' + (st === 'rollback_failed' || st === 'failed' ? ' is-err' : st === 'waiting' || st === 'rolling_back' ? ' is-warn' : '');
+		this.rsChange.className = 'mm-callout mm-rs-change' + (st === 'rollback_failed' || st === 'failed' ? ' is-err' : st === 'waiting' || st === 'rolling_back' || st === 'not_held' ? ' is-warn' : '');
 		this.rsKeep.hidden = !(st === 'waiting' || st === 'applied');
 		this.rsBack.hidden = !(st === 'waiting' || st === 'applied' || st === 'kept');
 		var busy = st === 'applying' || st === 'waiting' || st === 'rolling_back';

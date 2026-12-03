@@ -87,13 +87,12 @@ for token in (
     "self.dirty();",
     "localStorage.setItem('mm:owner-badges', f.owner_badges ? '1' : '0')",
     "if (k === 'owner_badges')",
-    "this.selects.update_channel = u.channel",
-    "update_channel: f.update_channel === 'bench' ? 'bench' : 'release'",
     "row(_('LuCI Telegram bot'), ins.luci_bot)",
-    "Save the selected update channel first.",
 ):
     if token not in settings:
         failures.append(f"settings.js: missing settings/updater contract: {token}")
+if "update_channel" in settings.replace("drop.push('update_channel')", "").replace("self.core.update_channel != null", ""):
+    failures.append("settings.js: the update channel is back (one channel since 2026-12-02)")
 if "['rec', _('Modems'), [this.ownerBadgePref()" in settings:
     failures.append("settings.js: owner badge preference is not at the bottom of Diagnostics")
 if "c.pkgs, c.mmr, this.ownerBadgePref()" not in settings:
@@ -118,7 +117,7 @@ if "[h.title, h.ownerTag, nm.open" in modem:
     failures.append("modem.js: owner badge remains beside the modem title")
 if "hilink:" in COMMON or "['WEB'" in COMMON:
     failures.append("common.js: redundant WEB owner badge is still defined")
-if "var VIEW_VERSION = '0.16.0-alpha1-r33';" not in settings:
+if "var VIEW_VERSION = '0.16.0-alpha1-r38';" not in settings:
     failures.append("settings.js: expected r11 source version")
 
 if failures:

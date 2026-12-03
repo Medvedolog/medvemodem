@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
-# Compile/test the *actual* operator parser extracted from medvemodemd.c,
+# Compile/test the *actual* operator parser extracted from the engine's sources,
 # without cross-building any router package or opening a serial port.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -14,8 +14,8 @@ cat > "$tmp/test.c" <<'EOF'
 #include <stdlib.h>
 #include <string.h>
 EOF
-awk '/^static void fibocom_operator_from_at\(/ {copy=1} copy {print} copy && /^}$/ {exit}' \
-    "$root/src/medvemodemd.c" >> "$tmp/test.c"
+# r34.1: whichever src/*.c holds the function (the core split moves functions out of medvemodemd.c)
+cat "$root"/src/*.c | awk '/^static void fibocom_operator_from_at\(/ {copy=1} copy {print} copy && /^}$/ {exit}' >> "$tmp/test.c"
 grep -q '^static void fibocom_operator_from_at' "$tmp/test.c"
 cat >> "$tmp/test.c" <<'EOF'
 int main(void)

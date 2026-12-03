@@ -14,6 +14,9 @@
 #define BUF 8192
 #define REG_WAIT_MS 30000		/* a modem told to search (AT+COPS=0) registers within this, or the dial fails */
 #define ACT_TRIES 3			/* CGACT=1 and CGPADDR, 2 s apart, per PDP type */
+#ifndef DIAL_ACT_MS
+#define DIAL_ACT_MS 30000		/* an AT+CGACT=1 answers within this, or it hung */
+#endif
 
 struct run {
 	struct mm_at_port *p;
@@ -26,6 +29,7 @@ struct run {
 	const char *user, *pass;
 	bool xgauth;			/* the login goes as AT+XGAUTH first (Intel XMM) */
 	json_object *pre;		/* commands before the activation (AT+XDNS on XMM), or NULL */
+	bool hung;			/* AT+CGACT=1 never answered: the network's hang on this PDP type, not a dead port */
 };
 
 static long long mono_ms(void)
@@ -249,8 +253,12 @@ static bool activate(struct run *r, int cid, const char *pdp, const char *apn, c
 			return false;
 		if (!rc || !mm_dial_cgact(r->buf, cid)) {
 			snprintf(cmd, sizeof(cmd), "AT+CGACT=1,%d", cid);
-			if ((rc = at(r, cmd, 30000)) < 0)
+			if ((rc = at(r, cmd, DIAL_ACT_MS)) < 0) {
+				/* Tele2 RU on an FM350: the activation hangs on IPV4 and works on IPV4V6 (a colleague's field
+				 * report); with the budget left the other type is still tried */
+				r->hung = r->deadline - mono_ms() > 1000;
 				return false;
+			}
 			if (!rc)
 				snprintf(r->err, r->err_size, "%s: %s", cmd, final_of(r->buf));
 		}
@@ -352,11 +360,21 @@ json_object *mm_dial_at_run(const char *path, json_object *job, int settle_ms, c
 		err[0] = '\0';
 		if (activate(&r, cid, pdp, apn, ip)) {
 			used = pdp;
-		} else if (alt && !strstr(err, "budget") && !strstr(err, "no answer")) {
+		} else if (alt && !strstr(err, "budget") && (r.hung || !strstr(err, "no answer"))) {
 			char first[200];
 
 			snprintf(first, sizeof(first), "%s", err);
-			step(&r, "no address: the other PDP type");
+			step(&r, r.hung ? "no answer to the activation: the other PDP type" : "no address: the other PDP type");
+			/* a late answer of the hung activation is not taken for the next command's: what came during the pause is
+			 * dropped, and the port must answer a plain AT with OK before the other type (the second r36 audit) */
+			if (r.hung) {
+				if (!pause_ms(&r, 2000))
+					goto done;
+				mm_at_discard(r.p);
+				if (at(&r, "AT", 5000) != 1)
+					goto done;
+			}
+			r.hung = false;
 			err[0] = '\0';
 			if (activate(&r, cid, alt, apn, ip)) {
 				used = alt;

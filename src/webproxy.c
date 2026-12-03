@@ -89,10 +89,15 @@ static bool write_all(int fd, const char *p, size_t n)
 	return true;
 }
 
-/* a message's head (up to the empty line) into buf; what came after it stays in buf after the head */
+/*
+ * A message's head (up to the empty line) into buf; what came after it stays in buf after the head. The empty line is
+ * CR LF as HTTP says, or a bare LF: a ZTE web («Server: Sanechips-Webs») ends its goform answers so (the engine reads
+ * them since 2026-11-11; through this proxy the page waited «Ожидание…» for every answer, a tester's 19d2:1403,
+ * 2026-12-01)
+ */
 static ssize_t read_head(int fd, char *buf, size_t cap, size_t *got)
 {
-	char *end;
+	char *end, *lf;
 
 	*got = 0;
 	while (*got < cap - 1) {
@@ -108,8 +113,12 @@ static ssize_t read_head(int fd, char *buf, size_t cap, size_t *got)
 			return -1;
 		*got += (size_t)r;
 		buf[*got] = 0;
-		if ((end = strstr(buf, "\r\n\r\n")))
+		end = strstr(buf, "\r\n\r\n");
+		lf = strstr(buf, "\n\n");
+		if (end && (!lf || end < lf))
 			return end + 4 - buf;
+		if (lf)
+			return lf + 2 - buf;
 	}
 	return -1;
 }

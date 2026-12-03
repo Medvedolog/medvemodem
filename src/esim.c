@@ -62,7 +62,12 @@ json_object *mm_esim_target(json_object *srv, json_object *lpac, json_object *se
 	const char *vidpid = str(srv, "vidpid");
 	const char *choice = str(settings, "backend") && *str(settings, "backend") ? str(settings, "backend") : "auto";
 	const char *slot = str(settings, "apdu_slot");
-	bool proxy = false, mm_owner = eq(control, "modemmanager");
+	bool proxy = false, mm_owner;
+
+	/* r34.1: ModemManager let go of the modem for its eSIM (the operator's consent): the control port is free */
+	if (eq(control, "modemmanager") && json_object_get_boolean(get(srv, "esim_hold")))
+		control = "unresolved";
+	mm_owner = eq(control, "modemmanager");
 	size_t i;
 
 	json_object_object_add(o, "device_id", json_object_get(get(srv, "device_id")));
@@ -73,6 +78,9 @@ json_object *mm_esim_target(json_object *srv, json_object *lpac, json_object *se
 	if (str(mm, "model") || str(srv, "product"))
 		json_object_object_add(o, "model", json_object_new_string(str(mm, "model") ? str(mm, "model") : str(srv, "product")));
 	json_object_object_add(o, "owner", json_object_get(owner));
+	/* the way past ModemManager: it lets go of the modem for a while, and the control port is free (QMI) */
+	if (mm_owner && qmi)
+		json_object_object_add(o, "takeover_possible", json_object_new_boolean(1));
 	json_object_object_add(res, "qmi", qmi ? json_object_new_string(qmi) : NULL);
 	json_object_object_add(res, "mbim", mbim ? json_object_new_string(mbim) : NULL);
 	/*

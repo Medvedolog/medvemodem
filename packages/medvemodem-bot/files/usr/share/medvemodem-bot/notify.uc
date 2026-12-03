@@ -72,6 +72,28 @@ function simwatchText(detail) {
     return m[1] == 'online' ? text : text + lang.T(' The previous profile or slot can be restored on the modem page under the “SIM” tab.',
                                                    ' Вернуть прежний профиль или слот можно на странице модема во вкладке «SIM».');
 }
+// R14: a modem the engine brought out of its fastboot loader (the owner, 2026-12-01: «надо оповещать пользователя о таком
+// восстановлении»); the engine's closed details only. The sending and a refused try stay in the journal
+const FASTBOOT = {
+    back:['The modem was stuck in its fastboot loader (as after a power-up in some M.2 slots); MedveModem restarted it and it is back as a modem.',
+          'Модем остался в режиме загрузчика fastboot (так бывает после включения в некоторых слотах M.2). MedveModem перезапустил его — модем снова работает.'],
+    'gave-up':['The modem is stuck in its fastboot loader and did not leave it after 3 restarts. Check the M.2 slot or adapter (pin 67) and the power.',
+               'Модем остался в режиме загрузчика fastboot даже после 3 перезапусков. Проверьте слот или переходник M.2 (контакт 67) и питание.'],
+    off:['The modem is in its fastboot loader; leaving it is turned off (fastboot_exit 0), so it stays there.',
+         'Модем в режиме загрузчика fastboot. Автовыход отключён (fastboot_exit 0), перезапуск не выполняется.'],
+    busy:['The modem is in its fastboot loader and another program holds it (flashing?): MedveModem leaves it alone.',
+          'Модем в режиме загрузчика fastboot, но занят другой программой (возможно, идёт прошивка). MedveModem его не трогает.']};
+function fastbootText(detail) {
+    let k = type(detail) == 'string' ? (match(detail, /^back ([0-9a-f]{4}:[0-9a-f]{4}|\?)$/) ? 'back' : detail) : '';
+    return FASTBOOT[k] ? lang.T(FASTBOOT[k][0], FASTBOOT[k][1]) : null;
+}
+// a TTL rule of the operator's own on a modem's device (the owner, 2026-12-02): its file and value, nothing else of the detail
+function ttlForeignText(detail) {
+    let m = match(type(detail) == 'string' ? detail : '', /^([A-Za-z0-9_.\/ -]{1,80}) ([0-9]{1,3})$/);
+    if (!m) return null;
+    return sprintf(lang.T('A TTL rule not from MedveModem is set for this modem: %s (TTL %s). Tick “Force TTL” on the modem page and remove that rule: MedveModem follows the modem when its network device changes.',
+                          'Для модема задано стороннее правило TTL: %s (TTL %s). Включите «Фиксировать TTL» на странице модема и удалите это правило — MedveModem применяет TTL к самому модему, даже если у него сменится сетевое устройство.'), m[1], m[2]);
+}
 function report(kind, id, previous, current, why) {
     if (!state.baseline || live.notices.enabled != '1' || live.mode == 'off') return;
     // the first 2 min after the engine (re)started: every modem comes up again, one summary says it (plan step 3)
@@ -100,6 +122,16 @@ function report(kind, id, previous, current, why) {
         let msg = live.mode == 'critical' ? null : simwatchText(current), name = id && state.deviceSafe[id] ? state.deviceSafe[id].name : null;
         let ok = match(current, /^online/) != null;
         if (msg) enqueue(name ? msg + ' · ' + name : msg, ok ? 'info' : 'warning', ok ? {silent:true} : null);
+        return;
+    }
+    if (kind == 'ttlforeign') {
+        let msg = live.mode == 'critical' ? null : ttlForeignText(current), name = id && state.deviceSafe[id] ? state.deviceSafe[id].name : null;
+        if (msg) enqueue(name ? msg + ' · ' + name : msg, 'info', {silent:true});
+        return;
+    }
+    if (kind == 'fastboot') {
+        let msg = fastbootText(current), ok = current != 'gave-up' && current != 'off';
+        if (msg && !(ok && live.mode == 'critical')) enqueue(msg, ok ? 'info' : 'warning', ok ? {silent:true} : null);
         return;
     }
     if (quietNow && kind == 'failover') return;

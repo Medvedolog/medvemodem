@@ -17,6 +17,7 @@ import * as smssend from './smssend.uc';
 import * as ussd from './ussd.uc';
 import * as update from './update.uc';
 import * as quotaedit from './quotaedit.uc';
+import * as chan from './chan.uc';
 
 // what the admin did, one syslog line each (the owner 2026-11-02): a name from the
 // bot's closed lists only, never the text that came with it (an SMS or USSD answer, a PIN, a proxy link). The admin is
@@ -39,7 +40,7 @@ function pressName(p) {
 
 function onButton(cq, m) {
     if (type(cq.id) != 'string' || !match(cq.id, /^[A-Za-z0-9_-]{1,64}$/)) return;
-    let pressed = settings.parse(cq.data) || ui.parseCallback(cq.data);
+    let pressed = settings.parse(cq.data) || chan.parse(cq.data) || ui.parseCallback(cq.data);
     audit(pressName(pressed));
     let answer = (text) => enqueue(text || '', 'info', {method:'answerCallbackQuery', cb:cq.id, urgent:true});
     let edit = (page) => enqueue(page.text, 'info', {method:'editMessageText', edit:m.message_id, markup:page.markup, html:true, urgent:true});
@@ -51,7 +52,7 @@ function onButton(cq, m) {
         let v = view();
         if (pressed.view == 'm') edit({text:ui.header(v), markup:ui.menu()});
         else if (pressed.view == 's') edit({text:ui.status(v, routerInfo()) + update.statusLine(), markup:ui.back('v:s')});
-        else if (pressed.view == 'u') edit({text:ui.uplinks(v), markup:ui.uplinkKeys()});
+        else if (pressed.view == 'u') edit(chan.page(v));
         else if (pressed.view == 'q') edit({text:ui.quotas(v), markup:ui.quotaKeys(v, CONTROL)});
         else if (pressed.view == 'i') smsInbox(m.message_id);
         else if (pressed.view == 'l') { sendLog(false); edit({text:ui.journal(state.cache.events, time()), markup:ui.journalKeys()}); }
@@ -65,6 +66,7 @@ function onButton(cq, m) {
     if (index(pressed.kind, 'sms_') == 0) { smssend.onPress(pressed, answer, m.message_id); return; }
     if (index(pressed.kind, 'ussd_') == 0) { ussd.onPress(pressed, answer, m.message_id); return; }
     if (index(pressed.kind, 'update_') == 0) { update.onPress(pressed, answer, edit); return; }
+    if (index(pressed.kind, 'chan_') == 0) { chan.onPress(pressed, answer, edit, m.message_id); return; }
     let id = pressed.key ? idByKey(pressed.key) : null;
     if (pressed.kind == 'list' || !id) {
         answer(pressed.kind != 'list' ? lang.T('Modem not found — list refreshed', 'Модем не найден, список обновлён') : '');
@@ -158,7 +160,7 @@ function onUpdate(up) {
         if (n < 0 || n >= length(ids)) { respond(lang.T('Modem not found. See /modems', 'Такого модема нет. Список: /modems')); return; }
         let page = cardOf(ids[n]);
         respond(page.text, page.markup);
-    } else if (cmd == '/uplinks' || cmd == '/channels') { freshen(); respond(ui.uplinks(view())); }
+    } else if (cmd == '/uplinks' || cmd == '/channels') { freshen(); let page = chan.page(view()); respond(page.text, page.markup); }
     else if (cmd == '/sms') { freshen(); smsInbox(null); }
     else if (cmd == '/send') { freshen(); smssend.start(null, null, null); }
     else if (cmd == '/ussd') { freshen(); ussd.start(null); }

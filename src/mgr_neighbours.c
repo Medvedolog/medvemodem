@@ -18,7 +18,10 @@
 
 #include <libubox/ulog.h>
 
+#include <time.h>
+
 #include "daemon.h"
+#include "history.h"
 
 #define NB_FIRST_MS 20000
 #define NB_EVERY_MS 600000
@@ -76,6 +79,46 @@ static void tell(json_object *was, json_object *now)
 	}
 }
 
+/*
+ * A TTL rule of the operator's on a modem's network device (the owner, 2026-12-02: a tester's own nftables file beside
+ * the «Force TTL» box he had not seen): said once in that modem's journal (ttl-foreign, «<source> <ttl>»), which the
+ * page and the bot read. A rule naming no device stays on the dashboard's list of neighbours only.
+ */
+static json_object *ttl_told;	/* "<source>|<device>|<device_id>" said already */
+
+static void tell_ttl(json_object *now)
+{
+	json_object *a = json_object_object_get(now, "ttl");
+
+	if (!ttl_told)
+		ttl_told = json_object_new_object();
+	for (size_t i = 0; a && uplinks && i < json_object_array_length(a); i++) {
+		json_object *e = json_object_array_get_idx(a, i);
+		const char *src = jstr(e, "source"), *dev = jstr(e, "device");
+		char detail[200], key[400];
+
+		if (!src || !dev || !*dev)
+			continue;
+		json_object_object_foreach(uplinks, id, st) {
+			if (!strncmp(id, "dev:", 4) || !jstr(st, "dev") || strcmp(jstr(st, "dev"), dev))
+				continue;
+			snprintf(key, sizeof(key), "%s|%s|%s", src, dev, id);
+			if (json_object_object_get(ttl_told, key))
+				continue;
+			json_object_object_add(ttl_told, key, json_object_new_boolean(1));
+			/* a value set by a variable is no number: the rule is named without one, never as «TTL 0» (the second r36
+			 * audit) */
+			if (json_object_is_type(json_object_object_get(e, "ttl"), json_type_int))
+				snprintf(detail, sizeof(detail), "%s %d", src, json_object_get_int(json_object_object_get(e, "ttl")));
+			else
+				snprintf(detail, sizeof(detail), "%s", src);
+			mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "ttl-foreign", detail);
+			history_dirty = true;
+			ULOG_WARN("a TTL rule not MedveModem's on %s (%s): %s\n", dev, id, detail);
+		}
+	}
+}
+
 static void exited(struct uloop_process *p, int ret)
 {
 	json_object *r = json_object_from_file(out);
@@ -86,6 +129,7 @@ static void exited(struct uloop_process *p, int ret)
 	if (WIFEXITED(ret) && WEXITSTATUS(ret) == 0 && r && json_object_is_type(r, json_type_object)) {
 		tie(r);
 		tell(last, r);
+		tell_ttl(r);
 		json_object_put(last);
 		last = r;
 		r = NULL;
@@ -156,6 +200,8 @@ void neighbours_stop(void)
 	}
 	json_object_put(last);
 	last = NULL;
+	json_object_put(ttl_told);
+	ttl_told = NULL;
 }
 
 /* the programs on this modem's ports, or NULL (new array) */
@@ -176,6 +222,27 @@ json_object *neighbours_of(const char *id)
 		if (!o)
 			o = json_object_new_array();
 		json_object_array_add(o, json_object_get(h));
+	}
+	return o;
+}
+
+/* the TTL rules not ours on this modem's network device: [{source, ttl}], or NULL (new array) */
+json_object *neighbours_ttl_of(const char *id)
+{
+	json_object *a = last ? json_object_object_get(last, "ttl") : NULL, *st = uplinks && id ? json_object_object_get(uplinks, id) : NULL, *o = NULL;
+	const char *dev = jstr(st, "dev");
+
+	for (size_t i = 0; dev && a && i < json_object_array_length(a); i++) {
+		json_object *e = json_object_array_get_idx(a, i), *x;
+
+		if (!jstr(e, "device") || strcmp(jstr(e, "device"), dev))
+			continue;
+		if (!o)
+			o = json_object_new_array();
+		x = json_object_new_object();
+		json_object_object_add(x, "source", json_object_get(json_object_object_get(e, "source")));
+		json_object_object_add(x, "ttl", json_object_get(json_object_object_get(e, "ttl")));
+		json_object_array_add(o, x);
 	}
 	return o;
 }

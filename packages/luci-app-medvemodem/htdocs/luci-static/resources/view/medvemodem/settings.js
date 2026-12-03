@@ -135,7 +135,7 @@ function qmWords(j) {
 function updateWhy(w) {
 	w = String(w || '');
 	var m = /^no build for (.+) on OpenWrt (.+) in the (.+) releases$/.exec(w);
-	if (m) return _('No build for %s on OpenWrt %s in the %s channel.').format(m[1], m[2], m[3] === 'bench' ? _('Test builds (bench)') : _('Official releases'));
+	if (m) return _('No build for %s on OpenWrt %s in the %s channel.').format(m[1], m[2], _('Official releases'));
 	if (/^release channel changed|^old update result/.test(w)) return _('The update channel changed; check again.');
 	m = /^GitHub did not list the releases of (.+?): (.*)$/.exec(w);
 	if (m) return /rate limit/i.test(m[2]) ? _('GitHub limits requests from this address; try again in an hour.') :
@@ -153,7 +153,7 @@ function parse(r) { try { return JSON.parse((r && r.stdout) || '{}'); } catch (e
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r33';
+var VIEW_VERSION = '0.16.0-alpha1-r38';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -1814,13 +1814,7 @@ return view.extend({
 		u.out = E('p', { 'class': 'mm-faint mm-up-result', role: 'status' });
 		u.pre = E('pre', { 'class': 'mm-pre mm-up-text' }, '');
 		u.log = E('details', { 'class': 'mm-up-log', hidden: '' }, [E('summary', {}, _('Update log')), u.pre]);
-		u.channel = E('select', { 'class': 'mm-select', id: 'mm-update-channel', change: function() { self.dirty(); } }, [
-			E('option', { value: 'release' }, _('Official releases')),
-			E('option', { value: 'bench' }, _('Test builds (bench)'))]);
-		this.selects.update_channel = u.channel;
 		u.check = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-up-check', click: mm.busy(function() {
-			var saved = self.core.update_channel === 'bench' ? 'bench' : 'release';
-			if (u.channel.value !== saved) { text(u.out, _('Save the selected update channel first.')); return; }
 			u.check.disabled = true; text(u.out, _('Checking the releases…'));
 			return fs.exec(SELFUP, ['check']).then(parse, function(e) { return { ok: false, error: failText(e) }; }).then(function(j) {
 				self.updateDraw(j);
@@ -1837,10 +1831,8 @@ return view.extend({
 			});
 		}) }, _('Update'));
 		var card = this.sec('set-update', _('MedveModem update'), [
-			E('label', { 'class': 'mm-field', 'for': 'mm-update-channel' }, [E('span', { 'class': 'mm-dim' }, _('Update channel')), u.channel]),
-			E('p', { 'class': 'mm-faint' }, _('Main channel: official versioned releases (including tagged Alpha prereleases). Experimental test builds (bench) may not cover all architectures or OpenWrt versions. Save after changing the channel before checking.')),
 			u.kv, u.news, E('div', { 'class': 'mm-actions' }, [u.btn, u.check]), u.out, u.log,
-			E('p', { 'class': 'mm-faint' }, _('From the project\'s releases on GitHub; when GitHub does not open directly, through the router\'s tunnel proxies (Whitelists → Local proxies). The archive is checked against the release\'s SHA256SUMS before anything is installed. Bench builds are tests, not releases.'))]);
+			E('p', { 'class': 'mm-faint' }, _('Updates are downloaded from GitHub Releases, or via a local proxy on the router if direct access is blocked (Whitelists → Local proxies). The archive is verified against SHA256SUMS before installation.'))]);
 		card.id = 'update';
 		this.upGist = card.querySelector('.mm-sec-gist');
 		this.updateRefresh(true);
@@ -1857,7 +1849,6 @@ return view.extend({
 			row(_('Telegram bot'), ins.bot),
 			row(_('LuCI Telegram bot'), ins.luci_bot),
 			row(_('Available'), j.latest ? j.latest + (j.newer ? ' · ' + _('update available') : ' · ' + _('up to date')) : j.error ? _('unknown: %s').format(updateWhy(j.error)) : _('not tested yet')),
-			row(_('Channel'), j.channel === 'bench' ? _('Test builds (bench)') : _('Official releases')),
 			row(_('Checked'), j.checked_at ? new Date(j.checked_at * 1000).toLocaleString(mm.LANG) : '—')));
 		/* what is new since the installed version: the release's short highlights, by version (the owner, 2026-11-14) */
 		var news = list(j.highlights).filter(function(h) { return h && h.t; }), by = [], cur = null;
@@ -1885,8 +1876,7 @@ return view.extend({
 		return fs.exec(SELFUP, ['status']).then(parse, function() { return {}; }).then(function(j) {
 			if (!j.ok) { text(u.out, _('The update script does not answer.')); return; }
 			/* over an hour since the last check: ask again by itself, once when the card opens */
-			var selected = self.core.update_channel === 'bench' ? 'bench' : 'release';
-			if (first && j.state !== 'running' && (j.channel !== selected || !j.checked_at || Date.now() / 1000 - j.checked_at > 3600))
+			if (first && j.state !== 'running' && (j.channel !== 'release' || !j.checked_at || Date.now() / 1000 - j.checked_at > 3600))
 				return fs.exec(SELFUP, ['check']).then(parse, function() { return j; }).then(function(k) { self.updateDraw(k.ok ? k : j); });
 			var running = self.updateDraw(j);
 			if (!running && j.state !== 'failed' && j.state !== 'done') return;
@@ -2235,7 +2225,6 @@ return view.extend({
 			}
 			self.boxes[k].checked = k === 'failover' || k === 'cell_info' || k === 'dns_check' || k === 'sms_keep_all' ? c[k] === '1' : c[k] !== '0';
 		});
-		this.selects.update_channel.value = c.update_channel === 'bench' ? 'bench' : 'release';
 		this.selects.failback.value = c.failback === 'demote' ? 'demote' : 'restore';
 		this.selects.failover_flush.value = c.failover_flush === 'all' || c.failover_flush === '0' ? c.failover_flush : 'link';
 		this.selects.radio_lock_guard.value = ['0', '5', '15'].indexOf(c.radio_lock_guard) >= 0 ? c.radio_lock_guard : '10';
@@ -2249,7 +2238,7 @@ return view.extend({
 
 	/* checks first, then one commit: a half-saved form never reaches the engine */
 	store: function() {
-		var self = this, f = JSON.parse(this.read()), bad = [], previousChannel = this.core.update_channel === 'bench' ? 'bench' : 'release';
+		var self = this, f = JSON.parse(this.read()), bad = [];
 		var q = function(v) { return _('“%s”').format(v); };
 		f.reach_target.forEach(function(v) { if (target(v) !== true) bad.push(q(v)); });
 		f.reach_restricted.forEach(function(v) { if (v !== 'none' && target(v) !== true) bad.push(q(v)); });
@@ -2258,10 +2247,11 @@ return view.extend({
 		if (bad.length) { this.say(_('Manual-only channels: %s — a network device name is needed, for example wlan0.').format(bad.map(q).join(', ')), true); return Promise.resolve(); }
 		var ops = [], drop = [], values = { auto_connect: f.auto_connect ? '1' : '0', auto_recovery: f.auto_recovery ? '1' : '0', host_fixes: f.host_fixes ? '1' : '0', failover: f.failover ? '1' : '0',
 			failover_dns: f.failover_dns ? '1' : '0', proxy_guard: f.proxy_guard ? '1' : '0', dns_check: f.dns_check ? '1' : '0', failback: f.failback, failover_flush: f.failover_flush, radio_lock_guard: f.radio_lock_guard,
-			cell_info: f.cell_info ? '1' : '0', antennas: f.antennas ? '1' : '0', web_forward: f.web_forward ? '1' : '0', status_overview: f.status_overview ? '1' : '0', sms_archive: f.sms_archive ? '1' : '0', sms_keep_all: f.sms_keep_all ? '1' : '0',
-			update_channel: f.update_channel === 'bench' ? 'bench' : 'release' };
+			cell_info: f.cell_info ? '1' : '0', antennas: f.antennas ? '1' : '0', web_forward: f.web_forward ? '1' : '0', status_overview: f.status_overview ? '1' : '0', sms_archive: f.sms_archive ? '1' : '0', sms_keep_all: f.sms_keep_all ? '1' : '0' };
 		/* an emptied list is deleted only when the config has it: deleting an absent option is ubus «not found» (bench, 2026-10-09) */
 		['reach_target', 'reach_restricted', 'failover_manual', 'restart_on_uplink'].forEach(function(k) { if (f[k].length) values[k] = f[k]; else if (self.core[k] != null) drop.push(k); });
+		/* the update channel is gone (2026-12-02: the releases only, pre-releases among them): a saved one is cleared */
+		if (self.core.update_channel != null) drop.push('update_channel');
 		/* none ticked is «-»: an absent list is the engine's own choice (ZeroBlock when installed) */
 		if (!f.restart_on_uplink.length && this.services.some(function(v) { return v.restart; })) { values.restart_on_uplink = ['-']; drop = drop.filter(function(k) { return k !== 'restart_on_uplink'; }); }
 		ops.push(function() { return self.core['.name'] ? uciSet('medvemodem', 'core', values) : uciAdd('medvemodem', 'core', 'core', values); });
@@ -2283,8 +2273,6 @@ return view.extend({
 				try { localStorage.setItem('mm:owner-badges', f.owner_badges ? '1' : '0'); } catch (e) {}
 				self.reset();
 				self.say(_('Saved. The MedveModem service applies the changes itself.'));
-				if (previousChannel !== (f.update_channel === 'bench' ? 'bench' : 'release'))
-					self.updateRefresh(true);
 			}, function(e) {
 				/* nothing half-done stays staged for a later commit */
 				self.save.disabled = false;

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "foxconn-t99w373-0489-e0f0",
   "extends": "generic-mbim",
-  "description": "Foxconn T99W373 (Qualcomm Snapdragon X62, SDX62) under Foxconn's own VID, its MBIM composition 0489:e0f0. The ID is Foxconn's alone, so no ModemManager identity is required. Foxconn-branded builds may come FCC-locked: the operator can turn on the Foxconn FCC unlock hook for this ID (never by itself). Experimental (the owner, 2026-11-06: «пусть хотя бы инет поднимается»): the internet through ModemManager over MBIM (cdc_mbim binds by its class, no ID table needed), no AT console or radio dialect until a bench (the SDX62's AT set is not the T99W175's), no driver binding; recovery on the operator's request only. Reference only, no bench of ours: QModem's modem_support.json (t99w373: USB mbim and rmnet; Thales mv32-w-a 1e2d:00f1 mbim, mv32-w-b 1e2d:00f2 mbim and rmnet), another modem manager field notes",
+  "description": "Foxconn T99W373 (Qualcomm Snapdragon X62, SDX62) under Foxconn's own VID, its MBIM composition 0489:e0f0. The ID is Foxconn's alone, so no ModemManager identity is required. Foxconn-branded builds may come FCC-locked: the operator can turn on the Foxconn FCC unlock hook for this ID (never by itself). Experimental (the owner, 2026-11-06: «пусть хотя бы инет поднимается»): the internet through ModemManager over MBIM (cdc_mbim binds by its class, no ID table needed), no AT console until a bench; the radio dialect is the T99W175's with \"+\", read from the MV32-W manual, not checked on hardware (the owner, 2026-12-01: blind), no driver binding; recovery on the operator's request only. Reference only, no bench of ours: QModem's modem_support.json (t99w373: USB mbim and rmnet; Thales mv32-w-a 1e2d:00f1 mbim, mv32-w-b 1e2d:00f2 mbim and rmnet), another modem manager field notes",
   "match": {
     "bus": "usb",
     "vid": "0489",
@@ -42,5 +42,10 @@
     "power_cycle": false,
     "settle_ms": 60000,
     "source": "experimental: reconnect, radio and reset through ModemManager on request; nothing at the USB level until a bench"
+  },
+  "radio": {
+    "dialect": "foxconn-sdx",
+    "status": "field-reported",
+    "source": "a live T99W373 0489:e0f0 (FDE.F0.3.0.1.1.VF.001, a tester via the owner, 2026-12-02): AT^SLMODE? and AT+SLMODE? both answer +SLMODE:1,7, AT^BAND_PREF? and AT+BAND_PREF? the same list with NR5G_NSA and NR5G_SA lines; read with «^», so written with «^» as the T99W175 (writes not seen live yet). Before it: the MV32-W AT manual 80781ST11134A Rev 3 15.20-15.40 as another modem manager reads it (docs/subsystems/bands-profiles.md, v4.1.11): the T99W175's AT+SLMODE=1,<mask> and BAND_PREF=<tech>,2,<list> with \"+\" (examples answer \"^\": the engine asks both and writes with the one that answered); NR5G_NSA and NR5G_SA read as one NR set, bare NR5G written for both; AT+LTE_LOCK=<pci>,<earfcn> taken at AT+CFUN=1,1; its NR lock (<band>,<scs>,<arfcn>,<pci>) neither read nor written. Not on a bench: the owner asked for it blind, 2026-12-01"
   }
 }

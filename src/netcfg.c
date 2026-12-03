@@ -356,6 +356,45 @@ static void manual_dns(json_object *fields, json_object *decision)
 /* set by mm_netcfg_desired for the call: the modem has no interface of ours yet */
 static bool copy_fresh;
 
+/*
+ * The network mode the operator chose for a modem under ModemManager (config device / option allowedmode, preferredmode;
+ * r34.1, the owner 2026-12-01): OpenWrt's proto modemmanager writes its interface's allowedmode at every connect, «any»
+ * when unset, so a mode set through ModemManager alone lasted until the next reconnect. «4g», or «3g|4g» with a preferred
+ * one; a list needs preferredmode, or the proto refuses the setup (MM_NO_PREFERRED_MODE_CONFIGURED): «none» then.
+ */
+static bool mode_word(const char *w, size_t n)
+{
+	static const char *const ok[] = { "2g", "3g", "4g", "5g", NULL };
+	int i;
+
+	for (i = 0; ok[i]; i++)
+		if (n == 2 && !strncmp(w, ok[i], 2))
+			return true;
+	return false;
+}
+
+static void mm_modes_options(json_object *fields, json_object *decision)
+{
+	const char *a = str(decision, "allowedmode"), *p = str(decision, "preferredmode"), *w;
+	int words = 0;
+
+	if (!a || !*a || strlen(a) > 16 || eq(a, "any") || a[strlen(a) - 1] == '|')	/* «4g|»: no list (the r36 audit) */
+		return;
+	for (w = a; *w; ) {
+		size_t n = strcspn(w, "|");
+
+		if (!mode_word(w, n))
+			return;	/* not a list the proto takes: the interface keeps the default */
+		words++;
+		w += n;
+		if (*w)
+			w++;
+	}
+	json_object_object_add(fields, "allowedmode", json_object_new_string(a));
+	if (words > 1)
+		json_object_object_add(fields, "preferredmode", json_object_new_string(p && mode_word(p, strlen(p)) && strstr(a, p) ? p : "none"));
+}
+
 static void copy_options(json_object *fields, json_object *decision, bool native, bool pin, json_object *rec)
 {
 	static const char *const opts[] = { "apn", "auth", "username", "password", "metric", NULL };
@@ -581,6 +620,7 @@ static json_object *desired_for(json_object *rec, json_object *current, json_obj
 		 */
 		json_object_object_add(fields, "disable_modem", json_object_new_string("0"));
 		copy_options(fields, decision, false, true, rec);
+		mm_modes_options(fields, decision);
 	} else if (ctl && str(ctl, "node") && (mm_is_qmi_driver(str(ctl, "driver")) || eq(str(ctl, "driver"), "cdc_mbim")) &&
 		   native_ok) {
 		/* native owner only where ModemManager cannot be a second one */
@@ -1032,6 +1072,11 @@ json_object *mm_netcfg_repair(json_object *current, json_object *ledgers, const 
 			snprintf(f, sizeof(f), "zone-not-wan:%s", zone);
 			json_object_array_add(findings, json_object_new_string(f));
 		}
+		/* OpenWrt's proto disables the modem on every ifdown unless disable_modem is 0: an interface written before
+		 * the engine set it (the owner's mm0, 2026-12-02: a USSD's lost session took the T99 off, «searching» after);
+		 * our own is rewritten by its transaction; a user's interface is left as its owner wrote it */
+		if (engine && !eq(str(s, "disable_modem"), "0"))
+			json_object_array_add(findings, json_object_new_string("disables-modem-on-down"));
 		json_object_object_add(it, "findings", findings);
 		json_object_object_add(it, "ops", ops);
 		json_object_array_add(out, it);

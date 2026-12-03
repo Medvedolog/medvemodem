@@ -11,6 +11,7 @@ import { opaque, label, modem, uplink, stepWordKey, eventPair, reading } from '.
 import { BOT_VERSION, HOST, REFRESH_SECONDS, key, live, state } from './conf.uc';
 import { dayNote, report, watchModemManager } from './notify.uc';
 import { whitelists } from './episodes.uc';
+import { caBands } from './ca.uc';
 
 function disconnectBus() {
     if (state.bus) {
@@ -116,6 +117,7 @@ function refreshDevices() {
         if (!d || type(d.device_id) != 'string') continue;
         let safe = modem(d, key);
         if (!safe) continue;
+        safe.ca = caBands(d);
         let id = d.device_id;
         // without ModemManager: the engine's last reading (at most a minute old; a web modem's page asked at most once a
         // minute, an AT port never: kept), as the dashboard reads it
@@ -274,9 +276,9 @@ function refreshEvents() {
                 // engine's closed lists (eventPair), never the raw detail: it can contain PII or SMS
                 // r33: the watch after a SIM change, told as it ends (never the first batch: an old change is not news);
                 // not an /events line (no title there)
-                if (name == 'sim-watch') {
+                if (name == 'sim-watch' || name == 'fastboot-exit' || name == 'ttl-foreign') {
                     let sw = opaque(key, id + ':' + e.m + ':' + e.t + ':' + name);
-                    if (!state.seen[sw]) { state.seen[sw] = time(); if (!firstRead) report('simwatch', id, null, e.detail); }
+                    if (!state.seen[sw]) { state.seen[sw] = time(); if (!firstRead) report(name == 'sim-watch' ? 'simwatch' : name == 'fastboot-exit' ? 'fastboot' : 'ttlforeign', id, null, e.detail); }
                     continue;
                 }
                 let summary = eventPair(name, e.detail);

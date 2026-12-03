@@ -83,6 +83,11 @@ The field corpus establishes `AT^ULCA?` and `AT^ULCA` (enable). It does not esta
 ### Telemetry
 The current another modem manager profile parses `AT^CA_INFO?;^DEBUG?` for serving and secondary carriers, PCI, EARFCN, RSRP/RSRQ/RSSI/SINR, RI, CQI, Tx power and antenna-chain data, with WCDMA fallbacks.
 
+### No cell lock (the owner's bench, 2026-12-02)
+`AT^LTE_LOCK=?` and `AT^LTE_LOCK?` answer `ERROR` on the owner's T77W968 (QMI, connected): the T99W175's cell-lock
+command is not on the X20 firmware. QMI has no cell-lock message, and writing the lock list into the modem's NV
+over DIAG is not done. The engine offers no cell lock on this family (`cell_lock_rats` absent); modes and LTE bands only.
+
 ## eSIM slot of the DW5821e-eSIM (`413c:81e0`), the owner's bench 2026-11-25
 
 - QMI composition, firmware `T77W968.F1.0.0.5.2.GC.013.050`, carrier config `GCF`: ModemManager lists one slot
@@ -114,6 +119,24 @@ The current another modem manager profile parses `AT^CA_INFO?;^DEBUG?` for servi
 - One separate field report reproduced a lifecycle failure after `AT^RESET`: the T77 rebooted, radio/cell telemetry returned, but the network interface did not. This is only a single-device incident, but it is a useful recovery invariant — successful AT/registration telemetry is not proof that WDM/netdev ownership and the data session recovered.
 
 See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for provenance.
+
+## 4PDA, WH3000 Pro thread, read by the owner 2026-12-01: DW5821e-eSIM in the internal M.2, OpenWrt 25.12.4
+
+- **Confirms H10 with exact IDs:** the DW5821e-eSIM boots into fastboot as `413c:81e1` on every power-up in the board's
+  M.2 (pin 67 grounded), and `fastboot reboot` brings it up as its working `413c:81e0` (the owner's own bench T77 is an
+  `81e0`). Over a USB adapter the same module boots normally. A DW5829e pairs `81e5` (fastboot) with `81e6` (working), which
+  agrees with our rule that `81e6` is never a loader.
+- **Kapton over pin 67** is the hardware fix; here the taped module would not seat in the slot, hence the software exit.
+- **The exit:** a USB hotplug script runs `fastboot reboot` on `81e1` (2 s after it appears), and `ifup` of the modem's
+  interface 8 s after `81e0`. fastboot for aarch64/musl from Alpine (`android-tools-fastboot` 35.0.2 with `libfmt.so.11`;
+  OpenWrt ships none). Power-on to internet without a hand: 1-1.5 min.
+- **Second fault, data without traffic:** registered with an address, RX 0 and `NETDEV WATCHDOG … transmit queue timed out`
+  while ModemManager and `proto mbim` (umbim) both used `/dev/cdc-wdm0`. The author removed ModemManager and kept
+  `proto mbim`. That is the two-owners case MedveModem exists for (one owner per modem): here the watchdog line is a
+  symptom of the second owner, not of a hung driver, so a USB reset does not cure it.
+- **In MedveModem (R14, 2026-12-01):** `src/mgr_fastboot.c` sends the fastboot `reboot` over usbfs itself (the ff/42/03
+  interface's bulk endpoints: write `reboot`, read `OKAY`), no fastboot binary; on by default (`core.fastboot_exit`), at
+  most 3 tries a port, told in the journal (`fastboot-exit`), the system log and the bot.
 
 <!-- 4pda-field-2026-10-15:start -->
 ## 4PDA — дополнительные модельные полевые факты

@@ -82,7 +82,7 @@ static bool radio_done(json_object *t)
 {
 	const char *s = jstr(t, "state");
 
-	return s && (!strcmp(s, "kept") || !strcmp(s, "rolled_back"));
+	return s && (!strcmp(s, "kept") || !strcmp(s, "rolled_back") || !strcmp(s, "not_held"));
 }
 
 /* the changes that are over: all of them at start, else those older than RADIO_DONE_S */
@@ -394,6 +394,14 @@ static bool radio_guard_done(struct at_job *j, bool ok, const char *error)
 				      "the cell lock guard took it back: no network");
 			broadcast("medvemodem.radio", t);
 		}
+		/* the kept bands go too: the next attachment must not get the restriction back without its guard (the r36
+		 * audit); the modes stay as the operator chose them */
+		if (bands) {
+			static const char *const k[] = { "radio_bands" };
+			static const char *const none[] = { NULL };
+
+			device_options_set(j->device_id, k, none, 1);
+		}
 		radio_guard_drop(j->device_id, "taken back");
 		return true;
 	}
@@ -644,6 +652,50 @@ static void radio_rollback(const char *id, const char *why)
 	json_object_put(srv);
 }
 
+static bool radio_persist(const char *id, json_object *modes);
+static void radio_keep_at(const char *id, json_object *asked);
+
+/* the FM350's reading after its write is what was asked: every band asked and none else, the technologies asked */
+static bool radio_gtact_held(json_object *t, json_object *responses)
+{
+	json_object *want = json_object_object_get(t, "want"), *r = json_object_new_object(), *now, *wb, *nb, *wm, *nm;
+	bool held = true;
+	size_t i, k;
+
+	json_object_object_add(r, "AT+GTACT?", json_object_new_string(jstr(responses, "AT+GTACT?")));
+	now = mm_radio_from_at("fibocom-mtk", r);
+	json_object_put(r);
+	if (!now)
+		return false;
+	wb = json_object_object_get(want, "bands");
+	nb = json_object_object_get(now, "bands");
+	if (json_object_is_type(wb, json_type_array)) {
+		held = json_object_is_type(nb, json_type_array) && json_object_array_length(nb) == json_object_array_length(wb);
+		for (i = 0; held && i < json_object_array_length(wb); i++) {
+			const char *b = json_object_get_string(json_object_array_get_idx(wb, i));
+
+			held = false;
+			for (k = 0; k < json_object_array_length(nb) && !held; k++)
+				held = !strcmp(b, json_object_get_string(json_object_array_get_idx(nb, k)));
+		}
+	}
+	wm = json_object_object_get(json_object_object_get(want, "modes"), "allowed");
+	nm = json_object_object_get(json_object_object_get(now, "modes"), "allowed");
+	if (held && json_object_is_type(wm, json_type_array) && json_object_is_type(nm, json_type_array) &&
+	    !(json_object_array_length(wm) == 1 && !strcmp(json_object_get_string(json_object_array_get_idx(wm, 0)), "any"))) {
+		held = json_object_array_length(nm) == json_object_array_length(wm);
+		for (i = 0; held && i < json_object_array_length(wm); i++) {
+			const char *m = json_object_get_string(json_object_array_get_idx(wm, i));
+
+			held = false;
+			for (k = 0; k < json_object_array_length(nm) && !held; k++)
+				held = !strcmp(m, json_object_get_string(json_object_array_get_idx(nm, k)));
+		}
+	}
+	json_object_put(now);
+	return held;
+}
+
 bool radio_txn_done(struct at_job *j, json_object *responses, const char *error, json_object *reply)
 {
 	json_object *t = radio_txn_of(j->device_id);
@@ -652,6 +704,16 @@ bool radio_txn_done(struct at_job *j, json_object *responses, const char *error,
 
 	if (op && !strcmp(op, "guard"))
 		return radio_guard_done(j, ok, ok ? NULL : error);
+	if (op && !strcmp(op, "reapply")) {
+		mm_history_add(&history, j->device_id, (long long)time(NULL), now_mono_ms(), "radio-change",
+			       ok ? "the stored network mode written again" : "the stored network mode not written again");
+		return ok;
+	}
+	/* r34.1: an FM350 / RW350 write read back: a form the firmware ignores answers OK (a colleague's finding) */
+	if (ok && t && op && !strcmp(op, "set") && jstr(responses, "AT+GTACT?") && !radio_gtact_held(t, responses)) {
+		ok = false;
+		error = "the modem answered OK but kept its settings (read back)";
+	}
 	if (!t)
 		return false;
 	if (ok)
@@ -667,16 +729,404 @@ bool radio_txn_done(struct at_job *j, json_object *responses, const char *error,
 		}
 		json_object_object_add(t, "applied_mono", json_object_new_int64(now_mono_ms()));
 		radio_txn_set(t, json_object_get_boolean(json_object_object_get(t, "watch")) ? "waiting" : "applied", NULL);
+		/* r34.1: the settings of a modem on the engine's AT port kept in its own settings, written again when lost */
+		if (jstr(t, "via") && !strcmp(jstr(t, "via"), "at") && !json_object_object_get_ex(json_object_object_get(t, "want"), "cell_lock", NULL))
+			radio_keep_at(j->device_id, json_object_object_get(t, "want"));
+		/* (a) a mode through ModemManager: kept where proto modemmanager reads it */
+		if (jstr(t, "via") && !strcmp(jstr(t, "via"), "modemmanager") &&
+		    json_object_object_get(json_object_object_get(t, "want"), "modes")) {
+			json_object_object_add(t, "persist_modes", json_object_get(json_object_object_get(json_object_object_get(t, "want"), "modes")));
+			if (!radio_persist(j->device_id, json_object_object_get(t, "persist_modes")))
+				json_object_object_add(t, "persist_pending", json_object_new_boolean(1));
+		}
 		if (!strcmp(jstr(t, "state"), "applied"))
 			radio_settled(j->device_id, t);
 		json_object_object_add(reply, "change", json_object_get(t));
 	} else {
 		radio_txn_set(t, ok ? "rolled_back" : "rollback_failed", ok ? jstr(t, "why") : error ? error : "the modem refused the old settings");
+		if (ok && jstr(t, "via") && !strcmp(jstr(t, "via"), "at") &&
+		    !json_object_object_get_ex(json_object_object_get(t, "want"), "cell_lock", NULL)) {
+			json_object *was = json_object_new_object(), *prev = json_object_object_get(t, "previous"), *w = json_object_object_get(t, "want");
+
+			if (json_object_object_get(w, "modes"))
+				json_object_object_add(was, "modes", json_object_get(json_object_object_get(prev, "modes")));
+			if (json_object_object_get(w, "bands"))
+				json_object_object_add(was, "bands", json_object_get(json_object_object_get(prev, "bands")));
+			radio_keep_at(j->device_id, was);
+			json_object_put(was);
+		}
+		/* the mode read before the change, kept as the stored one again */
+		if (ok && jstr(t, "via") && !strcmp(jstr(t, "via"), "modemmanager") && json_object_object_get(t, "persist_modes")) {
+			json_object_object_add(t, "persist_modes", json_object_get(json_object_object_get(json_object_object_get(t, "previous"), "modes")));
+			if (!radio_persist(j->device_id, json_object_object_get(t, "persist_modes")))
+				json_object_object_add(t, "persist_pending", json_object_new_boolean(1));
+		}
 		mm_history_add(&history, j->device_id, (long long)time(NULL), now_mono_ms(), "radio-rollback", ok ? "done" : "failed");
 		ULOG_WARN("radio %s: rollback %s\n", j->device_id, ok ? "done" : "failed");
 	}
 	broadcast("medvemodem.radio", t);
 	return ok;
+}
+
+/*
+ * The modes a change wrote are the modes the modem has now (r34.1, the owner's bench 2026-12-01: OpenWrt's proto
+ * modemmanager writes its interface's allowedmode, «any» when unset, at every connect; «3g» was gone 5 s later and the
+ * change was called kept because the connection came back). True when the change wrote no modes, wrote «any», or the
+ * reading is not there to compare.
+ */
+static bool radio_modes_held(const char *id, json_object *t)
+{
+	json_object *want = json_object_object_get(json_object_object_get(json_object_object_get(t, "want"), "modes"), "allowed");
+	json_object *rec = mm_registry_find(&registry, id), *srv, *now;
+	size_t i, n = json_object_is_type(want, json_type_array) ? json_object_array_length(want) : 0, m;
+	bool held = true;
+
+	if (!n || !rec || !jstr(t, "via") || strcmp(jstr(t, "via"), "modemmanager"))
+		return true;
+	for (i = 0; i < n; i++)
+		if (!strcmp(json_object_get_string(json_object_array_get_idx(want, i)), "any"))
+			return true;
+	srv = served(rec);
+	now = json_object_object_get(json_object_object_get(json_object_object_get(srv, "radio_settings"), "modes"), "allowed");
+	m = json_object_is_type(now, json_type_array) ? json_object_array_length(now) : 0;
+	if (m) {
+		held = m == n;
+		for (i = 0; i < n && held; i++) {
+			const char *w = json_object_get_string(json_object_array_get_idx(want, i));
+			size_t k;
+
+			held = false;
+			for (k = 0; k < m && !held; k++)
+				held = !strcmp(w, json_object_get_string(json_object_array_get_idx(now, k)));
+		}
+	}
+	json_object_put(srv);
+	return held;
+}
+
+/*
+ * The network mode the operator chose for a modem under ModemManager, kept where OpenWrt's proto modemmanager reads it
+ * (r34.1; the owner, 2026-12-01: «делай а с подстраховкой б»): config device / option allowedmode and preferredmode,
+ * then the interface written again from them (netcfg.c, mm_modes_options), as «Применить» does. The proto writes it at
+ * every connect from then on. «any» or every mode removes them.
+ */
+static void modes_words(json_object *allowed, char *out, size_t size)
+{
+	static const char *const order[] = { "2g", "3g", "4g", "5g" };
+	bool has[4] = { false }, any = false;
+	size_t i, k, n = json_object_is_type(allowed, json_type_array) ? json_object_array_length(allowed) : 0;
+	int used = 0;
+
+	/* each technology once, whatever the request repeats; a non-string is no technology (the r36 audit: «4g» sent many
+	 * times walked the offset past the buffer) */
+	for (i = 0; i < n; i++) {
+		const char *w = json_object_get_string(json_object_array_get_idx(allowed, i));
+
+		if (!w)
+			continue;
+		any = any || !strcmp(w, "any");
+		for (k = 0; k < 4; k++)
+			has[k] = has[k] || !strcmp(w, order[k]);
+	}
+	out[0] = '\0';
+	if (any || (has[0] && has[1] && has[2] && has[3]))
+		return;
+	for (k = 0; k < 4; k++) {
+		int r;
+
+		if (!has[k])
+			continue;
+		r = snprintf(out + used, size - (size_t)used, "%s%s", used ? "|" : "", order[k]);
+		if (r < 0 || (size_t)r >= size - (size_t)used) {
+			out[0] = '\0';	/* never a cut list */
+			return;
+		}
+		used += r;
+	}
+}
+
+static bool under_mm_proto(json_object *rec)
+{
+	json_object *srv = served(rec);
+	const char *p = jstr(json_object_object_get(srv, "session"), "proto");
+	bool yes = p && !strcmp(p, "modemmanager");
+
+	json_object_put(srv);
+	return yes;
+}
+
+/* true when written and applied (or nothing to do); false: try again at the next tick */
+static bool radio_persist(const char *id, json_object *modes)
+{
+	static const char *const keys[] = { "allowedmode", "preferredmode" };
+	json_object *rec = mm_registry_find(&registry, id), *r;
+	const char *values[2], *pref = jstr(modes, "preferred"), *st;
+	char words[24];
+	bool done;
+
+	if (!rec || !modes || frozen(id) || !under_mm_proto(rec))
+		return true;
+	modes_words(json_object_object_get(modes, "allowed"), words, sizeof(words));
+	values[0] = words[0] ? words : NULL;
+	values[1] = words[0] && strchr(words, '|') && pref && strcmp(pref, "none") && strstr(words, pref) ? pref : NULL;
+	if (!device_options_set(id, keys, values, 2))
+		return false;
+	r = config_apply_device(id);
+	st = jstr(r, "status") ? jstr(r, "status") : "";
+	done = strcmp(st, "busy");
+	/* kept only when the transaction wrote it or found it there; any other status is said as such, not as kept (the r36
+	 * audit); the safety net (b) still gives the mode to the modem each session */
+	if (!strcmp(st, "committed") || !strcmp(st, "unchanged"))
+		ULOG_INFO("radio %s: the network mode %s kept in the interface's settings (%s)\n", id, words[0] ? words : "any", st);
+	else if (done)
+		ULOG_WARN("radio %s: the network mode %s not written into the interface (%s)\n", id, words[0] ? words : "any",
+			  *st ? st : "?");
+	json_object_put(r);
+	return done;
+}
+
+/* the operator's settings of a device (config device), or NULL */
+static json_object *stored_settings(const char *id)
+{
+	json_object *img = medvemodem_uci();
+
+	if (!img)
+		return NULL;
+	json_object_object_foreach(img, sec, s) {
+		(void)sec;
+		if (jstr(s, ".type") && !strcmp(jstr(s, ".type"), "device") && jstr(s, "id") && !strcmp(jstr(s, "id"), id))
+			return s;
+	}
+	return NULL;
+}
+
+/*
+ * (b) the safety net: a connected modem under proto modemmanager whose modes are not the stored ones (its interface not
+ * written again yet, a reload not made, someone else's write) gets them through ModemManager once per session, said in
+ * the journal. Not while a change of its runs.
+ */
+static json_object *reapplied;	/* device_id -> the session's since it was done for */
+static json_object *reapply_tries;	/* device_id -> {since, n}: writes that could not start this session */
+
+static void radio_safety_net(void)
+{
+	if (!registry.devices)
+		return;
+	json_object_object_foreach(registry.devices, id, rec) {
+		json_object *ss = stored_settings(id);
+		const char *want = jstr(ss, "allowedmode"), *wpref = jstr(ss, "preferredmode"), *st;
+		json_object *t = radio_txn_of(id), *srv, *sess, *rs, *now, *steps, *step;
+		char words[24], line[64], pref[48];
+		long long since;
+
+		if (!want || !*want || !json_object_get_boolean(json_object_object_get(rec, "present")) || frozen(id) ||
+		    rec_busy(id) || at_running(id, AT_RADIO))
+			continue;
+		st = jstr(t, "state");
+		if (st && (!strcmp(st, "applying") || !strcmp(st, "waiting") || !strcmp(st, "rolling_back")))
+			continue;
+		srv = served(rec);
+		sess = json_object_object_get(srv, "session");
+		rs = json_object_object_get(srv, "radio_settings");
+		now = json_object_object_get(json_object_object_get(rs, "modes"), "allowed");
+		since = json_object_get_int64(json_object_object_get(sess, "since"));
+		modes_words(now, words, sizeof(words));
+		if (!jstr(sess, "proto") || strcmp(jstr(sess, "proto"), "modemmanager") || !jstr(sess, "state") ||
+		    strcmp(jstr(sess, "state"), "connected") || !json_object_is_type(now, json_type_array) || !strcmp(words, want) ||
+		    !jstr(rs, "via") || strcmp(jstr(rs, "via"), "modemmanager") ||
+		    (reapplied && json_object_get_int64(json_object_object_get(reapplied, id)) == since)) {
+			json_object_put(srv);
+			continue;
+		}
+		snprintf(line, sizeof(line), "--set-allowed-modes=%s", want);
+		snprintf(pref, sizeof(pref), "--set-preferred-mode=%s",
+			 strchr(want, '|') && wpref && strstr(want, wpref) && strlen(wpref) == 2 ? wpref : "none");
+		steps = json_object_new_array();
+		step = json_object_new_array();
+		json_object_array_add(step, json_object_new_string(line));
+		json_object_array_add(step, json_object_new_string(pref));
+		json_object_array_add(steps, step);
+		ULOG_WARN("radio %s: modes %s, not the stored %s: written again through ModemManager\n", id, words[0] ? words : "any", want);
+		/* once a session when it started; a write that could not start is asked again on a later tick (the r36 audit) */
+		{
+			json_object *k = reapply_tries ? json_object_object_get(reapply_tries, id) : NULL, *x;
+			int tries = json_object_get_int64(json_object_object_get(k, "since")) == since ?
+				    json_object_get_int(json_object_object_get(k, "n")) + 1 : 1;
+
+			if (radio_run(NULL, NULL, rec, srv, "modemmanager", jstr(rs, "dialect"), steps, "reapply") == 0 || tries >= 3) {
+				if (!reapplied)
+					reapplied = json_object_new_object();
+				json_object_object_add(reapplied, id, json_object_new_int64(since));
+			} else {
+				if (!reapply_tries)
+					reapply_tries = json_object_new_object();
+				x = json_object_new_object();
+				json_object_object_add(x, "since", json_object_new_int64(since));
+				json_object_object_add(x, "n", json_object_new_int(tries));
+				json_object_object_add(reapply_tries, id, x);
+			}
+		}
+		json_object_put(steps);
+		json_object_put(srv);
+	}
+}
+
+/*
+ * A modem on the engine's own AT port that forgets its settings at a restart (the FM350's band mask, a colleague's
+ * finding; an RM520N's mode_pref) keeps them in its settings (r34.1): config device / option radio_modes («3g|4g») and
+ * radio_bands («eutran-3 eutran-7»), the ones a change asked; «any» removes them. Each attachment the engine reads the
+ * modem once it is connected and writes them again where they differ, said in the journal.
+ */
+static void radio_keep_at(const char *id, json_object *asked)
+{
+	static const char *const keys[] = { "radio_modes", "radio_bands" };
+	json_object *m = json_object_object_get(json_object_object_get(asked, "modes"), "allowed"), *b = json_object_object_get(asked, "bands");
+	char modes[32] = "", bands[400] = "";
+	const char *values[2] = { NULL, NULL };
+	size_t i, used = 0;
+	int n = 0;
+
+	if (m) {
+		modes_words(m, modes, sizeof(modes));
+		values[0] = modes[0] ? modes : NULL;
+		n = 1;
+	}
+	if (b) {
+		for (i = 0; json_object_is_type(b, json_type_array) && i < json_object_array_length(b) && used + 24 < sizeof(bands); i++)
+			used += (size_t)snprintf(bands + used, sizeof(bands) - used, "%s%s", used ? " " : "",
+						 json_object_get_string(json_object_array_get_idx(b, i)));
+		values[1] = bands[0] ? bands : NULL;	/* «any»: the modem's own set, nothing kept */
+		if (!m) {
+			/* only the bands asked: the modes stay as they are kept */
+			const char *k[1] = { keys[1] };
+
+			device_options_set(id, k, &values[1], 1);
+			return;
+		}
+		n = 2;
+	}
+	if (n)
+		device_options_set(id, keys, values, n);
+}
+
+static json_object *kept_at_done;	/* device_id -> the attachment's generation it was checked for */
+static json_object *kept_at_tries;	/* device_id -> {gen, n}: writes that could not start for that attachment */
+
+static bool same_words(json_object *list, const char *words, const char *sep)
+{
+	size_t i, n = 0;
+	char copy[400], *save = NULL, *w;
+
+	snprintf(copy, sizeof(copy), "%s", words);
+	for (w = strtok_r(copy, sep, &save); w; w = strtok_r(NULL, sep, &save)) {
+		bool found = false;
+
+		n++;
+		for (i = 0; json_object_is_type(list, json_type_array) && i < json_object_array_length(list) && !found; i++)
+			found = !strcmp(w, json_object_get_string(json_object_array_get_idx(list, i)));
+		if (!found)
+			return false;
+	}
+	return json_object_is_type(list, json_type_array) && json_object_array_length(list) == n;
+}
+
+static void radio_keep_at_tick(void)
+{
+	if (!registry.devices)
+		return;
+	json_object_object_foreach(registry.devices, id, rec) {
+		json_object *ss = stored_settings(id), *srv, *rs, *cached, *want, *plan, *x;
+		const char *wm = jstr(ss, "radio_modes"), *wb = jstr(ss, "radio_bands"), *st, *node, *no = NULL;
+		long long gen = json_object_get_int64(json_object_object_get(rec, "generation"));
+		char why[160], line[300];
+
+		if ((!wm && !wb) || !json_object_get_boolean(json_object_object_get(rec, "present")) || frozen(id) || rec_busy(id) ||
+		    at_running(id, AT_RADIO) || (kept_at_done && json_object_object_get(kept_at_done, id) &&
+						 json_object_get_int64(json_object_object_get(kept_at_done, id)) == gen))
+			continue;
+		st = jstr(radio_txn_of(id), "state");
+		if (st && (!strcmp(st, "applying") || !strcmp(st, "waiting") || !strcmp(st, "rolling_back")))
+			continue;
+		srv = served(rec);
+		rs = json_object_object_get(srv, "radio_settings");
+		/* «none» before this attachment's first reading, «at» after it */
+		if (!jstr(rs, "via") || (strcmp(jstr(rs, "via"), "at") && strcmp(jstr(rs, "via"), "none")) || !jstr(rs, "dialect") ||
+		    strcmp(jstr(json_object_object_get(srv, "session"), "state") ? jstr(json_object_object_get(srv, "session"), "state") : "", "connected") ||
+		    !(node = engine_at_port(srv, &no))) {
+			json_object_put(srv);
+			continue;
+		}
+		cached = json_object_object_get(radio_cache, id);
+		if (!cached || json_object_get_int64(json_object_object_get(cached, "generation")) != gen) {
+			/* this attachment's reading first */
+			const char *const *list = mm_radio_commands(jstr(rs, "dialect"));
+			json_object *cmds = json_object_new_array();
+
+			for (; list && *list; list++)
+				json_object_array_add(cmds, json_object_new_string(*list));
+			x = json_object_new_object();
+			json_object_object_add(x, "dialect", json_object_new_string(jstr(rs, "dialect")));
+			if (json_object_array_length(cmds))
+				at_begin(NULL, NULL, rec, AT_RADIO, node, cmds, NULL, MM_AT_RADIO_MS, x);
+			else {
+				json_object_put(cmds);
+				json_object_put(x);
+			}
+			json_object_put(srv);
+			continue;
+		}
+		if (!kept_at_done)
+			kept_at_done = json_object_new_object();
+		json_object_object_add(kept_at_done, id, json_object_new_int64(gen));
+		want = json_object_new_object();
+		if (wm && !same_words(json_object_object_get(json_object_object_get(rs, "modes"), "allowed"), wm, "|")) {
+			json_object *m = json_object_new_object(), *a = json_object_new_array();
+			char copy[32], *save = NULL, *w;
+
+			snprintf(copy, sizeof(copy), "%s", wm);
+			for (w = strtok_r(copy, "|", &save); w; w = strtok_r(NULL, "|", &save))
+				json_object_array_add(a, json_object_new_string(w));
+			json_object_object_add(m, "allowed", a);
+			json_object_object_add(want, "modes", m);
+		}
+		if (wb && !same_words(json_object_object_get(rs, "bands"), wb, " ")) {
+			json_object *a = json_object_new_array();
+			char copy[400], *save = NULL, *w;
+
+			snprintf(copy, sizeof(copy), "%s", wb);
+			for (w = strtok_r(copy, " ", &save); w; w = strtok_r(NULL, " ", &save))
+				json_object_array_add(a, json_object_new_string(w));
+			json_object_object_add(want, "bands", a);
+		}
+		if (json_object_object_length(want) && (plan = mm_radio_plan("at", jstr(rs, "dialect"), rs, want, why, sizeof(why)))) {
+			snprintf(line, sizeof(line), "the kept settings written again after the modem lost them%s%s",
+				 wb ? ": bands " : "", wb ? wb : "");
+			ULOG_WARN("radio %s: %s\n", id, line);
+			mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "radio-change", "the kept settings written again");
+			history_dirty = true;
+			/* not started (the port held a moment by another job): asked again on a later tick, three times at most for
+			 * this attachment (the r36 audit: one refusal ended it for the whole session) */
+			if (radio_run(NULL, NULL, rec, srv, "at", jstr(rs, "dialect"), json_object_object_get(plan, "steps"), "reapply") != 0) {
+				json_object *k = kept_at_tries ? json_object_object_get(kept_at_tries, id) : NULL, *n;
+				int tries = json_object_get_int64(json_object_object_get(k, "gen")) == gen ?
+					    json_object_get_int(json_object_object_get(k, "n")) + 1 : 1;
+
+				if (!kept_at_tries)
+					kept_at_tries = json_object_new_object();
+				n = json_object_new_object();
+				json_object_object_add(n, "gen", json_object_new_int64(gen));
+				json_object_object_add(n, "n", json_object_new_int(tries));
+				json_object_object_add(kept_at_tries, id, n);
+				if (tries < 3)
+					json_object_object_del(kept_at_done, id);
+			} else if (kept_at_tries) {
+				json_object_object_del(kept_at_tries, id);
+			}
+			json_object_put(plan);
+		}
+		json_object_put(want);
+		json_object_put(srv);
+	}
 }
 
 /* the uplink tick: a waiting change is kept once its modem answers again, rolled back when the time is up */
@@ -685,8 +1135,15 @@ void radio_mgr_tick(void)
 	long long now = now_mono_ms();
 
 	radio_guard_tick();
+	radio_safety_net();
+	radio_keep_at_tick();
 	if (!radio_txn)
 		return;
+	/* a stored mode the interface did not take yet (another transaction ran) */
+	json_object_object_foreach(radio_txn, pid, pt)
+		if (json_object_get_boolean(json_object_object_get(pt, "persist_pending")) &&
+		    radio_persist(pid, json_object_object_get(pt, "persist_modes")))
+			json_object_object_del(pt, "persist_pending");
 	radio_forget_done(false);
 	json_object_object_foreach(radio_txn, id, t) {
 		const char *state = jstr(t, "state");
@@ -703,6 +1160,14 @@ void radio_mgr_tick(void)
 		if (now - applied >= RADIO_SETTLE_MS && r && jstr(r, "level") && !json_object_object_get(r, "pending") &&
 		    (!strcmp(jstr(r, "level"), "ok") || !strcmp(jstr(r, "level"), "limited")) &&
 		    json_object_get_int64(json_object_object_get(r, "mono")) > applied + RADIO_SETTLE_MS / 2) {
+			if (!radio_modes_held(id, t)) {
+				/* nothing to roll back: what the modem has is what its protocol set */
+				radio_txn_set(t, "not_held", "the interface's protocol set the network mode again when it reconnected");
+				mm_history_add(&history, id, (long long)time(NULL), now, "radio-change", "not held: reset on reconnect");
+				ULOG_WARN("radio %s: the modes written are not the modem's after its reconnect\n", id);
+				broadcast("medvemodem.radio", t);
+				continue;
+			}
 			radio_txn_set(t, "kept", NULL);
 			radio_settled(id, t);
 			mm_history_add(&history, id, (long long)time(NULL), now, "radio-kept", "the connection came back");
@@ -939,7 +1404,7 @@ int m_radio_confirm(struct ubus_context *ctx, struct ubus_object *obj,
 	action = blobmsg_get_string(tb[RCONF_ACTION]);
 	t = radio_txn_of(id);
 	state = t ? jstr(t, "state") : NULL;
-	if (!state || (strcmp(state, "waiting") && strcmp(state, "applied") && strcmp(state, "kept")))
+	if (!state || (strcmp(state, "waiting") && strcmp(state, "applied") && strcmp(state, "kept") && strcmp(state, "not_held")))
 		return at_refuse(ctx, req, id, "no change to keep or take back", NULL);
 	if (!strcmp(action, "keep")) {
 		if (strcmp(state, "kept")) {

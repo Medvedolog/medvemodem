@@ -52,6 +52,9 @@ static struct esim_job {
 	json_object *probe, *target;
 } esim_jobs[MM_ESIM_JOBS];
 
+static bool esim_take(const char *id);
+static bool esim_held(const char *id);
+
 /*
  * The tty that reached the eUICC, per device and attachment generation: a probe
  * costs seconds, and the port is renumbered only by a re-attachment.
@@ -394,9 +397,10 @@ static void esim_conclude(struct esim_job *j, json_object *r)
 		json_object *eu = json_object_new_object(), *data = json_object_object_get(r, "data");
 		bool ok = json_object_get_boolean(json_object_object_get(r, "ok"));
 		bool absent = !ok && !strcmp(jstr(r, "error"), "euicc_absent");
+		bool unreachable = !ok && !strcmp(jstr(r, "error"), "euicc_unreachable");
 
-		o = esim_reply(j, ok || absent ? NULL : jstr(r, "error"), jstr(r, "detail"));
-		json_object_object_add(eu, "state", json_object_new_string(ok ? "present" : absent ? "absent" : "unknown"));
+		o = esim_reply(j, ok || absent || unreachable ? NULL : jstr(r, "error"), jstr(r, "detail"));
+		json_object_object_add(eu, "state", json_object_new_string(ok ? "present" : absent ? "absent" : unreachable ? "unreachable" : "unknown"));
 		if (ok && jstr(data, "eidValue"))
 			json_object_object_add(eu, "eid", json_object_new_string(jstr(data, "eidValue")));
 		json_object_object_add(o, "euicc", eu);
@@ -529,8 +533,13 @@ static bool esim_port_found(struct esim_job *j, int status)
 	if (hit < 0) {
 		json_object_put(r);
 		/* a port that refused CCHO handles SIM commands and has no ISD-R; silence proves nothing */
-		esim_conclude(j, refused ? esim_failure("euicc_absent", "no AT port opened a logical channel to the ISD-R")
-					 : esim_failure("transport_unavailable", "no AT port of this modem answered AT+CCHO"));
+		/* a control port someone else holds is the way not tried: a refused CCHO then proves nothing (r34.1) */
+		if (refused && json_object_get_boolean(json_object_object_get(j->target, "takeover_possible")))
+			esim_conclude(j, esim_failure("euicc_unreachable", "ModemManager holds the control port, the way to this modem's "
+							  "eUICC; its AT ports open no channel to it"));
+		else
+			esim_conclude(j, refused ? esim_failure("euicc_absent", "no AT port opened a logical channel to the ISD-R")
+						 : esim_failure("transport_unavailable", "no AT port of this modem answered AT+CCHO"));
 		return false;
 	}
 	esim_port_remember(j->device_id, j->generation, j->port_node[hit], jstr(r, "format"));
@@ -584,6 +593,10 @@ static void esim_exited(struct uloop_process *p, int ret)
 			char detail[160];
 			const char *why;
 
+			if (esim_held(j->device_id)) {
+				json_object_object_add(srv, "esim_hold", json_object_new_boolean(1));
+				esim_take(j->device_id);	/* each use keeps the hold */
+			}
 			j->target = mm_esim_target(srv, j->probe, settings);
 			json_object_put(srv);
 			json_object_put(settings);
@@ -626,12 +639,78 @@ static void esim_exited(struct uloop_process *p, int ret)
 	esim_conclude(j, r);
 }
 
-enum { ES_ID, ES_ACTION, ES_ICCID, __ES_MAX };
+enum { ES_ID, ES_ACTION, ES_ICCID, ES_TAKEOVER, __ES_MAX };
 const struct blobmsg_policy esim_policy[__ES_MAX] = {
 	[ES_ID] = { .name = "id", .type = BLOBMSG_TYPE_STRING },
 	[ES_ACTION] = { .name = "action", .type = BLOBMSG_TYPE_STRING },
 	[ES_ICCID] = { .name = "iccid", .type = BLOBMSG_TYPE_STRING },
+	[ES_TAKEOVER] = { .name = "takeover", .type = BLOBMSG_TYPE_BOOL },
 };
+
+/*
+ * r34.1: the eSIM of a modem ModemManager holds over QMI (the owner's T99 and DW5821e, 2026-12-01: only the AT ports were
+ * tried, they refuse CCHO, and the page said «no eSIM chip»). With the operator's consent (takeover) ModemManager lets go
+ * of the modem (its inhibition, as for a frozen or native one), the eUICC is reached over the free control port, and
+ * ModemManager gets it back after ESIM_HOLD_MS without an eSIM request, or when the engine stops. Its connection is down
+ * meanwhile; a frozen modem is never taken.
+ */
+#ifndef ESIM_HOLD_MS
+#define ESIM_HOLD_MS 90000
+#endif
+static json_object *esim_until;	/* device_id -> monotonic ms its hold ends */
+static struct uloop_timeout esim_hold_timer;
+
+static void esim_hold_fired(struct uloop_timeout *t)
+{
+	long long now = now_mono_ms();
+	bool left = false;
+
+	if (esim_until) {
+		json_object_object_foreach(esim_until, id, v) {
+			bool working = false;
+			int k;
+
+			/* the hold ends ESIM_HOLD_MS after the last request, and never under a running operation (the r36 audit) */
+			for (k = 0; k < MM_ESIM_JOBS; k++)
+				working = working || (esim_jobs[k].active && !strcmp(esim_jobs[k].device_id, id));
+			if ((now < json_object_get_int64(v) || working) && !frozen(id)) {
+				if (working)
+					json_object_object_add(esim_until, id, json_object_new_int64(now + ESIM_HOLD_MS));
+				left = true;
+				continue;
+			}
+			esim_hold(id, false);
+			mm_history_add(&history, id, (long long)time(NULL), now, "esim-takeover", "ModemManager has the modem again");
+			history_dirty = true;
+			ULOG_INFO("esim %s: ModemManager has the modem again\n", id);
+			json_object_object_del(esim_until, id);
+		}
+	}
+	if (left)
+		uloop_timeout_set(t, 5000);
+}
+
+/* the hold asked, or kept another ESIM_HOLD_MS; true when ModemManager has let go already */
+static bool esim_take(const char *id)
+{
+	if (!esim_until)
+		esim_until = json_object_new_object();
+	if (!json_object_object_get(esim_until, id)) {
+		esim_hold(id, true);
+		mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "esim-takeover", "ModemManager let go of the modem for its eSIM");
+		history_dirty = true;
+		ULOG_INFO("esim %s: ModemManager lets go of the modem for its eSIM\n", id);
+	}
+	json_object_object_add(esim_until, id, json_object_new_int64(now_mono_ms() + ESIM_HOLD_MS));
+	esim_hold_timer.cb = esim_hold_fired;
+	uloop_timeout_set(&esim_hold_timer, 5000);
+	return mm_kept_off(id);
+}
+
+static bool esim_held(const char *id)
+{
+	return esim_until && json_object_object_get(esim_until, id) && mm_kept_off(id);
+}
 
 /* an ICCID as the eUICC lists it: 18-20 digits, a trailing F of the padding allowed */
 static bool esim_iccid_ok(const char *s)
@@ -685,6 +764,7 @@ static int esim_begin(struct ubus_context *ctx, struct ubus_request_data *req, s
 		json_object_object_add(o, "error", json_object_new_string("operation_busy"));
 		goto reply;
 	}
+	/* every refusal before the takeover: a busy answer never leaves ModemManager let go of the modem (the r36 audit) */
 	if (bringup_busy(id)) {
 		json_object_object_add(o, "error", json_object_new_string("owner_busy"));
 		json_object_object_add(o, "detail", json_object_new_string("a bring-up or release of this modem is running"));
@@ -696,6 +776,11 @@ static int esim_begin(struct ubus_context *ctx, struct ubus_request_data *req, s
 	if (!j) {
 		json_object_object_add(o, "error", json_object_new_string("operation_busy"));
 		json_object_object_add(o, "detail", json_object_new_string("too many eSIM operations are running"));
+		goto reply;
+	}
+	if (tb[ES_TAKEOVER] && blobmsg_get_bool(tb[ES_TAKEOVER]) && !esim_take(id)) {
+		json_object_object_add(o, "error", json_object_new_string("taking_over"));
+		json_object_object_add(o, "detail", json_object_new_string("ModemManager is letting go of the modem; ask again in a few seconds"));
 		goto reply;
 	}
 	memset(j, 0, sizeof(*j));
@@ -758,6 +843,9 @@ void esim_mgr_start(void)
 
 void esim_mgr_stop(void)
 {
+	uloop_timeout_cancel(&esim_hold_timer);
+	json_object_put(esim_until);	/* the inhibitions end with the engine */
+	esim_until = NULL;
 	for (int k = 0; k < MM_ESIM_JOBS; k++)
 		if (esim_jobs[k].active) {
 			if (esim_jobs[k].proc.pid > 0)

@@ -5,7 +5,8 @@
 # prints one JSON object:
 #   {"packages": [{"id", "files": [...], "running": bool, "cron": bool}],
 #    "holders":  [{"pid", "comm", "node"}],      a process other than ours holding a modem node open
-#    "scripts":  [{"path", "words": [...]}]}      a hotplug, init or cron script of the operator's that touches modems
+#    "scripts":  [{"path", "words": [...]}],      a hotplug, init or cron script of the operator's that touches modems
+#    "ttl":      [{"source", "device", "ttl"}]}   a TTL rule not MedveModem's: a file's path or "nft table <family> <name>"
 # The packages are known by their own files (2026-10-28): luci-app-5gmodem,
 # the USB re-init helpers (fix-usb-reinit, fix-modem-reinit), modeminfo, smstools3, sms-tool and luci-app-sms-tool-js (its call log
 # daemon keeps the AT port open), 3ginfo and 3ginfo-lite, modemband, luci-app-modemdata, luci-app-lite-watchdog,
@@ -163,6 +164,9 @@ WORDS='modem authorized usb_modeswitch usbmode qmicli uqmi mbimcli umbim ttyUSB 
 
 esc() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g' | cut -c1-120; }
 crontab_text() { cat "$ROOT"/etc/crontabs/* 2>/dev/null; }
+# the lists in a private directory of this run (the r36 audit: names from the PID in a shared /tmp), gone at the end
+W=$(mktemp -d "${TMPDIR:-/tmp}/neighbours.XXXXXX") || exit 1
+trap 'rm -rf "$W"' EXIT
 ours_file() {
 	case "$1" in
 	*medvemodem*|*modemmanager*|*usb_mode_switch*|*usbmode*|*qmodem*|*20-modem-usb|*20-modem-net) return 0 ;;
@@ -197,7 +201,7 @@ echo "$KNOWN" | while IFS='|' read -r id files inits procs cron; do
 	s=
 	for f in $found; do printf '%s"%s"' "$s" "$(esc "$f")"; s=,; done
 	printf '],"running":%s,"cron":%s}\n' "$run" "$cr"
-done > "${TMPDIR:-/tmp}/neighbours.$$.pk"
+done > "$W/pk"
 
 # the holders: every process's open files, a modem node not of ours
 for fd in "$PROC"/[0-9]*/fd/*; do
@@ -207,7 +211,7 @@ for fd in "$PROC"/[0-9]*/fd/*; do
 	comm=$(cat "$PROC/$pid/comm" 2>/dev/null)
 	case " $OURS " in *" $comm "*) continue ;; esac
 	printf '%s %s %s\n' "$pid" "$comm" "$n"
-done | sort -u | head -32 > "${TMPDIR:-/tmp}/neighbours.$$.ho"
+done | sort -u | head -32 > "$W/ho"
 
 # the operator's scripts: hotplug, rc.local, cron lines that touch modems, not of a package above or ours
 known_files=$(echo "$KNOWN" | cut -d'|' -f2)
@@ -230,21 +234,69 @@ for f in "$ROOT"/etc/hotplug.d/usb/* "$ROOT"/etc/hotplug.d/net/* "$ROOT"/etc/hot
 	# driver helper sprdwl-delay says it): another of the words is wanted too; a USB hotplug script naming one stays
 	case "$p" in /etc/hotplug.d/usb/*|/etc/hotplug.d/tty/*|/etc/hotplug.d/usbmisc/*) ;; *) [ "$w" = " modem" ] && continue ;; esac
 	[ -n "$w" ] && printf '%s|%s\n' "$p" "$w"
-done > "${TMPDIR:-/tmp}/neighbours.$$.sc"
+done > "$W/sc"
 crontab_text | grep -v '^[[:space:]]*#' | grep -v medvemodem | while read -r line; do
 	w=
 	for x in $WORDS; do case "$line" in *"$x"*) w="$w $x" ;; esac; done
 	[ -n "$w" ] && printf 'cron|%s\n' "$w"
-done | sort -u >> "${TMPDIR:-/tmp}/neighbours.$$.sc"
+done | sort -u >> "$W/sc"
+
+# a TTL rule of the operator's, not ours (the owner, 2026-12-02: a tester wrote /etc/nftables.d/99-ttl.nft by hand, not
+# seeing the modem's «Force TTL» box): in a file that sets it, or in a live nft table that is neither MedveModem's nor
+# fw4's (fw4 holds what /etc/nftables.d brought, found by its file). path|device|ttl, the device empty when not named
+ttl_lines() {	# file: device and value of each line that sets a TTL or hop limit
+	awk '/^[[:space:]]*#/ { next }
+	/ttl set|hoplimit set|--ttl-set|--hl-set/ {
+		v = ""
+		if (match($0, /(ttl set|hoplimit set|--ttl-set|--hl-set) [0-9]+/)) { v = substr($0, RSTART, RLENGTH); sub(/.* /, "", v); v = v + 0 }
+		n = devs($0)
+		if (!n) print "|" v
+		for (i = 1; i <= n; i++) print dv[i] "|" v
+	}
+	'"$DEVS_AWK" "$1" 2>/dev/null | sort -u
+}
+# the devices a rule names, into dv[1..n]: oifname/oif "x", == "x", a set { "x", "y" }, iptables -o x (the second r36 audit:
+# sets and == were not read). A value is a number (064 is 64, never a bad JSON number)
+DEVS_AWK='
+function devs(line,   s, n, k, parts, x) {
+	n = 0
+	if (match(line, /oif(name)?[[:space:]]*(==[[:space:]]*)?\{[^}]*\}/)) {
+		s = substr(line, RSTART, RLENGTH); sub(/^[^{]*\{/, "", s); sub(/\}.*/, "", s)
+		k = split(s, parts, ",")
+		for (x = 1; x <= k; x++) { gsub(/[" \t]/, "", parts[x]); if (parts[x] != "") dv[++n] = parts[x] }
+	} else if (match(line, /oif(name)?[[:space:]]*(==[[:space:]]*)?"?[A-Za-z0-9_.@-]+"?/)) {
+		s = substr(line, RSTART, RLENGTH); sub(/^oif(name)?[[:space:]]*(==[[:space:]]*)?/, "", s); gsub(/"/, "", s); dv[++n] = s
+	} else if (match(line, /-o [A-Za-z0-9_.@-]+/)) dv[++n] = substr(line, RSTART + 3, RLENGTH - 3)
+	return n
+}'
+
+for f in "$ROOT"/etc/nftables.d/*.nft "$ROOT"/etc/firewall.user "$ROOT"/etc/firewall.d/* "$ROOT"/etc/rc.local \
+	 "$ROOT"/etc/hotplug.d/iface/* "$ROOT"/etc/hotplug.d/net/*; do
+	[ -f "$f" ] || continue
+	p=${f#"$ROOT"}
+	ours_file "$p" && continue
+	ttl_lines "$f" | while IFS='|' read -r d v; do printf '%s|%s|%s\n' "$p" "$d" "$v"; done
+done > "$W/tt"
+${MEDVEMODEM_NFT:-nft} list ruleset 2>/dev/null | awk '
+	/^table / { t = $2 " " $3; skip = ($3 == "medvemodem_ttl" || $3 == "medvemodem_ttl_dev" || $3 == "fw4") }
+	skip { next }
+	/ttl set|hoplimit set/ {
+		v = ""
+		if (match($0, /(ttl|hoplimit) set [0-9]+/)) { v = substr($0, RSTART, RLENGTH); sub(/.* /, "", v); v = v + 0 }
+		n = devs($0)
+		if (!n) print "nft table " t "||" v
+		for (i = 1; i <= n; i++) print "nft table " t "|" dv[i] "|" v
+	}
+	'"$DEVS_AWK" | sort -u >> "$W/tt"
 
 printf '{"packages":['
 s=
-while read -r l; do printf '%s%s' "$s" "$l"; s=,; done < "${TMPDIR:-/tmp}/neighbours.$$.pk"
+while read -r l; do printf '%s%s' "$s" "$l"; s=,; done < "$W/pk"
 printf '],"holders":['
 s=
 while read -r pid comm node; do
 	printf '%s{"pid":%d,"comm":"%s","node":"%s"}' "$s" "$pid" "$(esc "$comm")" "$(esc "$node")"; s=,
-done < "${TMPDIR:-/tmp}/neighbours.$$.ho"
+done < "$W/ho"
 printf '],"scripts":['
 s=
 while IFS='|' read -r p w; do
@@ -252,6 +304,10 @@ while IFS='|' read -r p w; do
 	t=
 	for x in $w; do printf '%s"%s"' "$t" "$(esc "$x")"; t=,; done
 	printf ']}'; s=,
-done < "${TMPDIR:-/tmp}/neighbours.$$.sc"
+done < "$W/sc"
+printf '],"ttl":['
+s=
+while IFS='|' read -r p d v; do
+	printf '%s{"source":"%s","device":"%s","ttl":%s}' "$s" "$(esc "$p")" "$(esc "$d")" "${v:-null}"; s=,
+done < "$W/tt"
 printf ']}\n'
-rm -f "${TMPDIR:-/tmp}/neighbours.$$".*

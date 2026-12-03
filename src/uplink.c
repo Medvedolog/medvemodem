@@ -93,6 +93,10 @@ static json_object *bucket(json_object *state, const char *name, const char *key
 {
 	json_object *b = get(state, name);
 
+	/* a clock behind the kept period (a router before its NTP, no RTC) counts into it, never over it: the restored
+	 * month is not traded for an empty earlier one (the r36 audit). Keys are dates, YYYY-MM[-DD]. */
+	if (b && str(b, "key") && key && strcmp(str(b, "key"), key) > 0)
+		return b;
 	if (!b || !is(str(b, "key"), key)) {
 		b = json_object_new_object();
 		json_object_object_add(b, "key", json_object_new_string(key ? key : ""));
@@ -103,9 +107,20 @@ static json_object *bucket(json_object *state, const char *name, const char *key
 	return b;
 }
 
+/* a number set in place when the key holds one already: no allocation on the 5 s tick (musl's heap, 2026-12-02) */
+static void setn(json_object *o, const char *k, long long v)
+{
+	json_object *x = json_object_object_get(o, k);
+
+	if (json_object_is_type(x, json_type_int))
+		json_object_set_int64(x, v);
+	else
+		json_object_object_add(o, k, json_object_new_int64(v));
+}
+
 static void add(json_object *o, const char *key, long long v)
 {
-	json_object_object_add(o, key, json_object_new_int64(num(o, key) + v));
+	setn(o, key, num(o, key) + v);
 }
 
 void mm_traffic_sample(json_object *state, long long rx, long long tx, long long now_ms, bool restart,
@@ -120,13 +135,13 @@ void mm_traffic_sample(json_object *state, long long rx, long long tx, long long
 		dtx = tx >= num(last, "tx") ? tx - num(last, "tx") : tx;
 		dt = now_ms - num(last, "ms");
 		if (dt > 0) {
-			json_object_object_add(state, "rx_rate", json_object_new_int64(drx * 1000 / dt));
-			json_object_object_add(state, "tx_rate", json_object_new_int64(dtx * 1000 / dt));
+			setn(state, "rx_rate", drx * 1000 / dt);
+			setn(state, "tx_rate", dtx * 1000 / dt);
 		}
 	}
 	if (restart || !get(state, "rx_bytes")) {
-		json_object_object_add(state, "rx_bytes", json_object_new_int64(0));
-		json_object_object_add(state, "tx_bytes", json_object_new_int64(0));
+		setn(state, "rx_bytes", 0);
+		setn(state, "tx_bytes", 0);
 	} else {
 		add(state, "rx_bytes", drx);
 		add(state, "tx_bytes", dtx);
@@ -142,11 +157,13 @@ void mm_traffic_sample(json_object *state, long long rx, long long tx, long long
 	l = bucket(state, "month", month);
 	add(l, "rx_bytes", drx);
 	add(l, "tx_bytes", dtx);
-	l = json_object_new_object();
-	json_object_object_add(l, "rx", json_object_new_int64(rx));
-	json_object_object_add(l, "tx", json_object_new_int64(tx));
-	json_object_object_add(l, "ms", json_object_new_int64(now_ms));
-	json_object_object_add(state, "last", l);
+	if (!(l = get(state, "last"))) {
+		l = json_object_new_object();
+		json_object_object_add(state, "last", l);
+	}
+	setn(l, "rx", rx);
+	setn(l, "tx", tx);
+	setn(l, "ms", now_ms);
 }
 
 json_object *mm_traffic_view(json_object *state)

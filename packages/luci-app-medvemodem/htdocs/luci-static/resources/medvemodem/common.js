@@ -9,7 +9,7 @@
 
 /* the stylesheet carries the package version: LuCI versions its own scripts, not an app's
  * <link>, and a browser keeps an old dashboard.css after an upgrade (seen on the bench, 0.7.2) */
-var VERSION = '0.16.0-alpha1-r33';	/* = the engine's version */
+var VERSION = '0.16.0-alpha1-r38';	/* = the engine's version */
 
 /* a value as a list: the module has its own (a view's list is not in its scope; r26 broke the icon on this) */
 function list(v) { return Array.isArray(v) ? v : v == null || v === '' ? [] : [v]; }
@@ -488,6 +488,14 @@ var EVENTS = {
 	'hostfix-start': ['⚠ ' + _('Service ports being bound'), 'act'], 'hostfix-end': [_('Service ports bound'), ''],
 	'radio-change': ['⚠ ' + _('Network mode and bands changed'), 'act'], 'radio-kept': [_('The network mode change kept'), 'ok'],
 	'radio-rollback': ['⚠ ' + _('The previous network mode and bands restored'), 'warn'],
+	/* r34.1: a native MBIM interface on OpenWrt 25.12 left without the network's DNS (mgr_mbimdns.c) */
+	'mbim-dns': [_('The network\'s DNS servers added'), 'act'],
+	/* r34.1: the eSIM read with ModemManager letting go of the modem (mgr_esim.c) */
+	'esim-takeover': [_('eSIM: ModemManager and the modem'), 'act'],
+	/* R14: a modem held in its fastboot loader restarted by the service (mgr_fastboot.c) */
+	'fastboot-exit': ['⚠ ' + _('The modem was in its fastboot loader'), 'warn'],
+	/* a TTL rule of the operator's on the modem's device, beside MedveModem's own setting (mgr_neighbours.c) */
+	'ttl-foreign': ['⚠ ' + _('A TTL rule not from MedveModem'), 'warn'],
 	'radio-guard': ['⚠ ' + _('Cell lock guard'), 'warn'],
 	'band-guard': ['⚠ ' + _('Band lock guard'), 'warn'],
 	reregister: ['⚠ ' + _('Re-register in the network'), 'act'], 'band-change': [_('Band changed'), ''], 'cell-change': [_('Serving cell changed'), ''], 'ca-change': [_('Carrier aggregation changed'), ''],
@@ -495,6 +503,7 @@ var EVENTS = {
 	'quota-warn': [_('Traffic limit almost used up'), 'warn'], 'quota-exceeded': [_('Traffic limit used up'), 'warn'],
 	ifup: [_('Interface brought up again'), ''], 'settings-follow': [_('The name and settings followed the modem'), ''], 'usb-config': ['⚠ ' + _('USB configuration switched'), 'act'],
 	'fcc-unlock-on': ['⚠ ' + _('FCC unlock switched on'), 'act'], 'fcc-unlock-off': [_('FCC unlock switched off'), 'act'],
+	'fcc-native': [_('FCC unlock without ModemManager'), 'act'],
 	frozen: ['⚠ ' + _('Modem management paused by user'), 'act'], unfrozen: [_('Modem management resumed'), 'act'],
 	'qmodem-release': [_('Modem taken over from QModem per user setting'), 'act'], 'iface-repair': ['⚠ ' + _('Interface settings repaired'), 'act'],
 	config: ['⚠ ' + _('Network settings changed'), 'act'],
@@ -534,6 +543,20 @@ function eventWords(e) {
 		.replace(/: parked, another modem is in this port$/, ': ' + _('put aside, another modem is in this port'));
 	else if (e.kind === 'iface-repair') d = d.replace(/device path of this boot/, _('the path to the modem updated')).replace(/joined the wan zone/, _('added to the wan zone'));
 	else if (e.kind === 'session-up' || e.kind === 'session-down' || e.kind === 'session-failed') d = d ? _('interface %s').format(d) : '';
+	else if (e.kind === 'mbim-dns') d = d.replace(/^(\S+): (\d+) from the MBIM session(, netifd refused)?$/, function(m0, i, n, bad) {
+		return _('interface %s: %s from the modem\'s connection').format(i, n) + (bad ? ', ' + _('netifd did not accept them') : ''); })
+		.replace(/^(\S+): (\d+) from AT\+CGCONTRDP(, netifd refused)?$/, function(m0, i, n, bad) {
+		return _('interface %s: %s read from the modem over AT').format(i, n) + (bad ? ', ' + _('netifd did not accept them') : ''); })
+		.replace(/^(\S+): the modem reported no DNS servers$/, function(m0, i) { return _('interface %s: the modem reported no DNS servers').format(i); });
+	else if (e.kind === 'esim-takeover') d = d.replace(/^ModemManager let go of the modem for its eSIM$/, _('ModemManager let go of the modem to read its eSIM'))
+		.replace(/^ModemManager has the modem again$/, _('ModemManager has the modem again'));
+	else if (e.kind === 'ttl-foreign') d = d.replace(/^(.+) (\d+)$/, function(m0, src, v) { return _('%s, TTL %s').format(src, v); });
+	else if (e.kind === 'fcc-native') d = d.replace(/^sent$/, _('sent, the radio turned on')).replace(/^not taken$/, _('the modem did not take it'));
+	else if (e.kind === 'fastboot-exit') d = d.replace(/^back (\S+)$/, function(m0, v) { return _('restarted, the modem works again (%s)').format(v); })
+		.replace(/^sent$/, _('restart command sent')).replace(/^busy$/, _('another program holds it, left alone'))
+		.replace(/^no-answer$/, _('no answer to the restart command')).replace(/^refused$/, _('the restart command was refused'))
+		.replace(/^gave-up$/, _('did not leave it after 3 restarts: check the M.2 slot or adapter and the power'))
+		.replace(/^off$/, _('the automatic exit is off (fastboot_exit 0)'));
 	else if (e.kind === 'sms-received') d = d.replace(/^(\d+) new$/, function(m0, n) { return _('new: %s').format(n); });
 	else if (e.kind === 'quota-warn' || e.kind === 'quota-exceeded') d = d.replace(/^([\d.]+) of ([\d.]+) GB$/, function(m0, a, b) { return _('%s of %s GB').format(a, b); });
 	else if (e.kind === 'backend-return') d = d.replace(/^native interface down, ModemManager may take the modem$/, _('the direct QMI connection stopped, the modem handed to ModemManager'))

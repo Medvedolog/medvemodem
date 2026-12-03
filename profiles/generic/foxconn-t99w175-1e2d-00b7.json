@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "foxconn-t99w175-1e2d-00b7",
   "extends": "generic-qmi",
-  "description": "Foxconn T99W175 platform under VID 1e2d (sold as Cinterion/Thales MV31), QMI (RMNET) composition 1e2d:00b7 (AT+USBSWITCH=00B7 on documented firmware). The ID IS shared with the Compal RXM-G1 prototype in its debug composition (another modem manager 3.5.8 tells them apart by the model); the compal-rxm-g1-1e2d-00b7 profile takes that module by ModemManager's model and outscores this one, so this profile still needs no identity of its own (the MV31's ModemManager strings are not known to us). Interface numbers not known to us: no AT interface declared, ModemManager keeps its ttys, no driver binding. Reference only, no bench of ours: the modem zoo page foxconn-t99w175 (1e2d:00b3 MBIM, 1e2d:00b7 QMI/RMNET), a vendor router's modem table (T99W175, AT on the first tty)",
+  "description": "Foxconn T99W175 platform under VID 1e2d (sold as Cinterion/Thales MV31), QMI (RMNET) composition 1e2d:00b7 (AT+USBSWITCH=00B7 on documented firmware). The ID IS shared with the Compal RXM-G1 prototype in its debug composition (another modem manager 3.5.8 tells them apart by the model); the compal-rxm-g1-1e2d-00b7 profile takes that module by ModemManager's model and outscores this one, so this profile still needs no identity of its own (the MV31's ModemManager strings are not known to us). Interface numbers not known to us: no AT interface declared, ModemManager keeps its ttys, no driver binding. Reference only, no bench of ours: the modem zoo page foxconn-t99w175 (1e2d:00b3 MBIM, 1e2d:00b7 QMI/RMNET), a vendor router's modem table (T99W175, AT on the first tty). FCC unlock: ModemManager's Foxconn SDX55 script (data/dispatcher-fcc-unlock/105b, CC0): the v2 hash, then the plain authentication; offered on the operator's word, never by itself (the owner, 2026-12-02: «fcc unlock тоже для семейства»)",
   "match": {
     "bus": "usb",
     "vid": "1e2d",
@@ -18,7 +18,8 @@
     ],
     "allow_direct_at_when_mm_owned": false,
     "allow_dynamic_new_id": false,
-    "allow_usb_rebind": false
+    "allow_usb_rebind": false,
+    "fcc_unlock": "foxconn-qmi"
   },
   "hints": {
     "protocols": [
