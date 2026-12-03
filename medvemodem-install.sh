@@ -1,5 +1,5 @@
 #!/bin/sh
-# MedveModem SSH installer for OpenWrt 24.10 / 25.12.
+# MedveModem SSH installer for OpenWrt 24.10 / 25.12 / SNAPSHOT (25.12.6 APK fallback).
 # Interactive mode: sh /tmp/medvemodem-install.sh
 set -eu
 
@@ -19,6 +19,28 @@ INSTALL_LOCK=${MEDVEMODEM_INSTALL_LOCK:-/tmp/medvemodem/ssh-installer.lock}
 PM_LOCK=${MEDVEMODEM_PM_LOCK:-/tmp/medvemodem/package-operation.lock}
 INSTALL_HELD=0
 PM_HELD=0
+restore_services() {
+    [ "$SERVICES_STOPPED" = 1 ] || return 0
+    SERVICES_STOPPED=0
+    # Run QModem first, then its optional monitors; engine and bot last.
+    for service in qmodem_network qmodem_monitor qmodem_hc_sim qmodem_init medvemodemd medvemodem-bot; do
+        case " $SERVICE_RESTORE " in
+            *" $service "*) if [ -x "/etc/init.d/$service" ]; then
+                say "Restoring $service..."
+                /etc/init.d/"$service" start || say "WARNING: $service did not restart"
+            fi ;;
+        esac
+    done
+}
+installer_exit() {
+    code=$?
+    trap - EXIT
+    restore_services || :
+    if [ "$PM_HELD" = 1 ]; then release_lock "$PM_LOCK"; PM_HELD=0; fi
+    if [ "$INSTALL_HELD" = 1 ]; then release_lock "$INSTALL_LOCK"; INSTALL_HELD=0; fi
+    [ -z "$TMP" ] || rm -rf "$TMP"
+    exit "$code"
+}
 trap 'installer_exit' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -99,7 +121,7 @@ ARCH=${DISTRIB_ARCH:-}
 REL=${DISTRIB_RELEASE:-}
 case "$REL" in
     24.10.*) PM=opkg; EXT=ipk; SDK_RELEASE=24.10.8 ;;
-    25.12.*) PM=apk; EXT=apk; SDK_RELEASE=25.12.6 ;;
+    25.12.*|SNAPSHOT) PM=apk; EXT=apk; SDK_RELEASE=25.12.6 ;;
     *) fail "unsupported OpenWrt $REL" ;;
 esac
 case "$ARCH" in aarch64_cortex-a53|aarch64_generic|x86_64|mipsel_24kc) ;; *) fail "no release archive for $ARCH" ;; esac
@@ -434,28 +456,6 @@ wait_pids_gone() {
     sleep 1
     [ -z "$(service_pids "$family")" ] || fail "cannot clear old $family instances; refusing package upgrade"
 }
-restore_services() {
-    [ "$SERVICES_STOPPED" = 1 ] || return 0
-    SERVICES_STOPPED=0
-    # Run QModem first, then its optional monitors; engine and bot last.
-    for service in qmodem_network qmodem_monitor qmodem_hc_sim qmodem_init medvemodemd medvemodem-bot; do
-        case " $SERVICE_RESTORE " in
-            *" $service "*) if [ -x "/etc/init.d/$service" ]; then
-                say "Restoring $service..."
-                /etc/init.d/"$service" start || say "WARNING: $service did not restart"
-            fi ;;
-        esac
-    done
-}
-installer_exit() {
-    code=$?
-    trap - EXIT
-    restore_services || :
-    if [ "$PM_HELD" = 1 ]; then release_lock "$PM_LOCK"; PM_HELD=0; fi
-    if [ "$INSTALL_HELD" = 1 ]; then release_lock "$INSTALL_LOCK"; INSTALL_HELD=0; fi
-    [ -z "$TMP" ] || rm -rf "$TMP"
-    exit "$code"
-}
 collect_running_services() {
     SERVICE_RESTORE=
     for service in medvemodem-bot medvemodemd qmodem_monitor qmodem_hc_sim qmodem_init qmodem_network; do
@@ -504,7 +504,9 @@ install_flow() {
         fail 'MedveModem is not installed; use --install'
     fi
     say "OpenWrt $REL / $ARCH / $PM; available release archive built for $SDK_RELEASE"
-    if [ "$REL" != "$SDK_RELEASE" ]; then
+    if [ "$REL" = SNAPSHOT ]; then
+        say "WARNING: SNAPSHOT uses OpenWrt 25.12.6 APK packages; ABI compatibility is not guaranteed. Dependencies will be checked before installation."
+    elif [ "$REL" != "$SDK_RELEASE" ]; then
         say "WARNING: firmware and SDK patch versions differ; running dependency check first."
     fi
     take_package_lock
