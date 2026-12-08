@@ -1,0 +1,30 @@
+/* Demo-only controls: do not affect the LuCI theme or source styles. */
+.demo-shell { max-width: 1260px; margin: 14px auto 12px; padding: 0 16px; box-sizing: border-box; }
+.demo-card { background: var(--mm-card-bg, var(--background-color-high, #fff)); border: 1px solid var(--mm-border, #cbd5e1); border-radius: 12px;
+  padding: 12px 15px; color: var(--text-color-high, inherit); box-shadow: 0 2px 12px #0000000a; }
+.demo-top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+.demo-heading { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.demo-heading strong { font-size: 15px; }
+.demo-label { font-size: 11px; font-weight: 700; border: 1px solid #d5ab4d; border-radius: 5px; padding: 2px 6px; color: #966813; }
+.demo-actions, .demo-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.demo-card button, .demo-card select { border: 1px solid var(--mm-border, #cbd5e1); border-radius: 6px; padding: 6px 9px;
+  background: var(--mm-card-bg, #fff); color: inherit; max-width: 100%; font: inherit; font-size: 13px; }
+.demo-card button { cursor: pointer; }
+.demo-card button:hover { border-color: #668ec7; }
+.demo-main { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.demo-caption { color: var(--text-color-low, #64748b); font-size: 12px; margin: 5px 0 0; }
+.demo-status, .demo-probe { font-weight: 600; }
+.demo-status.is-ok, .demo-probe.is-ok { color: #25885a; }
+.demo-status.is-warn { color: #c18019; }
+.demo-status.is-bad, .demo-probe.is-bad { color: #c33f48; }
+.demo-bottom { margin-top: 11px; border-top: 1px solid var(--mm-border, #e2e8f0); padding-top: 10px; }
+.demo-bottom summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.demo-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 7px; margin: 10px 0; }
+.demo-link { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 12px; }
+.demo-link select { min-width: 110px; }
+.demo-probe { font-size: 12px; margin: 8px 0; }
+.demo-check { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; }
+.demo-log { font: 12px/1.5 inherit; margin: 5px 0 0; padding-left: 18px; }
+.demo-log li { margin-bottom: 3px; }
+@media (max-width: 650px) { .demo-shell { padding: 0 8px; } .demo-card { padding: 10px; } .demo-actions { width: 100%; }
+  .demo-actions select { flex: 1; min-width: 170px; } .demo-link { min-width: 0; } }
