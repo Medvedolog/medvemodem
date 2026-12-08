@@ -156,6 +156,48 @@ def check_locales(browser, width, language):
     page.close()
     print(f'PASS: Chromium {language}@{width}px, demo chrome/scenarios/SMS, theme, tabs')
 
+
+def check_podkop(browser, width):
+    """Drive the real LuCI whitelist card against the offline Podkop 0.8 helper."""
+    page = browser.new_page(viewport={'width': width, 'height': 850})
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.set_content(HTML.read_text(encoding='utf-8'), wait_until='load')
+    page.wait_for_selector('#view .mm-root', timeout=15000)
+    page.locator('.demo-bottom summary').click()
+    assert page.locator('#demo-servers select').count() == 5
+    page.select_option('#demo-scenario', 'whitelist_tunnel')
+    assert page.evaluate('PODKOP_DEMO.on') is True
+    assert 'WL Germany' in page.evaluate('PODKOP_DEMO.server')
+    page.select_option('#demo-direct-order', 'below')
+    assert page.evaluate('PODKOP_DEMO.whole_refused') == 'below'
+    page.locator('[data-p="whitelist"]').click()
+    page.wait_for_selector('#mm-wl-sec', timeout=15000)
+    assert page.locator('#mm-wl-mgr').input_value() == 'podkop'
+    assert page.locator('#mm-wl-sec').input_value() == 'main'
+    assert page.locator('#mm-wl-direct').input_value() == 'direct_ru'
+    assert page.locator('.mm-wl-server').count() == 5
+    assert page.locator('.mm-wl-raise').is_visible(), 'real LuCI raise button should appear for a misordered direct rule'
+    assert 'Demo Subscription' in page.locator('.mm-wl-list').inner_text()
+    page.locator('.mm-wl-raise').click(timeout=5000)
+    page.wait_for_function('PODKOP_DEMO.sections[0].id === "direct_ru"')
+    assert page.evaluate('PODKOP_DEMO.whole_refused') == ''
+    assert page.evaluate('PODKOP_DEMO.reloads') >= 2
+    page.locator('[data-p="dashboard"]').click()
+    if not page.locator('.demo-bottom').evaluate('(el) => el.open'):
+        page.locator('.demo-bottom summary').click()
+    page.select_option('#demo-server-0', 'down')
+    assert page.evaluate('PODKOP_DEMO.server') == 'sub_b: WL Finland 03'
+    page.select_option('#demo-server-2', 'down')
+    assert page.evaluate('PODKOP_DEMO.server') == 'sub_b: WL Backup 05'
+    page.select_option('#demo-server-4', 'down')
+    assert page.evaluate('PODKOP_DEMO.on') is False
+    assert page.evaluate('PODKOP_DEMO.added.length') == 0
+    assert not errors, f'Podkop UI JS errors @{width}: {errors[:6]}'
+    page.close()
+    print(f'PASS: Chromium {width}px, subscription pool, direct guard/raise, failover and release')
+
+
 def main():
     with sync_playwright() as pw:
         executable = os.environ.get('MM_CHROMIUM') or shutil.which('chromium') or shutil.which('chromium-browser')
@@ -164,6 +206,7 @@ def main():
         try:
             for width in (1280, 390):
                 check(browser, width)
+                check_podkop(browser, width)
                 for lang in ('ru', 'en'):
                     check_locales(browser, width, lang)
         finally:
