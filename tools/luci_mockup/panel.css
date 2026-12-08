@@ -28,3 +28,19 @@
 .demo-log li { margin-bottom: 3px; }
 @media (max-width: 650px) { .demo-shell { padding: 0 8px; } .demo-card { padding: 10px; } .demo-actions { width: 100%; }
   .demo-actions select { flex: 1; min-width: 170px; } .demo-link { min-width: 0; } }
+/* The live demo panel is outside #view, so position it beside Footstrap's sidebar too.
+ * These rules load after theme.css and must override .demo-shell's margin:auto. */
+.demo-card button, .demo-card select {
+  background: var(--background-color-high, #fff);
+  color: var(--text-color-high, #1f2328);
+  border-color: var(--border-color-medium, #d0d7de);
+}
+.demo-card button:hover, .demo-card select:focus-visible { border-color: var(--primary-color-medium, #0969da); }
+.demo-card button:focus-visible, .demo-card select:focus-visible { outline: 2px solid var(--primary-color-medium, #0969da); outline-offset: 2px; }
+.demo-card .demo-status.is-ok, .demo-card .demo-probe.is-ok { color: var(--success-color-high, #197c36); }
+.demo-card .demo-status.is-warn { color: var(--warn-color-high, #946300); }
+.demo-card .demo-status.is-bad, .demo-card .demo-probe.is-bad { color: var(--error-color-high, #cf222e); }
+@media (min-width: 980px) {
+  .demo-shell { margin-left: 224px; margin-right: 0; width: auto;
+    box-sizing: border-box; max-width: calc(100% - 224px); padding-inline: 24px; }
+}

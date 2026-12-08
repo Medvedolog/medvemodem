@@ -229,9 +229,24 @@ document.addEventListener('click', function(ev) {
   var m = /medvemodem\/(dashboard|settings|whitelist|modem)(?:#(.*))?$/.exec(href.replace(/^luci:/, ''));
   if (m) go(m[1], m[2] || null);
 });
+/* Footstrap palette, but explicit manual dark/light mode. LuCI's stylesheet also reads data-darkmode. */
+function demoApplyTheme(mode) {
+  mode = mode === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', mode);
+  document.documentElement.setAttribute('data-darkmode', mode === 'dark' ? 'true' : 'false');
+  document.documentElement.setAttribute('data-bs-theme', mode);
+  var button = document.querySelector('.fx-theme');
+  if (button) {
+    button.textContent = mode === 'dark' ? '☀ Светлая' : '☾ Тёмная';
+    button.setAttribute('aria-label', mode === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему');
+    button.setAttribute('aria-pressed', mode === 'dark' ? 'true' : 'false');
+  }
+  try { localStorage.setItem('medvemodem-demo-theme', mode); } catch (e) {}
+}
+demoApplyTheme(document.documentElement.getAttribute('data-theme'));
 document.querySelector('.fx-theme').addEventListener('click', function() {
-  var r = document.documentElement, dark = r.getAttribute('data-theme') === 'dark' || (!r.getAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches);
-  r.setAttribute('data-theme', dark ? 'light' : 'dark');
+  var mode = document.documentElement.getAttribute('data-theme');
+  demoApplyTheme(mode === 'dark' ? 'light' : 'dark');
 });
 go('dashboard');
 if (typeof demoPanelInit === 'function') demoPanelInit();

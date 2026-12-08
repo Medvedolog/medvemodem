@@ -84,10 +84,22 @@ def main():
     tr, plural = catalog()
     theme = (HERE / 'theme.css').read_text()
     page = f'''<!doctype html>
-<html lang="ru">
+<html lang="ru" data-layout="sidebar">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+/* Respect a saved selection before paint, with a safe fallback for local file:// pages. */
+(function() {{
+  var theme = '';
+  try {{ theme = localStorage.getItem('medvemodem-demo-theme') || ''; }} catch (e) {{}}
+  if (theme !== 'light' && theme !== 'dark')
+    theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.setAttribute('data-darkmode', theme === 'dark' ? 'true' : 'false');
+  document.documentElement.setAttribute('data-bs-theme', theme);
+}})();
+</script>
 <title>MedveModem LuCI {version}</title>
 <style>
 {theme}
@@ -106,11 +118,11 @@ def main():
 </head>
 <body>
 <header class="fx-bar"><div class="fx-bar-in">
-  <span class="fx-brand"><span class="fx-logo">◉</span>OpenWrt <span class="fx-host">medve-ax3000</span></span>
-  <nav class="fx-nav"><span>Статус</span><span>Система</span><span>Сеть</span><span class="on">Модем</span><span>Выйти</span></nav>
+  <span class="fx-brand"><span class="fx-logo">◉</span><span class="fx-brand-text">OpenWrt<small class="fx-host">medve-ax3000</small></span></span>
+  <nav class="fx-nav" aria-label="Разделы LuCI"><span>Статус</span><span>Система</span><span>Сеть</span><span class="on">Модем</span><span>Выйти</span></nav>
   <span class="fx-ver">luci-app-medvemodem {version}</span>
-  <button type="button" class="fx-theme mm-btn is-quiet">Светлая/тёмная</button>
-  <button type="button" class="fx-lang mm-btn is-quiet" onclick="location.search = MOCK_LANG === 'en' ? '' : '?lang=en'">RU / EN</button>
+  <button type="button" class="fx-theme" aria-label="Переключить тему" aria-pressed="false">Тема</button>
+  <button type="button" class="fx-lang" onclick="location.search = MOCK_LANG === 'en' ? '' : '?lang=en'">RU / EN</button>
 </div></header>
 <nav class="fx-sub"><div class="fx-sub-in"><span data-p="dashboard" class="on">Модемы</span><span data-p="settings">Настройки</span><span data-p="whitelist">Белые списки</span><span>Telegram-бот</span></div></nav>
 <section class="demo-shell" id="mm-demo" aria-label="Сценарии демонстрации">
@@ -134,7 +146,7 @@ def main():
  </div>
 </section>
 <main class="fx-main" id="view"></main>
-<p class="fx-note">Макет из настоящих файлов LuCI версии {version}. Роутер и модемы выдуманы, кнопки меняют только эту страницу.
+<p class="fx-note">Макет с оформлением Footstrap (основная палитра GitHub Primer) из настоящих файлов LuCI версии {version}. Роутер и модемы выдуманы, кнопки меняют только эту страницу.
 Пересобрать: <code>python3 tools/luci_mockup.py</code>.</p>
 <script>
 var CATALOG = {script_json(tr)}, PLURAL = {script_json(plural)};
@@ -150,7 +162,7 @@ WORLD.status.version = {script_json(version)};
 </html>
 '''
     if args.bare:
-        bare = re.sub(r'<!doctype html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<meta name="viewport"[^>]*>\n', '', page)
+        bare = re.sub(r'<!doctype html>\n<html lang="ru"[^>]*>\n<head>\n<meta charset="utf-8">\n<meta name="viewport"[^>]*>\n<script>.*?</script>\n', '', page, flags=re.S)
         bare = bare.replace('</head>\n<body>\n', '').replace('</body>\n</html>\n', '')
         Path(args.bare).write_text(bare)
         print(args.bare)

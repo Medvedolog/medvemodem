@@ -26,6 +26,28 @@ def check(browser, width):
     page.wait_for_selector('#view .mm-root', timeout=15000)
     assert page.locator('#demo-scenario option').count() == 9
     assert page.locator('#demo-active').inner_text() == 'Ethernet WAN'
+    # Regression: the former .mm-btn.is-quiet::after on RU/EN covered the theme
+    # button even at 1280px. Exercise a genuine pointer click, not el.click().
+    def colors():
+        return page.evaluate("""() => ({
+          background: getComputedStyle(document.body).backgroundColor,
+          card: getComputedStyle(document.querySelector('.mm-card')).backgroundColor,
+          theme: document.documentElement.dataset.theme,
+          darkmode: document.documentElement.dataset.darkmode,
+          palette: document.documentElement.dataset.palette
+        })""")
+    original = colors()
+    assert original['palette'] is None, ('Footstrap is the default palette; 2020 must not be forced', original)
+    assert original['theme'] in ('light', 'dark'), original
+    assert original['darkmode'] == ('true' if original['theme'] == 'dark' else 'false')
+    page.locator('.fx-theme').click(timeout=3000)
+    switched = colors()
+    assert switched['theme'] != original['theme'], (original, switched)
+    assert switched['background'] != original['background'], (original, switched)
+    assert switched['card'] != original['card'], (original, switched)
+    assert switched['darkmode'] != original['darkmode']
+    page.locator('.fx-theme').click(timeout=3000)
+    assert colors() == original, (original, colors())
     expected = {
         'wan_down': ('Foxconn T99W175', 'Интернет доступен'),
         'wan_no_internet': ('Foxconn T99W175', 'Интернет доступен'),
