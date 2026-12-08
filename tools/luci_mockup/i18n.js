@@ -1,6 +1,25 @@
 /* Demo-only RU/EN strings. The actual LuCI views use their own _()/N_() catalogue.
  * Keys belong to the standalone test stand; no translation is pushed into router packages. */
 var DEMO_PAIRS = {
+  "podkop.title": ["Подписки Podkop 0.8 и правила direct","Podkop 0.8 subscriptions and direct rules"],
+  "podkop.time": ["Прошло с изменения связи:","Time since link state changed:"],
+  "podkop.above": ["Перед прокси","Before proxy rules"],
+  "podkop.below": ["После прокси (ошибка)","Below proxy rules (invalid)"],
+  "podkop.order": ["Порядок секции direct:","Position of direct rule:"],
+  "podkop.directEnabled": ["Direct включён","Direct rule enabled"],
+  "podkop.disclaimer": ["Серверы и подписки вымышлены. Настоящие ключи, IP и API Podkop не загружаются.","Subscriptions and servers are fictional. No real credentials, IPs or Podkop API calls are loaded."],
+  "podkop.timers": ["Включение после {0} с ограничения; выключение после {1} с восстановления.","Enable after {0}s restricted; disable after {1}s healthy."],
+  "podkop.status": ["Выбран: {0} · задержка {1} · direct: {2} · перезапусков маршрутизации: {3}","Selected: {0} · latency {1} · direct: {2} · route reloads: {3}"],
+  "podkop.inactive": ["не выбран","not selected"],
+  "podkop.guarded": ["защищён","guarded"],
+  "podkop.latency": ["Задержка при доступности: {0} мс","Latency if reachable: {0} ms"],
+  "podkop.reach.wl": ["Работает при БС","Available under carrier whitelist"],
+  "podkop.reach.normal": ["Только без БС","Only with unrestricted internet"],
+  "podkop.reach.down": ["Не отвечает","Unreachable"],
+  "podkop.serverChanged": ["Сервер подписки {0}: изменён доступ","Subscription server {0}: reachability changed"],
+  "podkop.timeChanged": ["Время сценария: {0} с","Scenario time: {0} s"],
+  "podkop.orderChanged": ["Условия правила direct изменены","Direct rule conditions changed"],
+  "podkop.directRaised": ["Правило direct перемещено выше серверных секций","Direct rule moved above proxy sections"],
   "nav.aria": [
     "Разделы LuCI",
     "LuCI sections"
