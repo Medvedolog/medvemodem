@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Optional Chromium smoke test of the *generated* offline demo (no router and no network)."""
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -92,6 +93,69 @@ def check(browser, width):
     print(f'PASS: Chromium {width}px, eight scenarios, tabs, custom state/reset')
 
 
+
+def check_locales(browser, width, language):
+    """Render the same generated document in each URL-selected language without network navigation.
+
+    This runner has no external navigation permission, so simulate the expression's result.
+    The production page still derives MOCK_LANG from ?lang=en on every real navigation.
+    """
+    html = HTML.read_text(encoding='utf-8')
+    detector = "var MOCK_LANG = /[?&]lang=en\\b/.test(location.search) ? 'en' : 'ru';"
+    assert html.count(detector) == 1, 'LuCI language selector changed; update locale smoke test'
+    assert 'location.pathname + location.search +' in html, 'LuCI mock navigation must preserve ?lang=en'
+    html = html.replace(detector, "var MOCK_LANG = '" + language + "';", 1)
+    page = browser.new_page(viewport={'width': width, 'height': 850})
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.set_content(html, wait_until='load')
+    page.wait_for_selector('#view .mm-root', timeout=15000)
+    expected = {
+        'en': {'nav': 'Status', 'tab': 'Whitelists', 'title': 'MedveModem test stand',
+               'normal': 'All links: WAN primary', 'state': 'Internet via Podkop',
+               'note': 'The permitted Podkop server is reachable via EP06.', 'none': 'no active uplink',
+               'mode': 'Whitelist only', 'site': 'Yandex', 'theme': ('Light', 'Dark')},
+        'ru': {'nav': 'Статус', 'tab': 'Белые списки', 'title': 'Испытательный стенд MedveModem',
+               'normal': 'Все каналы: WAN основной', 'state': 'Интернет через Podkop',
+               'note': 'через EP06 работает разрешённый сервер Podkop.', 'none': 'нет активного канала',
+               'mode': 'Белый список', 'site': 'Яндекс', 'theme': ('Светлая', 'Тёмная')}
+    }[language]
+    assert page.evaluate('document.documentElement.lang') == language
+    assert page.locator('.fx-nav span').first.inner_text() == expected['nav']
+    assert page.locator('[data-p="whitelist"]').inner_text() == expected['tab']
+    assert page.locator('.demo-heading strong').inner_text() == expected['title']
+    assert page.locator('#demo-scenario option').first.inner_text() == expected['normal']
+    assert page.locator('section.demo-shell').get_attribute('aria-label') == ('Demo scenarios' if language == 'en' else 'Сценарии демонстрации')
+    assert expected['theme'][0] in page.locator('.fx-theme').inner_text() or expected['theme'][1] in page.locator('.fx-theme').inner_text()
+    page.locator('.demo-bottom summary').click()
+    page.select_option('#demo-scenario', 'whitelist_tunnel')
+    assert page.locator('#demo-state').inner_text() == expected['state']
+    assert expected['note'] in page.locator('#demo-note').inner_text()
+    assert expected['site'] in page.locator('#demo-probe').inner_text()
+    assert expected['mode'] in page.locator('#demo-link-wan').inner_text()
+    # The demo owns its fabricated SMS and SIM labels, so their sample text should match the language.
+    if language == 'en':
+        assert page.evaluate('WORLD.devices[1].sim_label.description') == 'LTE, backup 2'
+        assert page.evaluate('WORLD.sms[0].text') == 'Test message: your data plan is active.'
+    else:
+        assert page.evaluate('WORLD.devices[1].sim_label.description') == 'LTE, резерв 2'
+    page.select_option('#demo-scenario', 'all_down')
+    assert expected['none'] in page.locator('#demo-active').inner_text()
+    page.select_option('#demo-link-wan', 'ok')
+    assert page.locator('#demo-scenario').input_value() == 'custom'
+    assert page.locator('#demo-log li').count() >= 1
+    page.locator('[data-p="whitelist"]').click()
+    page.wait_for_selector('#view .mm-root', timeout=10000)
+    assert page.locator('[data-p="whitelist"]').inner_text() == expected['tab']
+    page.locator('.fx-theme').click(timeout=3000)
+    assert expected['theme'][0] in page.locator('.fx-theme').inner_text() or expected['theme'][1] in page.locator('.fx-theme').inner_text()
+    if language == 'en':
+        outer = ' '.join(x.inner_text() for x in page.locator('.fx-bar,.fx-sub,.demo-shell,.fx-note').all())
+        assert not re.search(r'[А-Яа-яЁё]', outer), 'untranslated Russian demo chrome: ' + outer[:350]
+    assert not errors, f'JS errors in {language}@{width}: {errors[:6]}'
+    page.close()
+    print(f'PASS: Chromium {language}@{width}px, demo chrome/scenarios/SMS, theme, tabs')
+
 def main():
     with sync_playwright() as pw:
         executable = os.environ.get('MM_CHROMIUM') or shutil.which('chromium') or shutil.which('chromium-browser')
@@ -100,6 +164,8 @@ def main():
         try:
             for width in (1280, 390):
                 check(browser, width)
+                for lang in ('ru', 'en'):
+                    check_locales(browser, width, lang)
         finally:
             browser.close()
 

@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const root = path.join(__dirname, '..');
 const context = { console, Date, Math, window: {} };
 vm.createContext(context);
-for (const name of ['world.js', 'scenarios.js'])
+for (const name of ['i18n.js', 'world.js', 'scenarios.js'])
   vm.runInContext(fs.readFileSync(path.join(root, 'tools', 'luci_mockup', name), 'utf8'), context, { filename: name });
 const evalJS = expr => vm.runInContext(expr, context);
 const verify = (scenario, active, status, tunnel) => {
@@ -51,8 +51,20 @@ assert.equal(evalJS('DEMO.active'), 'ep06');
 evalJS('demoReset()');
 assert.equal(evalJS('DEMO.active'), 'wan');
 assert.equal(evalJS('DEMO.priority[0]'), 'wan');
+// Regression: the stand uses the same RU/EN choice as the real LuCI views.
+const ruKeys = evalJS('Object.keys(DEMO_TEXT.ru).sort().join("|")');
+const enKeys = evalJS('Object.keys(DEMO_TEXT.en).sort().join("|")');
+assert.equal(ruKeys, enKeys, 'every demo-only string must have an English translation');
+assert.equal(evalJS('demoT("scenario.wan_down.label")'), 'Обрыв кабеля WAN');
+evalJS('MOCK_LANG = "en"; demoScenario("whitelist_tunnel")');
+assert.equal(evalJS('demoT("scenario.wan_down.label")'), 'WAN cable disconnected');
+assert.equal(evalJS('demoSite("yandex").label'), 'Yandex');
+assert.equal(evalJS('demoSite("yandex").route'), 'direct');
+assert.match(evalJS('DEMO.log.find(e => e.kind === "demo").detail'), /permitted Podkop server/);
+evalJS('MOCK_LANG = "ru"; demoReset()');
+
 const html = fs.readFileSync(path.join(root, 'docs/mockups/luci-app-medvemodem-live.html'), 'utf8');
-for (const name of ['id="mm-demo"', 'id="demo-scenario"', 'id="demo-probe"', 'window.MOCK_PAGE', 'data-p="whitelist"',
+for (const name of ['data-demo-i18n="tab.whitelist"', 'data-demo-i18n="stand.title"', 'id="mm-demo"', 'id="demo-scenario"', 'id="demo-probe"', 'window.MOCK_PAGE', 'data-p="whitelist"',
                     'Foxconn T99W175', 'Quectel EP06-E', 'Huawei E3372h'])
   assert(html.includes(name), `generated demo missing ${name}`);
 console.log('PASS: 8 scenarios, 4 links, failover, whitelist/Podkop, reset, generated HTML');

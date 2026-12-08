@@ -119,39 +119,40 @@ def main():
 <body>
 <header class="fx-bar"><div class="fx-bar-in">
   <span class="fx-brand"><span class="fx-logo">◉</span><span class="fx-brand-text">OpenWrt<small class="fx-host">medve-ax3000</small></span></span>
-  <nav class="fx-nav" aria-label="Разделы LuCI"><span>Статус</span><span>Система</span><span>Сеть</span><span class="on">Модем</span><span>Выйти</span></nav>
+  <nav class="fx-nav" data-demo-i18n-aria="nav.aria" aria-label="Разделы LuCI"><span data-demo-i18n="nav.status">Статус</span><span data-demo-i18n="nav.system">Система</span><span data-demo-i18n="nav.network">Сеть</span><span data-demo-i18n="nav.modem" class="on">Модем</span><span data-demo-i18n="nav.logout">Выйти</span></nav>
   <span class="fx-ver">luci-app-medvemodem {version}</span>
   <button type="button" class="fx-theme" aria-label="Переключить тему" aria-pressed="false">Тема</button>
-  <button type="button" class="fx-lang" onclick="location.search = MOCK_LANG === 'en' ? '' : '?lang=en'">RU / EN</button>
+  <button type="button" class="fx-lang" data-demo-i18n-aria="lang.aria" onclick="location.search = MOCK_LANG === 'en' ? '' : '?lang=en'">RU / EN</button>
 </div></header>
-<nav class="fx-sub"><div class="fx-sub-in"><span data-p="dashboard" class="on">Модемы</span><span data-p="settings">Настройки</span><span data-p="whitelist">Белые списки</span><span>Telegram-бот</span></div></nav>
-<section class="demo-shell" id="mm-demo" aria-label="Сценарии демонстрации">
+<nav class="fx-sub"><div class="fx-sub-in"><span data-p="dashboard" data-demo-i18n="tab.dashboard" class="on">Модемы</span><span data-p="settings" data-demo-i18n="tab.settings">Настройки</span><span data-p="whitelist" data-demo-i18n="tab.whitelist">Белые списки</span><span data-demo-i18n="tab.telegram">Telegram-бот</span></div></nav>
+<section class="demo-shell" id="mm-demo" data-demo-i18n-aria="stand.aria" aria-label="Сценарии демонстрации">
  <div class="demo-card">
-  <div class="demo-top"><div class="demo-heading"><strong>Испытательный стенд MedveModem</strong><span class="demo-label">Только эмуляция</span></div>
-   <div class="demo-actions"><label for="demo-scenario">Сценарий:</label><select id="demo-scenario" aria-label="Выбрать сценарий"></select>
-    <button id="demo-next" type="button">Следующий</button><button id="demo-reset" type="button">Сбросить</button></div></div>
-  <div class="demo-main"><strong id="demo-state" class="demo-status">Интернет доступен</strong><span>·</span><span>Активный канал: <b id="demo-active">Ethernet WAN</b></span></div>
+  <div class="demo-top"><div class="demo-heading"><strong data-demo-i18n="stand.title">Испытательный стенд MedveModem</strong><span class="demo-label" data-demo-i18n="stand.badge">Только эмуляция</span></div>
+   <div class="demo-actions"><label for="demo-scenario" data-demo-i18n="stand.scenario">Сценарий:</label><select id="demo-scenario" data-demo-i18n-aria="stand.choose" aria-label="Выбрать сценарий"></select>
+    <button id="demo-next" data-demo-i18n="stand.next" type="button">Следующий</button><button id="demo-reset" data-demo-i18n="stand.reset" type="button">Сбросить</button></div></div>
+  <div class="demo-main"><strong id="demo-state" class="demo-status">Интернет доступен</strong><span>·</span><span><span data-demo-i18n="stand.active">Активный канал:</span> <b id="demo-active">Ethernet WAN</b></span></div>
   <p class="demo-caption" id="demo-note"></p>
-  <details class="demo-bottom"><summary>Настроить отказ каналов, Podkop и проверить сайты</summary>
+  <details class="demo-bottom"><summary data-demo-i18n="stand.expand">Настроить отказ каналов, Podkop и проверить сайты</summary>
    <div class="demo-links" id="demo-links"></div>
-   <div class="demo-line"><label class="demo-check"><input type="checkbox" id="demo-podkop" checked> Podkop 0.8 включён</label>
-    <label class="demo-check"><input type="checkbox" id="demo-proxy-down"> Прокси-сервер не отвечает</label></div>
-   <div class="demo-line" style="margin-top: 8px"><label for="demo-site">Проверить ресурс:</label>
-    <select id="demo-site"><option value="yandex">Яндекс</option><option value="github">GitHub</option><option value="youtube">YouTube</option>
-     <option value="telegram">Telegram</option><option value="proxy">Сервер Podkop</option></select></div>
+   <div class="demo-line"><label class="demo-check"><input type="checkbox" id="demo-podkop" checked> <span data-demo-i18n="stand.podkop">Podkop 0.8 включён</span></label>
+    <label class="demo-check"><input type="checkbox" id="demo-proxy-down"> <span data-demo-i18n="stand.proxyDown">Прокси-сервер не отвечает</span></label></div>
+   <div class="demo-line" style="margin-top: 8px"><label for="demo-site" data-demo-i18n="stand.site">Проверить ресурс:</label>
+    <select id="demo-site"><option value="yandex" data-demo-i18n="site.yandex">Яндекс</option><option value="github" data-demo-i18n="site.github">GitHub</option><option value="youtube" data-demo-i18n="site.youtube">YouTube</option>
+     <option value="telegram" data-demo-i18n="site.telegram">Telegram</option><option value="proxy" data-demo-i18n="site.proxy">Сервер Podkop</option></select></div>
    <p role="status" id="demo-probe" class="demo-probe"></p>
-   <div class="demo-caption">Это модель поведения, не проверка реальных сайтов и не настоящий Podkop.</div>
-   <p class="demo-caption">Журнал изменений сценария:</p><ol id="demo-log" class="demo-log"></ol>
+   <div class="demo-caption" data-demo-i18n="stand.disclaimer">Это модель поведения, не проверка реальных сайтов и не настоящий Podkop.</div>
+   <p class="demo-caption" data-demo-i18n="stand.log">Журнал изменений сценария:</p><ol id="demo-log" class="demo-log"></ol>
   </details>
  </div>
 </section>
 <main class="fx-main" id="view"></main>
-<p class="fx-note">Макет с оформлением Footstrap (основная палитра GitHub Primer) из настоящих файлов LuCI версии {version}. Роутер и модемы выдуманы, кнопки меняют только эту страницу.
-Пересобрать: <code>python3 tools/luci_mockup.py</code>.</p>
+<p class="fx-note"><span data-demo-i18n="stand.footnote" data-demo-arg="{version}">Макет с оформлением Footstrap (основная палитра GitHub Primer) из настоящих файлов LuCI версии {version}. Роутер и модемы выдуманы, кнопки меняют только эту страницу.</span>
+<span data-demo-i18n="stand.rebuild">Пересобрать:</span> <code>python3 tools/luci_mockup.py</code>.</p>
 <script>
 var CATALOG = {script_json(tr)}, PLURAL = {script_json(plural)};
 {SHIM}
 var SOURCES = {script_json(sources)};
+{(HERE / 'i18n.js').read_text()}
 {(HERE / 'world.js').read_text()}
 WORLD.status.version = {script_json(version)};
 {(HERE / 'scenarios.js').read_text()}

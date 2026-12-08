@@ -6,21 +6,21 @@ var DEMO_LINKS = [
   { key: 'hilink', label: 'Huawei E3372h · HiLink', device: 'eth2', iface: 'mm2', id: 'usb-port:2-1.3', priority: 130 }
 ];
 var DEMO_SCENARIOS = [
-  { id: 'normal', label: 'Все каналы: WAN основной', note: 'WAN работает. Модемы находятся в резерве; HiLink ограничен оператором.',
+  { id: 'normal',
     links: { wan: 'ok', t99: 'ok', ep06: 'ok', hilink: 'limited' } },
-  { id: 'wan_down', label: 'Обрыв кабеля WAN', note: 'Нет линка Ethernet; трафик автоматически переходит на T99W175.',
+  { id: 'wan_down',
     links: { wan: 'down', t99: 'ok', ep06: 'ok', hilink: 'limited' } },
-  { id: 'wan_no_internet', label: 'WAN подключён, но провайдер молчит', note: 'Кабель и DHCP исправны, внешние проверки не проходят. Автопереключение выбирает 5G.',
+  { id: 'wan_no_internet',
     links: { wan: 'no_internet', t99: 'ok', ep06: 'ok', hilink: 'limited' } },
-  { id: '5g_failure', label: 'WAN и 5G недоступны', note: 'Двойной отказ: EP06-E (QMI) становится основным LTE-каналом.',
+  { id: '5g_failure',
     links: { wan: 'down', t99: 'no_internet', ep06: 'ok', hilink: 'limited' } },
-  { id: 'whitelist_backup', label: 'Белый список на резервном LTE', note: 'EP06 ограничен оператором, но WAN исправен. Трафик остаётся на WAN, режим Podkop не включается.',
+  { id: 'whitelist_backup',
     links: { wan: 'ok', t99: 'ok', ep06: 'limited', hilink: 'limited' } },
-  { id: 'whitelist_tunnel', label: 'Все полноценные каналы потеряны', note: 'EP06 и HiLink доступны лишь по белому списку; через EP06 работает разрешённый сервер Podkop.',
+  { id: 'whitelist_tunnel',
     links: { wan: 'down', t99: 'no_internet', ep06: 'limited', hilink: 'limited' } },
-  { id: 'podkop_failure', label: 'Сервер Podkop недоступен', note: 'Белый список активен, а прокси-сервер не отвечает. Никакого ложного статуса «интернет работает».',
+  { id: 'podkop_failure',
     links: { wan: 'down', t99: 'no_internet', ep06: 'limited', hilink: 'limited' }, proxyDown: true },
-  { id: 'all_down', label: 'Полный отказ всех каналов', note: 'Ни один канал не предоставляет доступ, интернет недоступен; LTE-радиомодули не должны циклически перезапускаться.',
+  { id: 'all_down',
     links: { wan: 'down', t99: 'no_internet', ep06: 'no_internet', hilink: 'no_internet' } }
 ];
 var DEMO = { scenario: 'normal', links: {}, proxyDown: false, podkop: true, priority: DEMO_LINKS.map(function(l) { return l.key; }),
@@ -40,7 +40,7 @@ function demoSetMode(key, value) {
   DEMO.links[key] = value;
   DEMO.scenario = 'custom';
   DEMO.whitelist = null;
-  demoRecompute('Канал ' + demoLink(key).label + ': ' + value);
+  demoRecompute(demoT('event.mode', demoLink(key).label, demoT('mode.' + value)));
 }
 function demoScenario(id) {
   var s = DEMO_SCENARIOS.find(function(x) { return x.id === id; });
@@ -50,7 +50,7 @@ function demoScenario(id) {
   DEMO.links = Object.assign({}, s.links);
   DEMO.proxyDown = !!s.proxyDown;
   DEMO.whitelist = null;
-  demoRecompute(s.note);
+  demoRecompute(demoT('scenario.' + id + '.note'));
   return true;
 }
 function demoReset() {
@@ -115,25 +115,25 @@ function demoRecompute(note) {
     }) } };
   DEMO.rev++;
   if (note) demoEvent('demo', note);
-  if (prev && prev !== DEMO.active) demoEvent('failover', (demoLink(prev) || {}).label + ' → ' + (active ? active.label : 'нет канала'));
+  if (prev && prev !== DEMO.active) demoEvent('failover', (demoLink(prev) || {}).label + ' → ' + (active ? active.label : demoT('state.noChannel')));
   if (typeof demoPanelRefresh === 'function') demoPanelRefresh();
 }
 function demoSite(name) {
   var sites = {
-    yandex: { label: 'Яндекс', allowlist: true, viaPodkop: false },
-    github: { label: 'GitHub', allowlist: false, viaPodkop: false },
-    youtube: { label: 'YouTube', allowlist: false, viaPodkop: true },
-    telegram: { label: 'Telegram', allowlist: false, viaPodkop: true },
-    proxy: { label: 'Сервер Podkop', allowlist: true, viaPodkop: false }
+    yandex: { allowlist: true, viaPodkop: false },
+    github: { allowlist: false, viaPodkop: false },
+    youtube: { allowlist: false, viaPodkop: true },
+    telegram: { allowlist: false, viaPodkop: true },
+    proxy: { allowlist: true, viaPodkop: false }
   };
   var s = sites[name] || sites.github, raw = DEMO.active && DEMO.links[DEMO.active], shouldTunnel = DEMO.podkop && (s.viaPodkop || (raw === 'limited' && !s.allowlist));
-  var route = shouldTunnel ? 'Podkop 0.8' : 'напрямую';
+  var route = shouldTunnel ? 'Podkop 0.8' : demoT('route.direct');
   var accessible = !!raw && raw !== 'no_internet' && (shouldTunnel ? DEMO.podkop && !DEMO.proxyDown && (raw === 'ok' || s.allowlist || raw === 'limited') :
     raw === 'ok' || raw === 'limited' && s.allowlist);
   if (raw === 'limited' && shouldTunnel && !DEMO.proxyDown && DEMO.podkop) accessible = true;
   if (name === 'proxy' && DEMO.proxyDown) accessible = false;
-  return { label: s.label, route: route, accessible: !!accessible, reason: !raw ? 'Нет активного канала' :
-    shouldTunnel && DEMO.proxyDown ? 'Сервер Podkop недоступен' : raw === 'limited' && !accessible ? 'Ресурс не входит в белый список оператора' :
-    accessible ? (shouldTunnel ? 'Ответ получен через туннель' : 'Прямое соединение работает') : 'Соединение не проходит' };
+  return { label: demoT('site.' + name), route: route, accessible: !!accessible, reason: !raw ? demoT('probe.noChannel') :
+    shouldTunnel && DEMO.proxyDown ? demoT('probe.proxyDown') : raw === 'limited' && !accessible ? demoT('probe.notListed') :
+    accessible ? demoT(shouldTunnel ? 'probe.tunnel' : 'probe.direct') : demoT('probe.failed') };
 }
 demoScenario('normal');

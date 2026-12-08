@@ -14,7 +14,7 @@ var WORLD = {
     { device_id: 'usb-serial:t99w175a', name: 'Foxconn T99W175 · 5G', present: true, attachment_id: 'usb:2-1.1', product: 'T99W175', imei_key: 'imei', model: 'T99W175',
       modemmanager: { model: 'T99W175', manufacturer: 'Foxconn', operator: 'MTS RUS', operator_code: '25001', access_tech: ['lte', '5gnr'], registration: 'home',
         signal_quality: 82, own_numbers: ['+79000000001'], signal: { rate: 30, lte: { rsrp: -88, rsrq: -9, rssi: -60, snr: 14 }, '5g': { rsrp: -95, rsrq: -11, snr: 9 } } },
-      sim_label: { number: '+79000000001', description: '5G, резерв 1' }, owner: { control: 'modemmanager' }, stability: { state: 'stable' }, health: { state: 'ok' },
+      sim_label: { number: '+79000000001', description: demoT('fixture.reserve1') }, owner: { control: 'modemmanager' }, stability: { state: 'stable' }, health: { state: 'ok' },
       ports: { tty: ['/dev/ttyUSB0', '/dev/ttyUSB1', '/dev/ttyUSB2'], control: ['/dev/cdc-wdm0'], net: ['wwan0'] },
       connection: { interface: 'mm0', metric: 110, managed: true, apn: 'internet.mts.ru' },
       session: { state: 'connected', interface: 'wwan0', source: 'modemmanager', since: NOW - 7200,
@@ -25,7 +25,7 @@ var WORLD = {
       sms: { unread: 2, inbox: 14 }, recovery: ladder(4), last_event: { t: NOW - 1800, kind: 'session-up', detail: 'mm0' } },
     { device_id: 'usb-serial:ep06e000', name: 'Quectel EP06-E · LTE', present: true, attachment_id: 'usb:2-1.2', product: 'EP06-E',
       model: 'EP06-E', owner: { control: 'native' }, stability: { state: 'stable' }, health: { state: 'ok' },
-      sim_label: { description: 'LTE, резерв 2' },
+      sim_label: { description: demoT('fixture.reserve2') },
       ports: { tty: ['/dev/ttyUSB3', '/dev/ttyUSB4'], control: ['/dev/cdc-wdm1'], net: ['wwan1'] },
       connection: { interface: 'mm1', metric: 120, managed: true, apn: 'internet' },
       session: { state: 'connected', interface: 'wwan1', source: 'native', since: NOW - 26000,
@@ -54,9 +54,9 @@ var WORLD = {
   service: { enabled: true, running: true, stopped_services: [], others: {
     modemmanager: { installed: true, enabled: true, running: true }, qmodem_network: { installed: false, enabled: false, running: false } } },
   sms: [
-    { id: 1, number: 'MTS', text: 'Тестовое сообщение: пакет интернета активен.', state: 'received', type: 'deliver', epoch: NOW - 3600 },
-    { id: 2, number: '+79000000002', text: 'Демонстрация SMS в MedveModem.', state: 'received', type: 'deliver', epoch: NOW - 900 },
-    { id: 3, number: '+79000000002', text: 'Сообщение отправлено', state: 'sent', type: 'submit', epoch: NOW - 600 }
+    { id: 1, number: 'MTS', text: demoT('fixture.sms1'), state: 'received', type: 'deliver', epoch: NOW - 3600 },
+    { id: 2, number: '+79000000002', text: demoT('fixture.sms2'), state: 'received', type: 'deliver', epoch: NOW - 900 },
+    { id: 3, number: '+79000000002', text: demoT('fixture.sms3'), state: 'sent', type: 'submit', epoch: NOW - 600 }
   ],
   events: [{ t: NOW - 1800, kind: 'session-up', detail: 'mm0' }, { t: NOW - 7200, kind: 'tech', detail: 'lte → lte, 5gnr' }],
   uci: {

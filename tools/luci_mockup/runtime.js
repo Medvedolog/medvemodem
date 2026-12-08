@@ -40,7 +40,7 @@ function sigHistory(id, range) {
 }
 var PRESETS = { plmn: '25001', at_owner: 'medvemodem',
   ussd: { name: 'MTS', plmn: '25001', codes: [{ title: 'Balance', code: '*100#', checked: true }, { title: 'My number', code: '*111*0887#', checked: false },
-    { title: 'Остаток трафика', code: '*217#', checked: false }] },
+    { title: demoT('runtime.ussd.title'), code: '*217#', checked: false }] },
   at: { groups: [{ id: 'info', title: 'About the modem' }, { id: 'hardware', title: 'Temperature and power' }, { id: 'danger', title: 'Dangerous: for reference only' }],
     sets: [{ id: '3gpp', title: 'Standard (3GPP 27.007)', presets: [{ group: 'info', title: 'Model and firmware', command: 'ATI', hazard: 'none', allowed: true },
       { group: 'info', title: 'Operator and technology', command: 'AT+COPS?', hazard: 'none', allowed: true },
@@ -95,7 +95,7 @@ var rpc = { declare: function(o) { return function() {
   case 'sms_send': WORLD.sms.push({ id: WORLD.sms.length + 1, number: a[1], text: a[2], state: 'sent', type: 'submit', epoch: Math.floor(Date.now() / 1000) });
     return Promise.resolve({ device_id: id, ok: true });
   case 'sms_delete': WORLD.sms = WORLD.sms.filter(function(x) { return x.id !== a[1]; }); return Promise.resolve({ device_id: id, ok: true });
-  case 'ussd_start': ussdState = { state: 'done', reply: 'Баланс: 412,50 ₽. Пакет интернета: 38,4 ГБ до 01.11' }; return Promise.resolve({ device_id: id, result: 'started' });
+  case 'ussd_start': ussdState = { state: 'done', reply: demoT('runtime.ussd.reply') }; return Promise.resolve({ device_id: id, result: 'started' });
   case 'ussd_status': return Promise.resolve(Object.assign({ device_id: id }, ussdState));
   case 'at_command': return Promise.resolve({ device_id: id, port: '/dev/ttyUSB2', ok: true, final: 'OK',
     lines: /TEMP/.test(a[1]) ? ['^TEMP: tsens 41C'] : /COPS/.test(a[1]) ? ['+COPS: 0,0,"MTS RUS",13'] : ['Foxconn', 'T99W175', 'Revision: F0.1.0.0.9.GC.004'] });
@@ -104,11 +104,11 @@ var rpc = { declare: function(o) { return function() {
     d.connection.deactivated = a[1] === false;
     if (a[1] !== false && DEMO.links[DEMO_LINKS.find(function(l) { return l.id === id; }).key] === 'down')
       DEMO.links[DEMO_LINKS.find(function(l) { return l.id === id; }).key] = 'ok';
-    demoRecompute('Соединение ' + d.name + (a[1] === false ? ' выключено' : ' подключено'));
+    demoRecompute(demoT(a[1] === false ? 'event.connect.off' : 'event.connect.on', d.name));
     return Promise.resolve({ device_id: id, result: 'done', interface: d.connection.interface });
   case 'freeze': d = dev(id); if (!d) return Promise.resolve({ device_id: id, result: 'failed' });
     if (a[1]) d.frozen = { who: 'LuCI', at: demoStamp(), was_down: d.session.state === 'disconnected' }; else delete d.frozen;
-    demoRecompute('Управление ' + d.name + (a[1] ? ' заморожено' : ' восстановлено'));
+    demoRecompute(demoT(a[1] ? 'event.freeze.on' : 'event.freeze.off', d.name));
     return Promise.resolve({ device_id: id, result: 'done', frozen: !!a[1] });
   case 'priority': {
     var order = Array.isArray(id) ? id : [], keys = order.map(function(v) {
@@ -118,7 +118,7 @@ var rpc = { declare: function(o) { return function() {
     if (keys.length) {
       DEMO.priority = keys.concat(DEMO.priority.filter(function(k) { return keys.indexOf(k) < 0; }));
       DEMO.priority.forEach(function(k, n) { demoLink(k).priority = 100 + n * 10; });
-      demoRecompute('Приоритет каналов изменён');
+      demoRecompute(demoT('event.priority'));
     }
     return Promise.resolve({ result: 'done', changed: keys.length });
   }
@@ -128,7 +128,7 @@ var rpc = { declare: function(o) { return function() {
     if (id === 'on') { DEMO.podkop = true; DEMO.proxyDown = false; }
     if (id === 'off') DEMO.podkop = false;
     if (id === 'auto') DEMO.podkop = true;
-    if (id && id !== 'status') demoRecompute('Режим Podkop: ' + id);
+    if (id && id !== 'status') demoRecompute(demoT('event.podkop.mode', id));
     return Promise.resolve({ wlmode: clone(WORLD.uplink.wlmode) });
   }
   default: return Promise.resolve({ device_id: id, result: 'done' });
@@ -160,14 +160,14 @@ var fsx = { read: function() { return Promise.resolve(''); }, exec: function(cmd
       if (DEMO.whitelist) return out({ ok: false, error: 'already running' });
       DEMO.whitelist = { active: true, device: target.device, key: target.key,
         previous: DEMO.links[target.key], ends: demoStamp() + Math.max(1, Number(args[2]) || 5) * 60, style: args[3] || 'reset' };
-      DEMO.links[target.key] = 'limited'; demoRecompute('Эмуляция белого списка на ' + target.label);
+      DEMO.links[target.key] = 'limited'; demoRecompute(demoT('event.whitelist.start', target.label));
     } else if (args[0] === 'stop' && DEMO.whitelist) {
       DEMO.links[DEMO.whitelist.key] = DEMO.whitelist.previous;
-      DEMO.whitelist = null; demoRecompute('Эмуляция белого списка остановлена');
+      DEMO.whitelist = null; demoRecompute(demoT('event.whitelist.stop'));
     }
     if (DEMO.whitelist && demoStamp() >= DEMO.whitelist.ends) {
       DEMO.links[DEMO.whitelist.key] = DEMO.whitelist.previous;
-      DEMO.whitelist = null; demoRecompute('Время эмуляции закончилось');
+      DEMO.whitelist = null; demoRecompute(demoT('event.whitelist.expired'));
     }
     return out(DEMO.whitelist ? { ok: true, active: true, device: DEMO.whitelist.device,
       left_s: Math.max(0, DEMO.whitelist.ends - demoStamp()), style: DEMO.whitelist.style } : { ok: true, active: false });
@@ -175,8 +175,8 @@ var fsx = { read: function() { return Promise.resolve(''); }, exec: function(cmd
   if (/\/wlmode$/.test(cmd)) {
     if (args[0] === 'detect') return out({ ok: true, managers: ['podkop'], podkop: true, forkop: false });
     if (args[0] === 'servers') return out({ ok: true, servers: ['demo-vless-1', 'demo-vless-fallback'],
-      names: ['Тестовый VLESS (разрешённый адрес)', 'Резервный тестовый сервер'], now: 'demo-vless-1', now_name: 'Тестовый VLESS', native: true,
-      sources: [{ name: 'demo', label: 'Демонстрация', used: true }] });
+      names: [demoT('runtime.proxy.primary'), demoT('runtime.proxy.backup')], now: 'demo-vless-1', now_name: demoT('runtime.proxy.name'), native: true,
+      sources: [{ name: 'demo', label: demoT('runtime.proxy.source'), used: true }] });
     if (args[0] === 'hints') return out({ ok: true, hints: { 'demo-vless-1': true, 'demo-vless-fallback': false } });
     if (args[0] === 'probe') return out({ ok: true, hosts: { 'github.com': DEMO.status === 'limited' ? 'tunnel' : 'direct',
       'youtube.com': DEMO.podkop ? 'tunnel' : 'direct' } });
@@ -205,13 +205,13 @@ var polls = [], timer = null;
 var poll = { add: function(fn) { polls.push(fn); } };
 var view = { extend: function(x) { return x; } };
 var mm = new Function('baseclass', 'L', 'E', SOURCES.common)({ extend: function(x) { return x; } }, L, E);
-var PAGES = { dashboard: 'Модемы', settings: 'Настройки', whitelist: 'Белые списки', modem: 'Модем' };
+var PAGES = { dashboard: demoT('tab.dashboard'), settings: demoT('tab.settings'), whitelist: demoT('tab.whitelist'), modem: demoT('nav.modem') };
 var MOCK_PAGE = 'dashboard';
 function go(page, hash) {
   MOCK_PAGE = page;
   polls = []; if (timer) clearInterval(timer);
   if (location.protocol !== 'about:') {
-    if (hash != null) history.replaceState(null, '', '#' + hash); else history.replaceState(null, '', location.pathname);
+    history.replaceState(null, '', location.pathname + location.search + (hash == null ? '' : '#' + hash));
   }
   var app = new Function('view', 'rpc', 'poll', 'fs', 'L', 'E', 'mm', SOURCES[page === 'whitelist' ? 'settings' : page])(view, rpc, poll, fsx, L, E, mm);
   document.querySelectorAll('.fx-sub-in span').forEach(function(s) { s.classList.toggle('on', s.getAttribute('data-p') === (page === 'modem' ? 'dashboard' : page)); });
@@ -237,8 +237,8 @@ function demoApplyTheme(mode) {
   document.documentElement.setAttribute('data-bs-theme', mode);
   var button = document.querySelector('.fx-theme');
   if (button) {
-    button.textContent = mode === 'dark' ? '☀ Светлая' : '☾ Тёмная';
-    button.setAttribute('aria-label', mode === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему');
+    button.textContent = demoT(mode === 'dark' ? 'theme.toLight' : 'theme.toDark');
+    button.setAttribute('aria-label', demoT(mode === 'dark' ? 'theme.lightAria' : 'theme.darkAria'));
     button.setAttribute('aria-pressed', mode === 'dark' ? 'true' : 'false');
   }
   try { localStorage.setItem('medvemodem-demo-theme', mode); } catch (e) {}
