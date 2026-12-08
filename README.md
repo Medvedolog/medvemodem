@@ -15,7 +15,7 @@
 **[Установка](docs/INSTALL.md) · [Краткая инструкция](docs/USER-GUIDE.md) · [Руководство](docs/MANUAL.md) · [История изменений](docs/CHANGELOG.md) · [Белые списки оператора](docs/WHITELISTS-RU.md)**  
 **[Документация](docs/README.md) · [Telegram-бот: архитектура и макеты](docs/BOT-ARCHITECTURE.md) · [Поддерживаемые модемы](docs/SUPPORTED-MODEMS.md) · [Зоопарк модемов](docs/modem-zoo/README.md) · [ubus API](docs/UBUS-API.md) · [Релизы](https://github.com/Medvedolog/medvemodem/releases)**
 
-**[Интерактивная демоверсия LuCI](docs/mockups/luci-app-medvemodem-live.html) · [8 сценариев: WAN, 5G/LTE, белые списки, Podkop 0.8](docs/LUCI-DEMO.md)**  
+**[Открыть интерактивную демоверсию LuCI](https://rawcdn.githack.com/Medvedolog/medvemodem/988734d31d8c015f3a5d2638ad7701d4fde461bf/index.html) · [8 сценариев: WAN, 5G/LTE, белые списки, Podkop 0.8](docs/LUCI-DEMO.md)**  
 
 **[Скриншоты интерфейса — 12 изображений](screenshots/README.md)**
 
