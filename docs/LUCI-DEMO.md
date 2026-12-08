@@ -1,6 +1,6 @@
 # Интерактивная демонстрация MedveModem (r46)
 
-[Запустить интерактивное демо в браузере](https://rawcdn.githack.com/Medvedolog/medvemodem/988734d31d8c015f3a5d2638ad7701d4fde461bf/index.html) — автономная страница (около 1,5 МБ), собранная из **настоящих** `common.js`, `dashboard.js`, `modem.js`, `settings.js`, русского каталога и CSS текущих исходников. Браузер подставляет вымышленные ответы ubus и команды сервисов. Никакой связи с роутером, USB, SIM, nftables или реальным Podkop нет.
+[Запустить интерактивное демо в браузере](https://medvedolog.github.io/medvemodem/) — автономная страница (около 1,5 МБ), собранная из **настоящих** `common.js`, `dashboard.js`, `modem.js`, `settings.js`, русского каталога и CSS текущих исходников. Браузер подставляет вымышленные ответы ubus и команды сервисов. Никакой связи с роутером, USB, SIM, nftables или реальным Podkop нет.
 
 ## Четыре физических подключения
 
@@ -56,8 +56,8 @@ HTML в GitHub по ссылке `/blob/` **всегда показываетс�
 
 Для настоящего GitHub Pages подготовлена отдельная ветка `gh-pages`: в её корне находится `index.html` с полностью автономной демоверсией r46 и файл `.nojekyll`. Она не требует сборки и не затрагивает `main`.
 
-Владелец репозитория один раз включает Pages в [Settings → Pages](https://github.com/Medvedolog/medvemodem/settings/pages): **Source = Deploy from a branch**, **Branch = gh-pages**, **Folder = /(root)**, **Save**. После публикации основной адрес: https://medvedolog.github.io/medvemodem/
+GitHub Pages автоматически включился после создания `gh-pages`. Публикация подтверждена успешным workflow `pages build and deployment`; адрес: https://medvedolog.github.io/medvemodem/ . Настройка публикации: [Settings → Pages](https://github.com/Medvedolog/medvemodem/settings/pages), ветка `gh-pages`, корень `/(root)`.
 
-Пока Pages не включён, для просмотра в браузере используется ссылка raw.githack выше: это сторонний HTML CDN, он может показывать однократное предупреждение о внешнем HTML. Файл не подключается к настоящим модемам и сервисам; все значения вымышлены.
+GitHub Pages публикует HTML напрямую, поэтому исходный код на github.com/blob открывать не нужно. Если сайт недоступен, временный резервный адрес: https://rawcdn.githack.com/Medvedolog/medvemodem/988734d31d8c015f3a5d2638ad7701d4fde461bf/index.html (сторонний CDN может показывать предупреждение о внешнем HTML). Файл не подключается к настоящим модемам и сервисам; все значения вымышлены.
 
-При обновлении демонстрации следует синхронизировать `gh-pages/index.html` с новым HTML-генератором и заменить временную CDN-ссылку на адрес GitHub Pages.
+При обновлении демонстрации следует синхронизировать `gh-pages/index.html` с новым HTML-генератором.
