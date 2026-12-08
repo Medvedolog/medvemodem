@@ -33,7 +33,7 @@ jobs:
           sh tests/test-installer-locks.sh
           sh tests/test-package-locks.sh
           sh tests/test-bot-update-versions.sh
-      - name: Interactive LuCI demo: scenarios and Podkop 0.8 contracts
+      - name: 'Interactive LuCI demo: scenarios and Podkop 0.8 contracts'
         run: |
           node tests/test-luci-demo.cjs
           node tests/test-luci-demo-podkop.cjs
