@@ -17,6 +17,18 @@ function demoPanelRefresh() {
   var proxy = el('demo-podkop');
   proxy.checked = DEMO.podkop;
   el('demo-proxy-down').checked = DEMO.proxyDown;
+  el('demo-time').value = String(PODKOP_DEMO.time_s);
+  el('demo-direct-order').value = PODKOP_DEMO.sections[0].id === 'direct_ru' ? 'above' : 'below';
+  el('demo-direct-enabled').checked = podkopSection('direct_ru').enabled;
+  el('demo-timer').textContent = demoT('podkop.timers', podkopConfig().hold_s, podkopConfig().clear_s);
+  var state = podkopStatus(), reason = podkopGuard('podkop', podkopConfig().section, podkopConfig().direct);
+  el('demo-podkop-state').textContent = demoT('podkop.status', state.on ? state.server : demoT('podkop.inactive'),
+    state.on ? state.delay_ms + ' ms' : '—', state.whole_refused || reason || demoT('podkop.guarded'),
+    PODKOP_DEMO.reloads);
+  PODKOP_DEMO.servers.forEach(function(s, index) {
+    var select = el('demo-server-' + index);
+    if (select) select.value = s.reach;
+  });
   DEMO_LINKS.forEach(function(link) {
     var s = el('demo-link-' + link.key);
     if (s) s.value = DEMO.links[link.key];
@@ -60,6 +72,38 @@ function demoPanelInit() {
   });
   document.getElementById('demo-proxy-down').addEventListener('change', function(ev) {
     DEMO.proxyDown = ev.target.checked; DEMO.scenario = 'custom'; demoRecompute(demoT(DEMO.proxyDown ? 'event.proxy.down' : 'event.proxy.up')); go(MOCK_PAGE);
+  });
+  var serverPanel = document.getElementById('demo-servers');
+  PODKOP_DEMO.servers.forEach(function(s, i) {
+    var label = document.createElement('label'), title = document.createElement('strong'), detail = document.createElement('small');
+    title.textContent = s.tag;
+    detail.textContent = demoT('podkop.latency', s.delay);
+    var field = document.createElement('select'); field.id = 'demo-server-' + i;
+    field.setAttribute('aria-label', s.tag);
+    ['wl', 'normal', 'down'].forEach(function(key) {
+      var option = document.createElement('option'); option.value = key; option.textContent = demoT('podkop.reach.' + key);
+      field.append(option);
+    });
+    field.addEventListener('change', function() {
+      s.reach = field.value; DEMO.scenario = 'custom';
+      demoRecompute(demoT('podkop.serverChanged', s.tag)); go(MOCK_PAGE);
+    });
+    label.append(title, detail, field); serverPanel.append(label);
+  });
+  document.getElementById('demo-time').addEventListener('change', function(ev) {
+    PODKOP_DEMO.time_s = +ev.target.value; DEMO.scenario = 'custom';
+    demoRecompute(demoT('podkop.timeChanged', PODKOP_DEMO.time_s)); go(MOCK_PAGE);
+  });
+  document.getElementById('demo-direct-order').addEventListener('change', function(ev) {
+    var list = PODKOP_DEMO.sections, direct = podkopSection('direct_ru');
+    list.splice(list.indexOf(direct), 1);
+    if (ev.target.value === 'above') list.unshift(direct); else list.push(direct);
+    PODKOP_DEMO.reloads++; DEMO.scenario = 'custom';
+    demoRecompute(demoT('podkop.orderChanged')); go(MOCK_PAGE);
+  });
+  document.getElementById('demo-direct-enabled').addEventListener('change', function(ev) {
+    podkopSection('direct_ru').enabled = ev.target.checked; DEMO.scenario = 'custom';
+    demoRecompute(demoT('podkop.orderChanged')); go(MOCK_PAGE);
   });
   document.getElementById('demo-site').addEventListener('change', demoPanelRefresh);
   demoPanelRefresh();

@@ -28,6 +28,14 @@
 .demo-log li { margin-bottom: 3px; }
 @media (max-width: 650px) { .demo-shell { padding: 0 8px; } .demo-card { padding: 10px; } .demo-actions { width: 100%; }
   .demo-actions select { flex: 1; min-width: 170px; } .demo-link { min-width: 0; } }
+.demo-podkop-fixture { margin: 12px 0; border: 1px solid var(--border-color-medium, #d0d7de);
+  border-radius: 9px; padding: 10px 12px; min-width: 0; }
+.demo-podkop-fixture legend { font-weight: 700; font-size: 13px; padding: 0 7px; }
+.demo-podkop-fixture .demo-line { margin-bottom: 8px; }
+.demo-sub-servers { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 7px 12px; }
+.demo-sub-servers label { display: flex; flex-direction: column; font-size: 12px; gap: 3px; min-width: 0; }
+.demo-sub-servers label small { color: var(--text-color-low, #59636e); overflow-wrap: anywhere; }
+.demo-sub-servers select { width: 100%; }
 /* The live demo panel is outside #view, so position it beside Footstrap's sidebar too.
  * These rules load after theme.css and must override .demo-shell's margin:auto. */
 .demo-card button, .demo-card select {

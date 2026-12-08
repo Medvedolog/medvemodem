@@ -48,6 +48,7 @@ function demoScenario(id) {
   DEMO.scenario = id;
   WORLD.devices.forEach(function(d) { delete d.frozen; delete d.connection.deactivated; });
   DEMO.links = Object.assign({}, s.links);
+  PODKOP_DEMO.time_s = 240; // one scenario represents time after the hold/clear timers
   DEMO.proxyDown = !!s.proxyDown;
   DEMO.whitelist = null;
   demoRecompute(demoT('scenario.' + id + '.note'));
@@ -62,6 +63,7 @@ function demoReset() {
   WORLD.devices.forEach(function(d) { delete d.frozen; delete d.connection.deactivated; });
   DEMO.log = [];
   WORLD.events = [];
+  podkopReset();
   return demoScenario('normal');
 }
 function demoRecompute(note) {
@@ -72,8 +74,9 @@ function demoRecompute(note) {
     eligible.filter(function(l) { return DEMO.links[l.key] === 'limited'; })[0] || null;
   DEMO.active = active ? active.key : null;
   var state = active ? DEMO.links[active.key] : 'none';
-  var tunneled = state === 'limited' && DEMO.podkop && !DEMO.proxyDown;
   DEMO.status = state === 'ok' ? 'available' : state === 'limited' ? 'limited' : 'unavailable';
+  podkopSync(state);
+  var tunneled = state === 'limited' && PODKOP_DEMO.on;
   var paths = DEMO_LINKS.map(function(l) {
     var s = DEMO.links[l.key], d = l.id && WORLD.devices.find(function(x) { return x.device_id === l.id; });
     var up = s !== 'down' && !(d && (d.frozen || d.connection.deactivated || d.session.state === 'disconnected'));
@@ -98,12 +101,12 @@ function demoRecompute(note) {
     return p;
   });
   var carrier = active && { device: active.device, device_id: active.id || null, name: active.label };
-  var wlmode = { enabled: true, manager: 'podkop', label: 'Podkop 0.8 · demo-vless-1', server: 'demo-vless-1',
-    auto: true, on: tunneled, limited: state === 'limited', since: tunneled ? demoStamp() - 70 : null,
-    off_why: tunneled ? '' : 'the carrier is whole again', error: DEMO.proxyDown && state === 'limited' ? 'proxy server unavailable' : '' };
+  var wlmode = podkopStatus();
   WORLD.uplink = { internet: DEMO.status, backup_ready: paths.some(function(p) { return p.role === 'backup_ready'; }),
     default_device: active ? active.device : null, carrier: carrier || null, paths: paths, wlmode: wlmode,
-    tunnel: state === 'limited' ? { ok: tunneled, via: 'podkop 0.8', outbound: 'demo-vless-1', delay_ms: tunneled ? 89 : null } : null,
+    tunnel: state === 'limited' ? { ok: tunneled, via: 'podkop 0.8', outbound: PODKOP_DEMO.server,
+      delay_ms: tunneled ? PODKOP_DEMO.delay_ms : null, whole: !PODKOP_DEMO.whole_refused,
+      whole_refused: PODKOP_DEMO.whole_refused } : null,
     wired: [{ interface: 'wan', device: 'eth0', name: 'Ethernet WAN', proto: 'dhcp', metric: 100, up: DEMO.links.wan !== 'down',
       ipv4: '192.0.2.10/24', gateway4: '192.0.2.1', dns: ['192.0.2.1'] }],
     services: [{ name: 'podkop', running: DEMO.podkop, restart: true }],
@@ -128,12 +131,12 @@ function demoSite(name) {
   };
   var s = sites[name] || sites.github, raw = DEMO.active && DEMO.links[DEMO.active], shouldTunnel = DEMO.podkop && (s.viaPodkop || (raw === 'limited' && !s.allowlist));
   var route = shouldTunnel ? 'Podkop 0.8' : demoT('route.direct');
-  var accessible = !!raw && raw !== 'no_internet' && (shouldTunnel ? DEMO.podkop && !DEMO.proxyDown && (raw === 'ok' || s.allowlist || raw === 'limited') :
+  var accessible = !!raw && raw !== 'no_internet' && (shouldTunnel ? PODKOP_DEMO.on && (raw === 'ok' || s.allowlist || raw === 'limited') :
     raw === 'ok' || raw === 'limited' && s.allowlist);
-  if (raw === 'limited' && shouldTunnel && !DEMO.proxyDown && DEMO.podkop) accessible = true;
+  if (raw === 'limited' && shouldTunnel && PODKOP_DEMO.on) accessible = true;
   if (name === 'proxy' && DEMO.proxyDown) accessible = false;
   return { label: demoT('site.' + name), route: route, accessible: !!accessible, reason: !raw ? demoT('probe.noChannel') :
-    shouldTunnel && DEMO.proxyDown ? demoT('probe.proxyDown') : raw === 'limited' && !accessible ? demoT('probe.notListed') :
+    shouldTunnel && !PODKOP_DEMO.on ? demoT('probe.proxyDown') : raw === 'limited' && !accessible ? demoT('probe.notListed') :
     accessible ? demoT(shouldTunnel ? 'probe.tunnel' : 'probe.direct') : demoT('probe.failed') };
 }
 demoScenario('normal');

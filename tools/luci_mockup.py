@@ -136,6 +136,20 @@ def main():
    <div class="demo-links" id="demo-links"></div>
    <div class="demo-line"><label class="demo-check"><input type="checkbox" id="demo-podkop" checked> <span data-demo-i18n="stand.podkop">Podkop 0.8 включён</span></label>
     <label class="demo-check"><input type="checkbox" id="demo-proxy-down"> <span data-demo-i18n="stand.proxyDown">Прокси-сервер не отвечает</span></label></div>
+   <fieldset class="demo-podkop-fixture"><legend data-demo-i18n="podkop.title">Подписки Podkop 0.8 и правила direct</legend>
+    <div class="demo-line"><label for="demo-time" data-demo-i18n="podkop.time">Прошло с изменения связи:</label>
+     <select id="demo-time"><option value="0">0 s</option><option value="30">30 s</option><option value="60">60 s</option>
+      <option value="180">180 s</option><option value="240">240 s</option></select>
+     <span id="demo-timer" class="demo-caption"></span></div>
+    <div class="demo-line"><label for="demo-direct-order" data-demo-i18n="podkop.order">Порядок секции direct:</label>
+     <select id="demo-direct-order"><option value="above" data-demo-i18n="podkop.above">Перед прокси</option>
+      <option value="below" data-demo-i18n="podkop.below">После прокси (ошибка)</option></select>
+     <label class="demo-check"><input type="checkbox" id="demo-direct-enabled" checked>
+      <span data-demo-i18n="podkop.directEnabled">Direct включён</span></label></div>
+    <div id="demo-servers" class="demo-sub-servers" aria-label="Subscription server reachability"></div>
+    <p id="demo-podkop-state" class="demo-caption" role="status"></p>
+    <p class="demo-caption" data-demo-i18n="podkop.disclaimer">Это фиктивные подписки. Настоящие адреса, ключи и API Podkop не загружаются.</p>
+   </fieldset>
    <div class="demo-line" style="margin-top: 8px"><label for="demo-site" data-demo-i18n="stand.site">Проверить ресурс:</label>
     <select id="demo-site"><option value="yandex" data-demo-i18n="site.yandex">Яндекс</option><option value="github" data-demo-i18n="site.github">GitHub</option><option value="youtube" data-demo-i18n="site.youtube">YouTube</option>
      <option value="telegram" data-demo-i18n="site.telegram">Telegram</option><option value="proxy" data-demo-i18n="site.proxy">Сервер Podkop</option></select></div>
@@ -154,6 +168,7 @@ var CATALOG = {script_json(tr)}, PLURAL = {script_json(plural)};
 var SOURCES = {script_json(sources)};
 {(HERE / 'i18n.js').read_text()}
 {(HERE / 'world.js').read_text()}
+{(HERE / 'podkop.js').read_text()}
 WORLD.status.version = {script_json(version)};
 {(HERE / 'scenarios.js').read_text()}
 {(HERE / 'panel.js').read_text()}

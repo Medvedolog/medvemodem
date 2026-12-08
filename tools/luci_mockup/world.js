@@ -65,7 +65,9 @@ var WORLD = {
              cfg02: { '.name': 'cfg02', device_id: 'usb-serial:ep06e000', name: 'Quectel EP06-E · LTE' },
              cfg03: { '.name': 'cfg03', device_id: 'usb-port:2-1.3', name: 'Huawei E3372h · HiLink' } },
     sim: {}, ussd: {}, wlmode: { wlmode: { '.name': 'wlmode', enabled: '1', auto: '1', manager: 'podkop', section: 'main',
-      mode: 'auto', lan: '1', router: '1', server: ['demo-vless-1'], probe: ['github.com', 'youtube.com'] } }
+      mode: 'pool', lan: '1', router: '1', direct: 'direct_ru', unguarded: '0', hold_s: '60', clear_s: '180',
+      server: ['sub_a: WL Germany 01', 'sub_b: WL Finland 03', 'sub_b: WL Backup 05'],
+      probe: ['ya.ru', 'gosuslugi.ru', 'max.ru'] } }
   }
 };
 WORLD.uplink = {};

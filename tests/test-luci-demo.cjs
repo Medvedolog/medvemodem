@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const root = path.join(__dirname, '..');
 const context = { console, Date, Math, window: {} };
 vm.createContext(context);
-for (const name of ['i18n.js', 'world.js', 'scenarios.js'])
+for (const name of ['i18n.js', 'world.js', 'podkop.js', 'scenarios.js'])
   vm.runInContext(fs.readFileSync(path.join(root, 'tools', 'luci_mockup', name), 'utf8'), context, { filename: name });
 const evalJS = expr => vm.runInContext(expr, context);
 const verify = (scenario, active, status, tunnel) => {

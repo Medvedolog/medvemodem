@@ -125,11 +125,10 @@ var rpc = { declare: function(o) { return function() {
   case 'recover': return Promise.resolve({ device_id: id, level: a[1], result: 'started' });
   case 'check': case 'bringup': return Promise.resolve({ device_id: id, result: 'started' });
   case 'wlmode': {
-    if (id === 'on') { DEMO.podkop = true; DEMO.proxyDown = false; }
-    if (id === 'off') DEMO.podkop = false;
-    if (id === 'auto') DEMO.podkop = true;
-    if (id && id !== 'status') demoRecompute(demoT('event.podkop.mode', id));
-    return Promise.resolve({ wlmode: clone(WORLD.uplink.wlmode) });
+    var result = podkopAction(id || 'status');
+    if (id !== 'status') { demoRecompute(demoT('event.podkop.mode', id)); }
+    return Promise.resolve(result.result ? Object.assign(result, { wlmode: clone(WORLD.uplink.wlmode) }) :
+      { wlmode: clone(WORLD.uplink.wlmode) });
   }
   default: return Promise.resolve({ device_id: id, result: 'done' });
   }
@@ -173,15 +172,9 @@ var fsx = { read: function() { return Promise.resolve(''); }, exec: function(cmd
       left_s: Math.max(0, DEMO.whitelist.ends - demoStamp()), style: DEMO.whitelist.style } : { ok: true, active: false });
   }
   if (/\/wlmode$/.test(cmd)) {
-    if (args[0] === 'detect') return out({ ok: true, managers: ['podkop'], podkop: true, forkop: false });
-    if (args[0] === 'servers') return out({ ok: true, servers: ['demo-vless-1', 'demo-vless-fallback'],
-      names: [demoT('runtime.proxy.primary'), demoT('runtime.proxy.backup')], now: 'demo-vless-1', now_name: demoT('runtime.proxy.name'), native: true,
-      sources: [{ name: 'demo', label: demoT('runtime.proxy.source'), used: true }] });
-    if (args[0] === 'hints') return out({ ok: true, hints: { 'demo-vless-1': true, 'demo-vless-fallback': false } });
-    if (args[0] === 'probe') return out({ ok: true, hosts: { 'github.com': DEMO.status === 'limited' ? 'tunnel' : 'direct',
-      'youtube.com': DEMO.podkop ? 'tunnel' : 'direct' } });
-    if (args[0] === 'guard') return out({ ok: true, whole: true });
-    return out({ ok: true, manager: 'podkop', mode: DEMO.podkop ? 'on' : 'off' });
+    var answer = podkopHelper(args);
+    if (args[0] === 'raise' && answer.ok) demoRecompute(demoT('podkop.directRaised'));
+    return out(answer);
   }
   if (/ttl-fix$/.test(cmd)) return out({ wwan0: { ttl: 64, packets: 1234, egress: true } });
   if (/pkg-install$/.test(cmd)) return out({ ok: true, pm: 'apk', openwrt: '25.12.0', supported: true, state: 'idle', components: [
