@@ -136,9 +136,290 @@ static void one_shot(struct mm_registry *reg)
 	json_object_put(scan);
 }
 
+/*
+ * The console's answers (the owner, 2026-12-07: «medvemodem list выдаёт простыню json … по умолчанию везде
+ * человекочитаемое»): on a terminal (or with --text) short plain English, the engine's JSON with -e/--json and
+ * whenever the output is piped, so LuCI, the scripts and jsonfilter read what they always read.
+ */
+static bool human;		/* plain text instead of JSON */
+static bool human_cut;		/* something left out: the footer names -e */
+static const char *human_cmd = "";
+
+/* identifiers are never printed in the plain view (the TUI's rule: --show-identifiers); a key's own word only */
+static bool human_hidden(const char *k)
+{
+	/* "pin" stays: it is the pinned channel there; a SIM's PIN is never served (the external audit of fb354160, the
+	 * second report: eid and the PIN's other names) */
+	static const char *const keys[] = { "imei", "iccid", "imsi", "eid", "serial", "sim_key", "msisdn", "password", "secret",
+					    "token", "pincode", "puk", "web_password", "apn_password", NULL };
+
+	for (int i = 0; keys[i]; i++)
+		if (!strcmp(k, keys[i]))
+			return true;
+	return false;
+}
+
+static bool human_empty(json_object *v)
+{
+	return !v || (json_object_is_type(v, json_type_string) && !*json_object_get_string(v)) ||
+	       (json_object_is_type(v, json_type_array) && !json_object_array_length(v)) ||
+	       (json_object_is_type(v, json_type_object) && !json_object_object_length(v));
+}
+
+static bool human_scalar(json_object *v)
+{
+	return !json_object_is_type(v, json_type_object) && !json_object_is_type(v, json_type_array);
+}
+
+/* an id named for the USB serial shows its last four characters only: on some modems that serial is the IMEI (the
+ * external audit of fb354160, 08: «list --text» printed it whole). The JSON keeps the id. */
+static const char *human_masked(const char *s)
+{
+	static char buf[4][48];
+	static int next;
+	size_t n;
+
+	if (!s || strncmp(s, "usb-serial:", 11))
+		return s;
+	n = strlen(s + 11);
+	next = (next + 1) % 4;
+	snprintf(buf[next], sizeof(buf[next]), "usb-serial:…%s", n > 4 ? s + 11 + n - 4 : s + 11);
+	return buf[next];
+}
+
+static const char *human_word(json_object *v)
+{
+	if (json_object_is_type(v, json_type_boolean))
+		return json_object_get_boolean(v) ? "yes" : "no";
+	return human_masked(json_object_get_string(v));
+}
+
+static void human_value(const char *key, json_object *v, int indent, int depth);
+
+static void human_object(json_object *o, int indent, int depth)
+{
+	json_object_object_foreach(o, k, v) {
+		if (human_empty(v))
+			continue;
+		if (indent < 0) {	/* the first field of a list item, on its «-» line */
+			if (!human_scalar(v) || human_hidden(k)) {
+				putchar('\n');
+				indent = -indent;
+			} else {
+				printf("%s: %s\n", k, human_word(v));
+				indent = -indent;
+				continue;
+			}
+		}
+		if (human_hidden(k)) {
+			human_cut = true;
+			continue;
+		}
+		human_value(k, v, indent, depth);
+	}
+}
+
+static void human_value(const char *key, json_object *v, int indent, int depth)
+{
+	size_t n, i;
+
+	if (human_empty(v))
+		return;
+	if (human_scalar(v)) {
+		printf("%*s%s: %s\n", indent, "", key, human_word(v));
+		return;
+	}
+	if (depth >= 3) {
+		printf("%*s%s: …\n", indent, "", key);
+		human_cut = true;
+		return;
+	}
+	if (json_object_is_type(v, json_type_object)) {
+		printf("%*s%s:\n", indent, "", key);
+		human_object(v, indent + 2, depth + 1);
+		return;
+	}
+	n = json_object_array_length(v);
+	for (i = 0; i < n && human_scalar(json_object_array_get_idx(v, i)); i++)
+		;
+	if (i == n) {
+		printf("%*s%s: ", indent, "", key);
+		for (i = 0; i < n && i < 8; i++)
+			printf("%s%s", i ? ", " : "", human_word(json_object_array_get_idx(v, i)));
+		if (n > 8) {
+			printf(", … %zu more", n - 8);
+			human_cut = true;
+		}
+		putchar('\n');
+		return;
+	}
+	printf("%*s%s:\n", indent, "", key);
+	for (i = 0; i < n && i < 10; i++) {
+		json_object *e = json_object_array_get_idx(v, i);
+
+		if (human_scalar(e)) {
+			printf("%*s- %s\n", indent + 2, "", human_word(e));
+		} else {
+			printf("%*s- ", indent + 2, "");
+			human_object(e, -(indent + 4), depth + 1);
+		}
+	}
+	if (n > 10) {
+		printf("%*s… %zu more\n", indent + 2, "", n - 10);
+		human_cut = true;
+	}
+}
+
+static const char *human_str(json_object *o, const char *path)
+{
+	char buf[128], *k, *save = NULL;
+	json_object *v = o;
+
+	snprintf(buf, sizeof(buf), "%s", path);
+	for (k = strtok_r(buf, ".", &save); k && v; k = strtok_r(NULL, ".", &save))
+		v = json_object_object_get(v, k);
+	return v && human_scalar(v) && !json_object_is_type(v, json_type_null) && *json_object_get_string(v) ? human_word(v) : NULL;
+}
+
+/* list: one modem a line */
+static void human_list(json_object *arr)
+{
+	size_t n = json_object_array_length(arr), i;
+	int w[4] = { 2, 5, 5, 9 };
+	char (*cell)[4][96] = calloc(n ? n : 1, sizeof(*cell));
+	const char *head[] = { "ID", "MODEL", "OWNER", "INTERFACE" };
+
+	if (!cell)
+		return;
+	if (!n) {
+		puts("No modems found.");
+		free(cell);
+		return;
+	}
+	for (i = 0; i < n; i++) {
+		json_object *d = json_object_array_get_idx(arr, i);
+		const char *own = human_str(d, "owner.session"), *iface = human_str(d, "connection.interface");
+
+		if (!own || !strcmp(own, "unresolved"))
+			own = human_str(d, "owner.control");
+		/* a modem present by its USB port, which the commands take too, when its id would be masked */
+		snprintf(cell[i][0], 96, "%s", json_object_get_boolean(json_object_object_get(d, "present")) &&
+			 human_str(d, "attachment_id") && human_str(d, "device_id") && !strncmp(human_str(d, "device_id"), "usb-serial:", 11) ?
+			 human_str(d, "attachment_id") : human_str(d, "device_id") ? human_str(d, "device_id") : "?");
+		snprintf(cell[i][1], 96, "%s%s%s", human_str(d, "manufacturer") ? human_str(d, "manufacturer") : "",
+			 human_str(d, "manufacturer") && human_str(d, "product") ? " " : "", human_str(d, "product") ? human_str(d, "product") : "");
+		if (!*cell[i][1])
+			snprintf(cell[i][1], 96, "%s", human_str(d, "vidpid") ? human_str(d, "vidpid") : "USB modem");
+		snprintf(cell[i][2], 96, "%s", own ? own : "—");
+		snprintf(cell[i][3], 96, "%s%s", iface ? iface : "—",
+			 json_object_get_boolean(json_object_object_get(d, "present")) ? "" : " (unplugged)");
+		for (int c = 0; c < 4; c++)
+			if ((int)strlen(cell[i][c]) > w[c])
+				w[c] = (int)strlen(cell[i][c]);
+	}
+	printf("%-*s  %-*s  %-*s  %s\n", w[0], head[0], w[1], head[1], w[2], head[2], head[3]);
+	for (i = 0; i < n; i++)
+		printf("%-*s  %-*s  %-*s  %s\n", w[0], cell[i][0], w[1], cell[i][1], w[2], cell[i][2], cell[i][3]);
+	free(cell);
+	human_cut = true;
+}
+
+/* uplink: where the internet goes and each channel's role */
+static void human_uplink(json_object *o)
+{
+	json_object *paths = json_object_object_get(o, "paths");
+	size_t i;
+
+	printf("Internet: %s", human_str(o, "internet") ? human_str(o, "internet") : "unknown");
+	if (human_str(o, "default_device"))
+		printf(" through %s", human_str(o, "default_device"));
+	putchar('\n');
+	for (i = 0; paths && i < json_object_array_length(paths); i++) {
+		json_object *p = json_object_array_get_idx(paths, i);
+		const char *name = human_str(p, "device_id") ? human_str(p, "device_id") : human_str(p, "interface");
+
+		printf("  %-28s %-12s %s\n", name ? name : "?", human_str(p, "role") ? human_str(p, "role") : "—",
+		       human_str(p, "device") ? human_str(p, "device") : "");
+	}
+	if (json_object_get_boolean(json_object_object_get(json_object_object_get(o, "failover"), "active")))
+		puts("Failover: active");
+	human_cut = true;
+}
+
+/* show: what a modem is and does now; the record whole with -e */
+static void human_show(json_object *d)
+{
+	static const char *const rows[][2] = {
+		{ "ID", "device_id" }, { "Port", "attachment_id" }, { "USB", "vidpid" }, { "Detected as", "detection_status" }, { "Profile", "effective_profile" },
+		{ "Control", "owner.control" }, { "Session", "owner.session" }, { "AT", "owner.at" }, { "Interface", "connection.interface" },
+		{ "Backend", "connection.backend" }, { "Health", "health.state" }, { "Trouble", "health.reason" }, { "Internet", "uplink.role" },
+		{ "Network device", "uplink.device" }, { "Recovery", "recovery.state" }, { "Stability", "stability.state" },
+		{ "Frozen", "frozen" },
+	};
+	const char *m = human_str(d, "manufacturer"), *p = human_str(d, "product");
+	json_object *ports = json_object_object_get(d, "ports");
+
+	printf("%-15s %s%s%s%s\n", "Modem", m ? m : "", m && p ? " " : "", p ? p : "",
+	       json_object_get_boolean(json_object_object_get(d, "present")) ? "" : " (unplugged)");
+	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+		if (human_str(d, rows[i][1]))
+			printf("%-15s %s\n", rows[i][0], human_str(d, rows[i][1]));
+	if (json_object_is_type(ports, json_type_object) && json_object_object_length(ports)) {
+		printf("%-15s", "Ports");
+		json_object_object_foreach(ports, k, v) {
+			if (human_empty(v))
+				continue;
+			printf(" %s ", k);
+			if (human_scalar(v))
+				printf("%s", human_word(v));
+			else if (json_object_is_type(v, json_type_array))
+				for (size_t i = 0; i < json_object_array_length(v); i++)
+					printf("%s%s", i ? "," : "", human_scalar(json_object_array_get_idx(v, i)) ?
+					       human_word(json_object_array_get_idx(v, i)) : "…");
+		}
+		putchar('\n');
+	}
+	human_cut = true;
+}
+
+/* status: the engine itself in a few lines */
+static void human_status(json_object *o)
+{
+	long long up = json_object_get_int64(json_object_object_get(o, "uptime"));
+
+	printf("Engine: %s, up %lldd %02lld:%02lld\n", human_str(o, "version") ? human_str(o, "version") : "?",
+	       up / 86400, up / 3600 % 24, up / 60 % 60);
+	printf("Modems: %s, leases: %s\n", human_str(o, "devices") ? human_str(o, "devices") : "0", human_str(o, "leases") ? human_str(o, "leases") : "0");
+	printf("ModemManager: %s, %s modem(s)\n", human_str(o, "modemmanager.backend") ? human_str(o, "modemmanager.backend") : "?",
+	       human_str(o, "modemmanager.modems") ? human_str(o, "modemmanager.modems") : "0");
+	printf("Memory: %s kB, crashes since boot: %s\n", human_str(o, "self.rss_kb") ? human_str(o, "self.rss_kb") : "?",
+	       human_str(o, "services.medvemodem.crashes_since_boot") ? human_str(o, "services.medvemodem.crashes_since_boot") : "0");
+	human_cut = true;
+}
+
 static void print(json_object *o)
 {
-	puts(json_object_to_json_string_ext(o, JSON_C_TO_STRING_PRETTY));
+	if (!human) {
+		puts(json_object_to_json_string_ext(o, JSON_C_TO_STRING_PRETTY));
+		return;
+	}
+	if ((!strcmp(human_cmd, "list") || !strcmp(human_cmd, "resolve")) && json_object_is_type(o, json_type_array))
+		human_list(o);
+	else if (!strcmp(human_cmd, "uplink") && json_object_is_type(o, json_type_object))
+		human_uplink(o);
+	else if (!strcmp(human_cmd, "status") && json_object_is_type(o, json_type_object))
+		human_status(o);
+	else if ((!strcmp(human_cmd, "show") || !strcmp(human_cmd, "lookup")) && json_object_object_get(o, "device_id"))
+		human_show(o);
+	else if (json_object_is_type(o, json_type_object))
+		human_object(o, 0, 0);
+	else if (json_object_is_type(o, json_type_array) && !json_object_array_length(o))
+		puts("Nothing.");
+	else
+		human_value("items", o, 0, 0);
+	if (human_cut)
+		puts("(all fields: add -e)");
+	human_cut = false;
 }
 
 static int cmd_list(void)
@@ -689,7 +970,7 @@ static int cmd_diag_profile(const char *id, const char *label, bool to_stdout, b
 				json_object_object_add(bundle, "radio", radio);
 			}
 			if (w && ctl && !strcmp(ctl, "hilink") && json_object_object_get(w, "web")) {
-				static const char *const fields[] = { "kind", "auth", "wait_s", "password_saved", "sim", "network", "data_link", "sim_code",
+				static const char *const fields[] = { "kind", "auth", "login_step", "wait_s", "password_saved", "sim", "network", "data_link", "sim_code",
 									      NULL };
 
 				web = json_object_new_object();
@@ -1159,6 +1440,7 @@ static void usage(FILE *f)
 	fprintf(f,
 		"Usage: medvemodem top|tui [<device-id>] [--once] [--show-identifiers] [--no-color] [--ascii] [--width N] [--lang en|ru]\n"
 		"       medvemodem version\n"
+		"       (on a terminal the answers are plain text: add -e or --json for the engine's JSON, --text to force text)\n"
 		"       medvemodem list\n"
 		"       medvemodem show <device-id|attachment-id>\n"
 		"       medvemodem resolve\n"
@@ -1229,6 +1511,25 @@ int main(int argc, char **argv)
 	if (argc < 2) {
 		usage(stderr);
 		return 2;
+	}
+	/* -e/--json the engine's JSON, --text plain words; without either, plain on a terminal only. The machine
+	 * commands (diag, dns-check, web-*) and those with their own switch (events, top) keep theirs */
+	{
+		static const char *const own[] = { "diag", "dns-check", "web-signal", "web-sms", "web-act", "events", "top", "tui", "version", NULL };
+		bool mine = true, json = false, text = false;
+
+		for (int i = 0; own[i]; i++)
+			if (!strcmp(argv[1], own[i]))
+				mine = false;
+		while (mine && argc > 2 && (!strcmp(argv[argc - 1], "-e") || !strcmp(argv[argc - 1], "--json") || !strcmp(argv[argc - 1], "--text"))) {
+			if (!strcmp(argv[argc - 1], "--text"))
+				text = true;
+			else
+				json = true;
+			argv[--argc] = NULL;
+		}
+		human = mine && !json && (text || isatty(STDOUT_FILENO));
+		human_cmd = argv[1];
 	}
 
 	if ((!strcmp(argv[1], "version") || !strcmp(argv[1], "--version") || !strcmp(argv[1], "-v")) && argc == 2)
@@ -1409,7 +1710,10 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(argv[1], "channels") && argc == 2) {
 		json_object *c = channels();
-		puts(json_object_to_json_string_ext(c, JSON_C_TO_STRING_PLAIN));
+		if (human)
+			print(c);
+		else
+			puts(json_object_to_json_string_ext(c, JSON_C_TO_STRING_PLAIN));
 		json_object_put(c);
 		return 0;
 	}

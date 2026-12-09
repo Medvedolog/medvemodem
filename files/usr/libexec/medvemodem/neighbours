@@ -87,6 +87,7 @@ audit_scan() {
     for spec in \
         '/usr/lib/rooter:rooter' '/etc/init.d/rooter:rooter' \
         '/etc/init.d/automodem:automodem' '/usr/lib/automodem:automodem' \
+        '/usr/bin/automodem:automodem' '/usr/share/automodem/modems.conf:automodem' \
         '/etc/init.d/santa-hotplug:santa' '/etc/init.d/santa_hotplug:santa' \
         '/etc/init.d/easyconfig_modemdetect:easyconfig'; do
         path=${spec%%:*}; family=${spec#*:}

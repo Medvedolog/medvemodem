@@ -166,6 +166,15 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 
 		snprintf(buf, size, "ModemManager state failed%s%s", why ? ": " : "", why ? why : "");
 		f->evidence = buf;
+		/* ModemManager could not read what the modem is (its QMI did not answer the capabilities): a hung control
+		 * channel, the modem's own reset by symptom, then the USB (another modem manager 4.1.17 resets on it, 2026-12-09) */
+		if (why && !strcmp(why, "unknown-capabilities")) {
+			f->reason = "control_hung";
+			f->ladder[f->n++] = 4;
+			f->ladder[f->n++] = 6;
+			f->threshold = cfg->failed_ms;
+			return true;
+		}
 		if (why && strstr(why, "sim")) {
 			f->reason = "sim";
 			f->blocked = "a SIM problem is reported, not reset";
@@ -176,6 +185,20 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 		f->ladder[f->n++] = 4;
 		f->ladder[f->n++] = 6;
 		f->threshold = cfg->failed_ms;
+		return true;
+	}
+	/* ModemManager found its control port answering neither QMI nor MBIM (the owner's DW5821e, 2026-12-09: the AT
+	 * answered, qmicli's CID allocation timed out): the module is hung; no report, rebind or port power of ours cured
+	 * it, a cold power cycle does; its own reset over AT may */
+	if (!mm && str(srv, "mm_control_silent")) {
+		snprintf(buf, size, "ModemManager: the control port %s does not answer (no QMI/MBIM, or no QMI client left)",
+			 *str(srv, "mm_control_silent") ? str(srv, "mm_control_silent") : "of the modem");
+		f->reason = "control_hung";
+		f->evidence = buf;
+		/* the modem may still answer AT: its own reset over AT, once (the owner, 2026-12-09: «хотя бы по АТ»); after
+		 * it, or where there is none, the power cut is said */
+		f->ladder[f->n++] = 4;
+		f->threshold = 0;
 		return true;
 	}
 	/* ModemManager runs and should hold the modem but has no object for it (gave up probing a booting modem) */
@@ -194,6 +217,18 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 		f->reason = "proto_missing";
 		f->evidence = buf;
 		f->blocked = "the protocol package is missing: installing it is the fix, not a reset";
+		return true;
+	}
+	/* another interface of this modem holds its one connection (a gone modem's of the same port that the engine may not
+	 * take down: frozen, or not the engine's): every connect of ours fails, and a reset only hands the modem to it again
+	 * (a tester's EP06-E, 2026-12-08: the T99W175's mm1 connected it, mm0 failed, and the session restart, the reset and
+	 * the reboot ran in a loop, cutting the connection mm1 had) */
+	if (sess && json_object_get_boolean(get(sess, "managed")) && str(sess, "twin") &&
+	    (is(str(sess, "state"), "failed") || is(str(sess, "state"), "down") || is(str(sess, "state"), "disconnected"))) {
+		snprintf(buf, size, "interface %s of the same modem holds its connection", str(sess, "twin"));
+		f->reason = "iface_twin";
+		f->evidence = buf;
+		f->blocked = "another interface of this modem holds its connection: taking it down is the fix, not a reset";
 		return true;
 	}
 	/* a session the engine runs (its configuration owns the interface), not one taken down on purpose */
@@ -263,6 +298,15 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 
 #define MM_WATCH_MEMO_MS 900000LL	/* how long the levels tried for «no internet» outlive a clear */
 
+/* the findings a step of their own ladder clears for a while: «no internet» (a reconnect restarts the check) and
+ * «ModemManager holds no modem» (the control step reports the ports again, MM probes them and the finding waits; the
+ * owner's DW5821e in MBIM, 2026-12-09: the control step every 2.4 min for 13 hours, each «succeeded», never the USB
+ * reset, never a word that it does not help) */
+static bool memorised(const char *reason)
+{
+	return is(reason, "no_internet") || is(reason, "mm_not_holding") || is(reason, "control_hung");
+}
+
 static bool tried(json_object *state, int level)
 {
 	json_object *t = get(state, "tried");
@@ -299,7 +343,8 @@ json_object *mm_watch_step(json_object *srv, json_object *state, long long now_m
 		/* «no internet» clears whenever a reconnect makes the check start over, not because traffic came back
 		 * (bench 2026-10-20: a UFI with no service and an FM350 with a hung data path got a session reconnect every
 		 * 2-3 min for an hour, each «succeeded»): the levels tried are remembered a while and the ladder climbs */
-		if (is(str(state, "reason"), "no_internet") && get(state, "tried")) {
+		if (memorised(str(state, "reason")) && get(state, "tried")) {
+			json_object_object_add(state, "memo_reason", json_object_new_string(str(state, "reason")));
 			json_object_object_add(state, "memo_tried", json_object_get(get(state, "tried")));
 			json_object_object_add(state, "memo_at", json_object_new_int64(now_ms));
 		}
@@ -313,7 +358,8 @@ json_object *mm_watch_step(json_object *srv, json_object *state, long long now_m
 		json_object_object_del(state, "cleared");
 		json_object_object_add(state, "reason", json_object_new_string(f.reason));
 		json_object_object_add(state, "since", json_object_new_int64(now_ms));
-		if (is(f.reason, "no_internet") && get(state, "memo_tried") && now_ms - num(state, "memo_at") < MM_WATCH_MEMO_MS) {
+		if (memorised(f.reason) && is(str(state, "memo_reason"), f.reason) && get(state, "memo_tried") &&
+		    now_ms - num(state, "memo_at") < MM_WATCH_MEMO_MS) {
 			json_object *t = json_object_new_array(), *m = get(state, "memo_tried");
 			size_t k;
 
@@ -325,6 +371,7 @@ json_object *mm_watch_step(json_object *srv, json_object *state, long long now_m
 		}
 		json_object_object_del(state, "memo_tried");
 		json_object_object_del(state, "memo_at");
+		json_object_object_del(state, "memo_reason");
 	}
 	json_object_object_add(state, "evidence", json_object_new_string(f.evidence ? f.evidence : ""));
 	since = num(state, "since");
@@ -363,6 +410,10 @@ json_object *mm_watch_step(json_object *srv, json_object *state, long long now_m
 					"the data path hangs in the USB network driver after a reconnect and a USB reset: check USB autosuspend, the cable and the hub's power (an FM350 over USB has RNDIS compositions only)" :
 					is(f.reason, "no_internet") ?
 					"carrier restriction: the session has an address but no traffic after a reconnect" :
+					is(f.reason, "control_hung") ?
+					"the modem's control channel is hung: unplug the modem or power the router off for 15-20 s" :
+					is(f.reason, "mm_not_holding") ?
+					"ModemManager does not take the modem after a port report and a USB reset: see its log (logread -e ModemManager); a modem in MBIM may come up in its QMI composition" :
 					is(f.reason, "registration_denied") ?
 					"registration denied: the SIM is barred or not allowed here, or the firmware blocks this country's networks" :
 					"every level of the ladder was tried; manual recovery required"));

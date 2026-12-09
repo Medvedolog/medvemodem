@@ -22,5 +22,10 @@
       "ecm",
       "rndis"
     ]
+  },
+  "recovery": {
+    "status": "field-reported",
+    "at_reset": false,
+    "source": "AT+CFUN=1,1 knocks a Huawei out of its debug composition (another modem manager 4.1.17)"
   }
 }

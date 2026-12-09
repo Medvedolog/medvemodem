@@ -5,9 +5,13 @@
 # another, at most 60 s each: a tunnel or a bypass that started before the modem had dialled sets itself up again
 # with the internet there. Only a name that is an executable /etc/init.d/<name>; nothing else of the router changes.
 INITD=${MEDVEMODEM_INITD:-/etc/init.d}
+# never the router's own services, ModemManager or MedveModem itself (r48 audit: «network» there would have restarted the
+# whole network); the engine's ready_services() holds the same list
+NEVER=" network firewall dnsmasq odhcpd dropbear uhttpd rpcd system sysntpd log boot done umount sysfixtime urandom_seed gpio_switch led cron modemmanager medvemodem "
 status=0
 for s in "$@"; do
 	case "$s" in ''|.*|*[!A-Za-z0-9_.-]*) echo "svc-restart: bad service name" >&2; status=2; continue ;; esac
+	case "$NEVER" in *" $s "*) echo "svc-restart: $s is never restarted by MedveModem" >&2; status=2; continue ;; esac
 	if [ ! -x "$INITD/$s" ]; then
 		echo "svc-restart: $s is not installed" >&2
 		continue

@@ -94,6 +94,13 @@ function ttlForeignText(detail) {
     return sprintf(lang.T('A TTL rule not from MedveModem is set for this modem: %s (TTL %s). Tick “Force TTL” on the modem page and remove that rule: MedveModem follows the modem when its network device changes.',
                           'Для модема задано стороннее правило TTL: %s (TTL %s). Включите «Фиксировать TTL» на странице модема и удалите это правило — MedveModem применяет TTL к самому модему, даже если у него сменится сетевое устройство.'), m[1], m[2]);
 }
+// the operator sends TTL 1 down (the owner, 2026-12-06, MTS): the router online, the LAN not; only the number is read
+function ttlInLowText(detail) {
+    let m = match(type(detail) == 'string' ? detail : '', /^([0-9]{1,3})$/);
+    if (!m) return null;
+    return sprintf(lang.T('The operator sets TTL %s on incoming packets: the router is online, the devices are not (sharing is limited by the operator). “Raise the TTL of incoming packets” in the modem\'s settings works around it.',
+                          'Оператор задаёт входящим пакетам TTL %s: роутер в сети, устройства — нет (раздача ограничена). Обойти это можно в настройках модема: «Увеличивать TTL входящих пакетов».'), m[1]);
+}
 function report(kind, id, previous, current, why) {
     if (!state.baseline || live.notices.enabled != '1' || live.mode == 'off') return;
     // the first 2 min after the engine (re)started: every modem comes up again, one summary says it (plan step 3)
@@ -127,6 +134,12 @@ function report(kind, id, previous, current, why) {
     if (kind == 'ttlforeign') {
         let msg = live.mode == 'critical' ? null : ttlForeignText(current), name = id && state.deviceSafe[id] ? state.deviceSafe[id].name : null;
         if (msg) enqueue(name ? msg + ' · ' + name : msg, 'info', {silent:true});
+        return;
+    }
+    // the LAN without internet while the router has it: a warning, in the critical mode too
+    if (kind == 'ttlinlow') {
+        let msg = ttlInLowText(current), name = id && state.deviceSafe[id] ? state.deviceSafe[id].name : null;
+        if (msg) enqueue(name ? msg + ' · ' + name : msg, 'warning', null);
         return;
     }
     if (kind == 'fastboot') {

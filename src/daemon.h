@@ -296,6 +296,14 @@ void redirect_probe(const char *key, const char *dev, const char *target);	/* ta
 void redirect_mgr_stop(void);
 /* medvemodemd.c: the probe's answer into the path's check (an operator's page host) */
 void reach_redirect_found(const char *key, const char *host);
+/* ---- mgr_arbiter.c: is «the whole internet» the internet (2026-12-08): reach-arbiter through the link, judged by
+ * mm_arbiter_verdict (arbiter.c); the plain check stays and goes first ---- */
+void arbiter_probe(const char *key, const char *dev, const char *plain);	/* plain: the plain check's target */
+bool arbiter_running(const char *key);
+void arbiter_mgr_stop(void);
+/* medvemodemd.c: the verdict into the path's check ("internet", "intercepted", "unknown", "silent": nothing answered on
+ * the plain check's own address, taken against the link the second time in a row) */
+void reach_arbiter_done(const char *key, const char *dev, const char *verdict, const char *why, const char *host);
 /* r94: a HiLink's SMS through its web (mgr_web.c), answered by the SMS manager (mgr_sms.c) */
 bool web_sms_capable(json_object *rec, json_object *srv);
 bool web_sms(json_object *rec, json_object *srv, const char *op, const char *number, const char *text, int index,
@@ -487,8 +495,19 @@ void mbimdns_at_exited(struct at_job *j, json_object *responses, const char *err
 /* mgr_fastboot.c (R14): a modem held in its fastboot loader is sent «reboot» over usbfs, told in the journal and the log */
 void fastboot_tick(void);	/* each uplink pass */
 void fastboot_stop(void);
+/* ---- mgr_ttlin.c: the TTL of what comes in through a modem (the owner, 2026-12-06: MTS sent TTL 1 down) ----
+ * Owns: per modem with a session the TTL of a ping's answer through its device, and whether a low one was told (RAM). */
+void ttlin_tick(void);			/* each uplink pass */
+json_object *ttlin_of(const char *id);	/* {value, at, low?} or NULL (a new object) */
+void ttlin_stop(void);
+
 /* mgr_fcc.c: the Foxconn FCC unlock for a modem no ModemManager holds, on the operator's consent (the hook's button) */
 void fcc_native_tick(void);	/* each uplink pass */
 void fcc_native_stop(void);
+
+/* mgr_profile.c (Alpha 2): the operator's profile (config device / option profile_override) in the automatic one's
+ * place, with auto_profile, effective_profile, profile_source and the compatible profiles in the served view */
+void profile_override_served(json_object *o, json_object *rec);
+void profile_override_stop(void);
 
 #endif

@@ -13,7 +13,18 @@
 #        lan the LAN prefix and with router «@system» (forkop) go into the section's fully_routed_ips, the manager
 #        reloads; podkop-exp has no «@system»: apk/opkg/curl go through the section's mixed proxy (profile.d).
 #        What was added is kept in the ledger first, so off and a crash give back exactly that.
-#   wlmode check                          the pinned server still answers, else the next one of the ledger's list
+#   wlmode guard <mgr> <section> [<direct>] {"why":""} or {"why":"none|missing|off|not_direct|below"}: whether the «direct»
+#        section keeps the manager's direct traffic out of <section> once the whole LAN goes into it (the owner,
+#        2026-12-06: «не пускать КиноПоиск, Яндекс, Госуслуги, MAX ни без, ни под БС через прокси»); <direct> defaults to
+#        medvemodem.wlmode.direct. «on» routes the LAN and the router whole only when this says nothing, or with no
+#        direct section chosen and medvemodem.wlmode.unguarded 1; it pins the server either way and says «whole»
+#   wlmode probe [<mgr>]                  {"hosts":{"<host>":"direct|tunnel|unseen"},"connections":N}: how the open connections
+#        to each site of medvemodem.wlmode.probe (and its subdomains; an address by the destination) leave sing-box now:
+#        by direct-out, by anything else, or none open (FR-1.0d). forkop 2: «forkop clash_api GET /connections»;
+#        podkop-exp names no connections on ubus: its running configuration (RAM) gives the Clash API and its key
+#   wlmode check                          the pinned server still answers, else the next one of the ledger's list; with the
+#        LAN or the router routed whole, a site of the probe list that went through the tunnel takes them out of it until
+#        the mode turns off ("leak" in the ledger; "whole":"leak" and "leak" in every answer, "dropped" true the once)
 #   wlmode off                            the ledger undone: automatic choice back, our values out of the list
 #   wlmode status                         the ledger, or {}
 #   wlmode hints <mgr>                    {"hints":{"<server>":true|false}}: the server's address in the community's
@@ -39,6 +50,10 @@ PROFILE=${MEDVEMODEM_WLMODE_PROFILE:-/etc/profile.d/medvemodem-wlmode.sh}
 URL=${MEDVEMODEM_WLMODE_URL:-https://www.gstatic.com/generate_204}
 CIDR_URL=${MEDVEMODEM_WLMODE_CIDR_URL:-https://raw.githubusercontent.com/hxehex/russia-mobile-internet-whitelist/main/cidrwhitelist.txt}
 CIDR=${MEDVEMODEM_WLMODE_CIDR:-/tmp/medvemodem/wl-cidr.txt}
+RUNCONF=${MEDVEMODEM_PODKOP_RUNCONF:-/var/run/podkop/config.json}
+CURL=${MEDVEMODEM_CURL:-curl}
+UCI_SAVED=${MEDVEMODEM_UCI_SAVEDIR:-/tmp/.uci}	# uci's own staging directory (raise)
+TMPD=${MEDVEMODEM_WLMODE_TMP:-/tmp/medvemodem}
 
 esc() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 # busybox awk, byte by byte: OpenWrt 25.12's busybox has no od, hexdump or xxd (a tester's OPiZ3, 2026-11-08: «od: not
@@ -85,12 +100,12 @@ proxies() {	# <mgr>: the controller's /proxies
 # the section's group tag. podkop-exp 0.8.11+ names its outbounds by the rule's label («Германия-out», a taken name
 # «Германия (main)-out»; «<section>-out» before) and tells the tags in get_proxies (podkop_tags.rules.<section>.selector,
 # 0.8.20 src/backend/plan/build.go): those first, then «<label or section>-out». forkop the section's label or name
-group_of() {	# <mgr> <section>
+group_of() {	# <mgr> <section> [<the controller's /proxies, already read>]
 	case "$1" in
-	podkop) _g=$(jf "$(podkop_run get_proxies)" "@.podkop_tags.rules[\"$(esc "$2")\"].selector")
+	podkop) _g=$(jf "${3:-$(podkop_run get_proxies)}" "@.podkop_tags.rules[\"$(esc "$2")\"].selector")
 		[ -n "$_g" ] || { _l=$(uci -q get "podkop.$2.label" | head -n 1); _g="${_l:-$2}-out"; }
 		echo "$_g" ;;
-	forkop) l=$(uci -q get "forkop.$2.label"); echo "${l:-$2}" ;;
+	forkop) l=$(uci -q get "forkop.$2.label" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'); echo "${l:-$2}" ;;	# trimmed, as its display_name()
 	esac
 }
 
@@ -122,17 +137,27 @@ lan_prefix() {
 	_s=$("$UBUS" call network.interface.lan status 2>/dev/null)
 	_a=$(jf "$_s" '@["ipv4-address"][0].address'); _m=$(jf "$_s" '@["ipv4-address"][0].mask')
 	[ -n "$_a" ] && [ -n "$_m" ] || return 1
-	echo "$_a $_m" | awk '{ split($1, o, "."); m = $2; n = 0; for (i = 1; i <= 4; i++) { b = (m >= 8) ? 8 : (m > 0 ? m : 0); m -= b;
-		v = (b == 0) ? 0 : o[i] - o[i] % (2 ^ (8 - b)); printf "%s%d", (i > 1 ? "." : ""), v } printf "/%d\n", $2 }'
+	# powers of two from a table: «^» needs BusyBox awk's maths, which a build may leave out
+	echo "$_a $_m" | awk 'BEGIN { p[0] = 1; for (i = 1; i <= 8; i++) p[i] = p[i - 1] * 2 }
+		{ split($1, o, "."); m = $2; for (i = 1; i <= 4; i++) { b = (m >= 8) ? 8 : (m > 0 ? m : 0); m -= b;
+		v = (b == 0) ? 0 : o[i] - o[i] % p[8 - b]; printf "%s%d", (i > 1 ? "." : ""), v } printf "/%d\n", $2 }'
 }
 
-# podkop-exp's mixed proxy of the section, for apk/opkg/curl of the router: its address or nothing
+# podkop-exp's mixed proxy of the section, for apk/opkg/curl of the router: its address or nothing. Its login is on when
+# both the username and the password are set (model/mixed.go: no mixed_proxy_auth_enabled any more; the whitelist audit,
+# 2026-12-07): then in the address, percent-encoded, and the profile is written readable by root only
 mixed_of() {	# <section>
 	[ "$(uci -q get "podkop.$1.mixed_proxy_enabled")" = 1 ] || return 1
 	_port=$(uci -q get "podkop.$1.mixed_proxy_port"); _port=${_port:-2080}
 	_ip=$(uci -q get podkop.settings.service_listen_address)
 	[ -n "$_ip" ] || { _s=$("$UBUS" call network.interface.lan status 2>/dev/null); _ip=$(jf "$_s" '@["ipv4-address"][0].address'); }
-	[ -n "$_ip" ] && echo "http://$_ip:$_port"
+	[ -n "$_ip" ] || return 1
+	_u=$(uci -q get "podkop.$1.mixed_proxy_username"); _pw=$(uci -q get "podkop.$1.mixed_proxy_password")
+	if [ -n "$_u" ] && [ -n "$_pw" ] && [ "$(uci -q get "podkop.$1.mixed_proxy_auth_enabled")" != 0 ]; then
+		echo "http://$(enc "$_u"):$(enc "$_pw")@$_ip:$_port"
+	else
+		echo "http://$_ip:$_port"
+	fi
 }
 
 has() { uci -q get "$1.$2.fully_routed_ips" | tr ' ' '\n' | grep -qx "$3"; }
@@ -142,7 +167,7 @@ has() { uci -q get "$1.$2.fully_routed_ips" | tr ' ' '\n' | grep -qx "$3"; }
 # there and changes the routing only (the owner and podkop's author, 2026-11-20: «фоллбек из коробки не лучше?» - «да, это более нативно»)
 native() {	# <mgr> <section>
 	[ "$1" = podkop ] || return 1
-	for _r in $(uci -q show podkop 2>/dev/null | sed -n 's/^podkop\.\([^.=]*\)=member$/\1/p'); do
+	for _r in $(uci -q -X show podkop 2>/dev/null | sed -n 's/^podkop\.\([A-Za-z0-9_]*\)=member$/\1/p'); do
 		[ "$(uci -q get "podkop.$_r.section")" = "$2" ] && [ "$(uci -q get "podkop.$_r.role")" = fallback ] && return 0
 	done
 	return 1
@@ -162,22 +187,161 @@ pretty() {	# <mgr> <tag>
 }
 
 # the ledger, written whole and atomically: false when it could not be (then nothing of the manager is touched)
-ledger_write() {	# <mgr> <section> <group> <server> <servers, one a line> <added words> <profile 0|1> <since> <reload 0|1>
+ledger_write() {	# <mgr> <section> <group> <server> <servers, one a line> <added words> <profile 0|1> <since> <reload 0|1> [<leak>]
 	_sv=''
 	while read -r _t; do [ -n "$_t" ] && _sv="$_sv${_sv:+,}\"$(esc "$_t")\""; done <<EOF
 $5
 EOF
 	_ad=''; for _v in $6; do _ad="$_ad${_ad:+,}\"$(esc "$_v")\""; done
 	mkdir -p "$(dirname "$LEDGER")" || return 1
-	printf '{"manager":"%s","section":"%s","group":"%s","server":"%s","label":"%s","servers":[%s],"added":[%s],"profile":%s,"since":%s,"reload":%s}\n' \
-		"$1" "$2" "$(esc "$3")" "$(esc "$4")" "$(esc "$(pretty "$1" "$4")")" "$_sv" "$_ad" "$7" "${8:-0}" "${9:-0}" >"$LEDGER.tmp" &&
+	printf '{"manager":"%s","section":"%s","group":"%s","server":"%s","label":"%s","servers":[%s],"added":[%s],"profile":%s,"since":%s,"reload":%s,"leak":"%s"}\n' \
+		"$1" "$2" "$(esc "$3")" "$(esc "$4")" "$(esc "$(pretty "$1" "$4")")" "$_sv" "$_ad" "$7" "${8:-0}" "${9:-0}" "$(esc "${10:-}")" >"$LEDGER.tmp" &&
 		mv "$LEDGER.tmp" "$LEDGER" || { rm -f "$LEDGER.tmp"; return 1; }
 }
 lf() { jsonfilter -i "$LEDGER" -e "$1" 2>/dev/null; }
 
+# the sections of a manager's type «section», in the order the manager reads them (uci -X: unnamed ones by their id)
+sections_of() { uci -q -X show "$1" 2>/dev/null | sed -n "s/^$1\.\([A-Za-z0-9_]*\)=section\$/\1/p"; }
+
+# podkop-exp's Config.Exit by the rows alone (model/model.go, 09142de): «direct» or «block» when every server row is that
+# source and there are no fallback rows, else «servers»
+pk_exit() {
+	local r src first='' mixed=0 fb=0 n=0
+	for r in $(uci -q -X show podkop 2>/dev/null | sed -n 's/^podkop\.\([A-Za-z0-9_]*\)=member$/\1/p'); do
+		[ "$(uci -q get "podkop.$r.section")" = "$1" ] || continue
+		[ "$(uci -q get "podkop.$r.role")" = fallback ] && { fb=1; continue; }
+		src=$(uci -q get "podkop.$r.source"); n=$((n + 1))
+		[ -n "$first" ] || first=$src
+		[ "$src" = "$first" ] || mixed=1
+	done
+	if [ "$n" -gt 0 ] && [ "$fb" = 0 ] && [ "$mixed" = 0 ]; then
+		case "$first" in direct|block) echo "$first"; return ;; esac
+	fi
+	echo servers
+}
+
+# a section the manager sends straight past the tunnel: forkop 2's Bypass, podkop-exp's rule of direct rows
+is_direct() {
+	case "$1" in
+	forkop) [ "$(uci -q get "forkop.$2.action")" = bypass ] ;;
+	podkop) [ "$(pk_exit "$2")" = direct ] ;;
+	*) return 1 ;;
+	esac
+}
+
+# why the direct section <d> does not guard the proxy section <s>, nothing when it does. forkop 2 emits sing-box's rules
+# section by section, each one's fully routed devices first (singbox/generator.uc, 129d303): the Bypass must stand above;
+# podkop-exp puts only the direct and block rules at the very top before the devices routed whole (plan/build.go
+# LeadingRules, 09142de): every rule above the direct one must be off, direct or block
+direct_why() {
+	local m=$1 s=$2 d=$3 x found=0 above=0
+	[ -n "$d" ] || { echo none; return; }
+	for x in $(sections_of "$m"); do [ "$x" = "$d" ] && found=1; done
+	[ "$found" = 1 ] || { echo missing; return; }
+	[ "$(uci -q get "$m.$d.enabled")" != 0 ] || { echo off; return; }
+	is_direct "$m" "$d" || { echo not_direct; return; }
+	for x in $(sections_of "$m"); do
+		[ "$x" = "$d" ] && return
+		case "$m" in
+		forkop) [ "$x" = "$s" ] && above=1 ;;
+		podkop)
+			[ "$(uci -q get "podkop.$x.enabled")" = 0 ] && continue
+			case "$(pk_exit "$x")" in direct|block) ;; *) above=1 ;; esac ;;
+		esac
+		[ "$above" = 1 ] && { echo below; return; }
+	done
+}
+
+# the place the direct section <d> should take, as uci reorder counts it (every section of the config, from 0): above the
+# first section that comes before it and is not allowed to (forkop: the tunnel's section <s>; podkop-exp: a rule switched
+# on with servers, direct_why's rule); nothing when it stands right already
+raise_to() {	# <mgr> <s> <d>
+	local m=$1 s=$2 d=$3 i=0 name type
+	uci -q -X show "$m" 2>/dev/null | sed -n "s/^$m\.\([A-Za-z0-9_]*\)=\([A-Za-z0-9_]*\)\$/\1 \2/p" | while read -r name type; do
+		[ "$name" = "$d" ] && break
+		if [ "$type" = section ]; then
+			case "$m" in
+			forkop) [ "$name" = "$s" ] && { echo "$i"; break; } ;;
+			podkop) [ "$(uci -q get "podkop.$name.enabled")" = 0 ] ||
+					case "$(pk_exit "$name")" in direct|block) ;; *) echo "$i"; break ;; esac ;;
+			esac
+		fi
+		i=$((i + 1))
+	done
+}
+
 # Give back what the ledger says (the audit of r162, 2026-11-06: an off that failed said «off» and dropped the ledger).
 # Every step checked; the ledger goes only when all is back, else it keeps what is left and UNDO_ERR says why: the next
 # off goes on from there. 0 all given back.
+# the connections sing-box holds now, the Clash API's /connections, into the file <out>
+connections() {	# <mgr> <out>
+	case "$1" in
+	forkop)
+		# the CLI prints {status, body} (service/cli.uc, 129d303); a body of many connections is too long for an argument
+		"$FORKOP" clash_api GET /connections >"$2.raw" 2>/dev/null || return 1
+		jsonfilter -i "$2.raw" -e '@.body' >"$2" 2>/dev/null || return 1 ;;
+	podkop)
+		# its commands on ubus name no connections (ctl/commands.go clashActions, 09142de); its running configuration in
+		# RAM has the Clash API (127.0.0.1:9090, 0.0.0.0:9090 with YACD; plan/build.go) and the key of its settings. The key
+		# goes to curl on stdin, never in an argument, a log or an answer
+		_c=$(jsonfilter -i "$RUNCONF" -e '@.experimental.clash_api.external_controller' 2>/dev/null)
+		_k=$(jsonfilter -i "$RUNCONF" -e '@.experimental.clash_api.secret' 2>/dev/null | sed 's/[\\"]/\\&/g')
+		case "$_c" in ''|:*) _c=127.0.0.1:9090 ;; 0.0.0.0:*|'[::]':*) _c=127.0.0.1:${_c##*:} ;; esac
+		{ [ -z "$_k" ] || printf 'header = "Authorization: Bearer %s"\n' "$_k"; } |
+			"$CURL" -sf -m 8 -K - -o "$2" "http://$_c/connections" 2>/dev/null || return 1 ;;
+	*) return 1 ;;
+	esac
+	[ -s "$2" ]
+}
+
+# the sites to probe, from our settings: names and addresses only, lower case
+probe_list() { uci -q get medvemodem.wlmode.probe | tr ' ' '\n' | tr 'A-Z' 'a-z' | grep -Ex '[a-z0-9.:-]{1,253}'; }
+
+# a line a site of <hosts>: «<host> direct|tunnel|unseen», then «# <connections>». A connection whose chain has direct-out
+# left past the tunnel (both managers name it so: podkop-exp plan/build.go, forkop singbox/constants.uc), one blocked
+# (podkop-exp's «block», sing-box's «reject») left nowhere and is not counted, any other went through it; one through the
+# tunnel makes the site «tunnel». forkop 2's Bypass without ports passes sing-box by in nftables: those sites stay «unseen»
+probe_hosts() {	# <mgr> <hosts, one a line>
+	mkdir -p "$TMPD" || return 1
+	_f="$TMPD/wl-conn.$$"
+	connections "$1" "$_f" || { rm -f "$_f" "$_f.raw"; return 1; }
+	jsonfilter -i "$_f" -e '@.connections[*]' 2>/dev/null | awk -v hosts="$(printf '%s' "$2" | tr '\n' ' ')" '
+		BEGIN { n = split(hosts, H, " "); for (i = 1; i <= n; i++) R[H[i]] = "unseen" }
+		function val(key,   v) {
+			if (!match($0, "\"" key "\": *\"[^\"]*\"")) return ""
+			v = substr($0, RSTART, RLENGTH); sub("^\"" key "\": *\"", "", v); sub("\"$", "", v)
+			return tolower(v)
+		}
+		{
+			h = val("host"); ip = val("destinationIP")
+			c = match($0, /"chains": *\[[^]]*\]/) ? substr($0, RSTART, RLENGTH) : ""
+			if (c ~ /"(block|block-out|reject|reject-out)"/) { N++; next }
+			d = (c ~ /"direct-out"/)
+			for (x in R) {
+				l = length(x)
+				if (h == x || ip == x || (length(h) > l && substr(h, length(h) - l) == "." x))
+					R[x] = !d ? "tunnel" : R[x] == "tunnel" ? "tunnel" : "direct"
+			}
+			N++
+		}
+		END { for (x in R) print x, R[x]; print "#", N + 0 }'
+	rm -f "$_f" "$_f.raw"
+}
+
+# the LAN and the router out of the section, kept out until off: a site of the probe list went through the tunnel
+drop_whole() {	# <the site>
+	_m=$(lf '@.manager'); _s=$(lf '@.section'); _ch=0
+	for _v in $(lf '@.added[*]'); do
+		has "$_m" "$_s" "$_v" || continue
+		uci del_list "$_m.$_s.fully_routed_ips=$_v" && _ch=1 || return 1
+	done
+	[ "$(lf '@.profile')" != 1 ] || rm -f "$PROFILE"
+	[ "$_ch" = 0 ] || uci commit "$_m" || return 1
+	ledger_write "$_m" "$_s" "$(lf '@.group')" "$(lf '@.server')" "$(lf '@.servers[*]')" '' 0 "$(lf '@.since')" "$_ch" "$1" || return 1
+	[ "$_ch" = 0 ] || reload_manager "$_m" || return 1
+	ledger_write "$_m" "$_s" "$(lf '@.group')" "$(lf '@.server')" "$(lf '@.servers[*]')" '' 0 "$(lf '@.since')" 0 "$1"
+}
+
 undo() {
 	_m=$(lf '@.manager'); _s=$(lf '@.section'); _g=$(lf '@.group')
 	case "$_m" in podkop|forkop) ;; *) rm -f "$LEDGER"; UNDO_ERR="a ledger of no known manager: dropped"; return 1 ;; esac
@@ -210,7 +374,7 @@ undo() {
 		fi
 	fi
 	if [ -z "$UNDO_ERR" ]; then rm -f "$LEDGER"; return 0; fi
-	ledger_write "$_m" "$_s" "$_g" "$(lf '@.server')" "$(lf '@.servers[*]')" "$_left" "$_prof" "$(lf '@.since')" "$_rl"
+	ledger_write "$_m" "$_s" "$_g" "$(lf '@.server')" "$(lf '@.servers[*]')" "$_left" "$_prof" "$(lf '@.since')" "$_rl" "$(lf '@.leak')"
 	return 1
 }
 
@@ -232,17 +396,24 @@ detect)
 	for m in podkop forkop; do
 		[ -f "/etc/config/$m" ] || [ -n "$(uci -q show "$m" 2>/dev/null | head -1)" ] || continue
 		k=$(kind_of "$m")
-		secs=$(uci -q show "$m" 2>/dev/null | sed -n "s/^$m\.\([A-Za-z0-9_]*\)=section\$/\1/p" | while read -r s; do printf '"%s",' "$s"; done)
+		# -X: an unnamed section by its cfgXXXXXX id (uci show alone writes «@section[0]», which no other command here
+		# takes); labels: the name the manager's own page shows, «» when it has none (a tester, 2026-12-06)
+		secs=''; labs=''
+		dirs=''
+		for s in $(sections_of "$m"); do
+			secs="$secs\"$s\","; labs="$labs\"$(esc "$(uci -q get "$m.$s.label" | head -n 1)")\","
+			is_direct "$m" "$s" && dirs="$dirs\"$s\","
+		done
 		sw=false; case "$k" in podkop-exp|forkop2) sw=true ;; esac
-		out="$out${out:+,}{\"name\":\"$m\",\"kind\":\"$k\",\"switchable\":$sw,\"sections\":[${secs%,}]}"
+		out="$out${out:+,}{\"name\":\"$m\",\"kind\":\"$k\",\"switchable\":$sw,\"sections\":[${secs%,}],\"labels\":[${labs%,}],\"direct\":[${dirs%,}]}"
 	done
 	echo "{\"managers\":[$out]}" ;;
 servers)
 	m=$2 s=$3
 	case "$m" in podkop|forkop) ;; *) fail "no such manager" 2 ;; esac
 	plain "$s" || fail "bad section" 2
-	g=$(group_of "$m" "$s")
 	p=$(proxies "$m") || fail "the manager's controller does not answer"
+	g=$(group_of "$m" "$s" "$p")
 	all='' names=''
 	while read -r t; do
 		[ -n "$t" ] || continue
@@ -256,12 +427,18 @@ EOF
 	if u=$(urltest_of "$m" "$s" "$p") && [ "$now" = "$u" ]; then
 		auto=true; auto_now=$(jsonfilter -s "$p" -e "@.proxies[\"$(esc "$u")\"].now" 2>/dev/null)
 	fi
-	[ "$m" = forkop ] && [ -z "$now" ] && auto=true
+	# forkop's selector falls back to its default, the section's first URL test or fallback group (singbox/generator.uc),
+	# and names it in now: never empty
+	if [ "$m" = forkop ] && [ -n "$now" ]; then
+		case "$(jsonfilter -s "$p" -e "@.proxies[\"$(esc "$now")\"].type" 2>/dev/null)" in
+		URLTest|Fallback) auto=true; auto_now=$(jsonfilter -s "$p" -e "@.proxies[\"$(esc "$now")\"].now" 2>/dev/null) ;;
+		esac
+	fi
 	srcs=''
 	if [ "$m" = podkop ]; then
-		rows=$(uci -q show podkop 2>/dev/null | sed -n 's/^podkop\.\([^.=]*\)=member$/\1/p' | while read -r r; do
+		rows=$(uci -q -X show podkop 2>/dev/null | sed -n 's/^podkop\.\([A-Za-z0-9_]*\)=member$/\1/p' | while read -r r; do
 			[ "$(uci -q get "podkop.$r.section")" = "$s" ] && uci -q get "podkop.$r.source"; done)
-		for src in $(uci -q show podkop 2>/dev/null | sed -n 's/^podkop\.\([A-Za-z0-9_]*\)=source$/\1/p'); do
+		for src in $(uci -q -X show podkop 2>/dev/null | sed -n 's/^podkop\.\([A-Za-z0-9_]*\)=source$/\1/p'); do
 			used=false; printf '%s\n' "$rows" | grep -qx "$src" && used=true
 			srcs="$srcs${srcs:+,}{\"name\":\"$src\",\"label\":\"$(esc "$(uci -q get "podkop.$src.label")")\",\"used\":$used}"
 		done
@@ -301,6 +478,18 @@ on)
 		added=$(lf '@.added[*]' | tr '\n' ' '); oprof=$(lf '@.profile'); since=$(lf '@.since')
 		[ "$oprof" = 1 ] || oprof=0
 	fi
+	# the whole LAN and the router only behind the direct section (FR-1.0b/c of docs/WL-ROUTING-AND-SERVER-CHECKS-TZ.md):
+	# refused, said why, the server pinned all the same (the owner, 2026-12-06: «отказаться и подсказать»)
+	whole=''
+	if [ "$lan" = 1 ] || [ "$router" = 1 ]; then
+		dsec=$(uci -q get medvemodem.wlmode.direct)
+		if [ -n "$dsec" ] || [ "$(uci -q get medvemodem.wlmode.unguarded)" != 1 ]; then
+			whole=$(direct_why "$m" "$s" "$dsec")
+		fi
+		# a site of the probe list went through the tunnel since the mode turned on: the LAN stays out until off
+		lk=''; [ -n "$whole" ] || [ ! -f "$LEDGER" ] || { lk=$(lf '@.leak'); [ -z "$lk" ] || whole=leak; }
+		[ -z "$whole" ] || { lan=0; router=0; }
+	fi
 	want=''
 	if [ "$lan" = 1 ]; then p=$(lan_prefix) && want="$want $p"; fi
 	if [ "$router" = 1 ] && [ "$m" = forkop ]; then want="$want @system"; fi
@@ -313,8 +502,14 @@ on)
 	done
 	# the ledger first, with everything about to change: a crash or a failure below leaves what off needs
 	[ "$oprof" = 1 ] || [ "$wprof" = 1 ] && lp=1 || lp=0
-	ledger_write "$m" "$s" "$g" "$pick" "$list" "$added $new" "$lp" "$since" 0 || fail "the ledger could not be written: nothing changed"
-	[ -z "$pick" ] || pin "$m" "$g" "$pick" || fail "the manager did not take the server"
+	# a pin refused changed nothing: the ledger as it was (none when the mode was off), or a restart reads the mode on
+	had=0; [ -f "$LEDGER" ] && cp -p "$LEDGER" "$LEDGER.prev" 2>/dev/null && had=1
+	ledger_write "$m" "$s" "$g" "$pick" "$list" "$added $new" "$lp" "$since" 0 "${lk:-}" || { rm -f "$LEDGER.prev"; fail "the ledger could not be written: nothing changed"; }
+	if [ -n "$pick" ] && ! pin "$m" "$g" "$pick"; then
+		if [ "$had" = 1 ]; then mv "$LEDGER.prev" "$LEDGER"; else rm -f "$LEDGER"; fi
+		fail "the manager did not take the server"
+	fi
+	rm -f "$LEDGER.prev"
 	changed=0 keep=''
 	# ours no longer wanted (the LAN or the router switched off since) out; the admin's own values are never ours
 	for v in $added; do
@@ -327,28 +522,61 @@ on)
 		changed=1 keep="$keep $v"
 	done
 	if [ "$wprof" = 1 ]; then
-		mkdir -p "$(dirname "$PROFILE")" && printf 'export http_proxy=%s https_proxy=%s\n' "$x" "$x" >"$PROFILE" ||
-			fail "the router's proxy settings could not be written"
+		mkdir -p "$(dirname "$PROFILE")" && rm -f "$PROFILE" && (umask 077; printf 'export http_proxy=%s https_proxy=%s\n' "$x" "$x" >"$PROFILE") &&
+			{ case "$x" in *@*) ;; *) chmod 644 "$PROFILE" ;; esac; } || fail "the router's proxy settings could not be written"
 	elif [ "$oprof" = 1 ]; then
 		rm -f "$PROFILE"; [ -e "$PROFILE" ] && fail "the router's proxy settings could not be removed"
 	fi
 	if [ "$changed" = 1 ]; then
 		uci commit "$m" || fail "uci commit $m failed"
 	fi
-	ledger_write "$m" "$s" "$g" "$pick" "$list" "$keep" "$wprof" "$since" "$changed" || fail "the ledger could not be written"
+	ledger_write "$m" "$s" "$g" "$pick" "$list" "$keep" "$wprof" "$since" "$changed" "${lk:-}" || fail "the ledger could not be written"
 	if [ "$changed" = 1 ]; then
 		reload_manager "$m" || fail "the manager did not reload"
-		ledger_write "$m" "$s" "$g" "$pick" "$list" "$keep" "$wprof" "$since" 0 || fail "the ledger could not be written"
+		ledger_write "$m" "$s" "$g" "$pick" "$list" "$keep" "$wprof" "$since" 0 "${lk:-}" || fail "the ledger could not be written"
 	fi
 	a=''; for v in $keep; do a="$a${a:+,}\"$(esc "$v")\""; done
-	printf '{"ok":true,"server":"%s","label":"%s","delay_ms":%s,"added":[%s],"profile":%s,"native":%s}\n' "$(esc "$pick")" "$(esc "$(pretty "$m" "$pick")")" "$ms" "$a" "$wprof" \
-		"$([ "$nat" = 1 ] && echo true || echo false)" ;;
+	printf '{"ok":true,"server":"%s","label":"%s","delay_ms":%s,"added":[%s],"profile":%s,"native":%s,"whole":"%s","leak":"%s"}\n' "$(esc "$pick")" "$(esc "$(pretty "$m" "$pick")")" "$ms" "$a" "$wprof" \
+		"$([ "$nat" = 1 ] && echo true || echo false)" "$whole" "$(esc "${lk:-}")" ;;
+guard)
+	case "$2" in podkop|forkop) ;; *) fail "no such manager" 2 ;; esac
+	plain "$3" || fail "bad section" 2
+	d=${4-$(uci -q get medvemodem.wlmode.direct)}
+	[ -z "$d" ] || plain "$d" || fail "bad section" 2
+	echo "{\"why\":\"$(direct_why "$2" "$3" "$d")\"}" ;;
+raise)
+	# «Переместить секцию выше» (the owner, 2026-12-07, after a tester's word): the direct section moved above, in the
+	# manager's own settings, for good; the manager reloaded only for it
+	m=$2 s=$3 d=$4
+	case "$m" in podkop|forkop) ;; *) fail "no such manager" 2 ;; esac
+	plain "$s" && plain "$d" || fail "bad section" 2
+	[ "$(direct_why "$m" "$s" "$d")" = below ] || fail "the direct section does not stand below: nothing to move" 2
+	# changes someone staged with uci and did not commit would be committed with ours (an external audit of r43; LuCI
+	# keeps its own in its session's directory, not here)
+	[ ! -s "$UCI_SAVED/$m" ] || fail "the manager's settings have changes not saved: save or revert them first"
+	to=$(raise_to "$m" "$s" "$d")
+	[ -n "$to" ] || fail "the direct section does not stand below: nothing to move" 2
+	uci reorder "$m.$d=$to" || fail "the manager's sections could not be reordered"
+	uci commit "$m" || { uci -q revert "$m.$d"; fail "uci commit $m failed"; }
+	reload_manager "$m" || fail "the manager did not reload"
+	echo "{\"ok\":true,\"to\":$to,\"why\":\"$(direct_why "$m" "$s" "$d")\"}" ;;
 check)
 	[ -f "$LEDGER" ] || { echo '{"ok":true,"on":false}'; exit 0; }
 	m=$(jsonfilter -i "$LEDGER" -e '@.manager'); g=$(jsonfilter -i "$LEDGER" -e '@.group'); cur=$(jsonfilter -i "$LEDGER" -e '@.server')
+	# FR-1.0d: the LAN or the router routed whole and a site of the probe list leaving through the tunnel: taken out of it
+	# (the owner, 2026-12-06: «не пускать … Госуслуги … ни без, ни под БС через прокси, чтобы не спалить его»)
+	wj=''; lk=$(lf '@.leak'); dropped=false
+	if [ -z "$lk" ] && [ -n "$(lf '@.added[*]')" ] && hs=$(probe_list) && [ -n "$hs" ]; then
+		bad=$(probe_hosts "$m" "$hs" | sed -n 's/^\([^# ][^ ]*\) tunnel$/\1/p' | head -n 1)
+		if [ -n "$bad" ]; then
+			drop_whole "$bad" || fail "$bad went through the tunnel, and the LAN could not be taken out of it"
+			lk=$bad; dropped=true
+		fi
+	fi
+	[ -z "$lk" ] || wj=",\"whole\":\"leak\",\"leak\":\"$(esc "$lk")\",\"dropped\":$dropped"
 	# no server of ours: the manager's fallback rows choose
-	[ -n "$cur" ] || { echo '{"ok":true,"native":true}'; exit 0; }
-	d=$(delay "$m" "$cur") && { echo "{\"ok\":true,\"server\":\"$(esc "$cur")\",\"label\":\"$(esc "$(pretty "$m" "$cur")")\",\"delay_ms\":$d}"; exit 0; }
+	[ -n "$cur" ] || { echo "{\"ok\":true,\"native\":true$wj}"; exit 0; }
+	d=$(delay "$m" "$cur") && { echo "{\"ok\":true,\"server\":\"$(esc "$cur")\",\"label\":\"$(esc "$(pretty "$m" "$cur")")\",\"delay_ms\":$d$wj}"; exit 0; }
 	pick='' ms=null
 	# names of a subscription carry spaces and flags: one a line
 	while read -r t; do
@@ -357,11 +585,24 @@ check)
 	done <<EOF
 $(jsonfilter -i "$LEDGER" -e '@.servers[*]' 2>/dev/null)
 EOF
-	[ -n "$pick" ] || { echo "{\"ok\":false,\"server\":\"$(esc "$cur")\",\"error\":\"no server of the list answers\"}"; exit 1; }
+	[ -n "$pick" ] || { echo "{\"ok\":false,\"server\":\"$(esc "$cur")\",\"error\":\"no server of the list answers\"$wj}"; exit 1; }
 	pin "$m" "$g" "$pick" || fail "the manager did not take the server"
-	ledger_write "$m" "$(lf '@.section')" "$g" "$pick" "$(lf '@.servers[*]')" "$(lf '@.added[*]' | tr '\n' ' ')" "$(lf '@.profile')" "$(lf '@.since')" "$(lf '@.reload')" ||
+	ledger_write "$m" "$(lf '@.section')" "$g" "$pick" "$(lf '@.servers[*]')" "$(lf '@.added[*]' | tr '\n' ' ')" "$(lf '@.profile')" "$(lf '@.since')" "$(lf '@.reload')" "$lk" ||
 		fail "the ledger could not be written"
-	echo "{\"ok\":true,\"server\":\"$(esc "$pick")\",\"label\":\"$(esc "$(pretty "$m" "$pick")")\",\"delay_ms\":$ms,\"moved\":true}" ;;
+	echo "{\"ok\":true,\"server\":\"$(esc "$pick")\",\"label\":\"$(esc "$(pretty "$m" "$pick")")\",\"delay_ms\":$ms,\"moved\":true$wj}" ;;
+probe)
+	m=${2:-}; [ -n "$m" ] || [ ! -f "$LEDGER" ] || m=$(lf '@.manager'); m=${m:-$(uci -q get medvemodem.wlmode.manager)}
+	case "$m" in podkop|forkop) ;; *) fail "no such manager" 2 ;; esac
+	hs=$(probe_list); [ -n "$hs" ] || fail "no site to probe: medvemodem.wlmode.probe is empty" 2
+	out=$(probe_hosts "$m" "$hs") || fail "the manager's connections could not be read"
+	o=''; n=0
+	while read -r h v; do
+		[ "$h" = '#' ] && { n=$v; continue; }
+		[ -n "$h" ] && o="$o${o:+,}\"$(esc "$h")\":\"$v\""
+	done <<EOT
+$out
+EOT
+	echo "{\"ok\":true,\"manager\":\"$m\",\"connections\":$n,\"hosts\":{$o}}" ;;
 off)
 	[ -f "$LEDGER" ] || { echo '{"ok":true,"on":false}'; exit 0; }
 	undo || fail "not everything was given back: $UNDO_ERR; the next off goes on"
@@ -370,7 +611,9 @@ status)
 	[ -f "$LEDGER" ] && cat "$LEDGER" || echo '{}' ;;
 hints)
 	case "$2" in podkop|forkop) ;; *) fail "no such manager" 2 ;; esac
-	conf=$(uci -q get "$2.settings.config_path"); conf=${conf:-/etc/sing-box/config.json}
+	# podkop-exp runs the configuration it writes to RAM (dataplane: /var/run/podkop/config.json; its migration dropped
+	# config_path), forkop the one of its settings (singbox/constants.uc)
+	if [ "$2" = podkop ]; then conf=$RUNCONF; else conf=$(uci -q get "$2.settings.config_path"); conf=${conf:-/etc/sing-box/config.json}; fi
 	[ -r "$conf" ] || fail "the manager's sing-box config is not readable"
 	# the community list: once a day at most, on this ask only
 	if [ ! -s "$CIDR" ] || [ -n "$(find "$CIDR" -mmin +1440 2>/dev/null)" ]; then
@@ -378,23 +621,22 @@ hints)
 		curl -fsS -m 30 -o "$CIDR.tmp.$$" "$CIDR_URL" 2>/dev/null && mv "$CIDR.tmp.$$" "$CIDR" || rm -f "$CIDR.tmp.$$"	# two tabs asking at once (audit SEC-06)
 	fi
 	[ -s "$CIDR" ] || fail "the community list could not be fetched"
-	# tag and IPv4 server of each outbound, one a line (a domain server is not judged)
-	n=$(jsonfilter -i "$conf" -e '@.outbounds[*].tag' 2>/dev/null | wc -l)
-	i=0 pairs=''
-	while [ "$i" -lt "$n" ] && [ "$i" -lt 400 ]; do
-		t=$(jsonfilter -i "$conf" -e "@.outbounds[$i].tag" 2>/dev/null)
-		a=$(jsonfilter -i "$conf" -e "@.outbounds[$i].server" 2>/dev/null)
-		printf '%s' "$a" | grep -Eqx '([0-9]{1,3}\.){3}[0-9]{1,3}' && pairs="$pairs$a	$t
-"
-		i=$((i + 1))
-	done
-	printf '%s' "$pairs" | awk -F'\t' -v list="$CIDR" '
+	# tag and IPv4 server of each outbound, one a line (a domain server is not judged): one jsonfilter pass, an object a
+	# line (two forks an outbound took a large subscription past rpcd's timeout; the whitelist audit, 2026-12-07)
+	jsonfilter -i "$conf" -e '@.outbounds[*]' 2>/dev/null | awk '
+		function val(key,   v) {
+			if (!match($0, "\"" key "\": *\"[^\"]*\"")) return ""
+			v = substr($0, RSTART, RLENGTH); sub("^\"" key "\": *\"", "", v); sub("\"$", "", v); gsub(/\\\//, "/", v); return v
+		}
+		n < 400 { n++; a = val("server"); t = val("tag")
+			if (t != "" && a ~ /^[0-9][0-9]?[0-9]?\.[0-9][0-9]?[0-9]?\.[0-9][0-9]?[0-9]?\.[0-9][0-9]?[0-9]?$/) print a "\t" t }' | awk -F'\t' -v list="$CIDR" '
 		function ip2n(s,  o) { split(s, o, "."); return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4] }
-		BEGIN { while ((getline l < list) > 0) { if (l !~ /^[0-9.]+\/[0-9]+$/) continue; split(l, c, "/"); k++; lo[k] = ip2n(c[1]);
-			hi[k] = lo[k] + 2 ^ (32 - c[2]) - 1 } }
+		BEGIN { p[0] = 1; for (i = 1; i <= 32; i++) p[i] = p[i - 1] * 2
+			while ((getline l < list) > 0) { if (l !~ /^[0-9.]+\/[0-9]+$/) continue; split(l, c, "/"); k++; lo[k] = ip2n(c[1]);
+			hi[k] = lo[k] + p[32 - c[2]] - 1 } }
 		NF == 2 { x = ip2n($1); in_ = "false"; for (j = 1; j <= k; j++) if (x >= lo[j] && x <= hi[j]) { in_ = "true"; break }
 			gsub(/["\\]/, "", $2); out = out (out ? "," : "") "\"" $2 "\":" in_ }
 		END { print "{\"ok\":true,\"hints\":{" out "}}" }' ;;
 *)
-	echo "usage: wlmode detect|servers|delay|on|check|off|status" >&2; exit 2 ;;
+	echo "usage: wlmode detect|servers|delay|on|guard|raise|check|probe|off|status|hints" >&2; exit 2 ;;
 esac

@@ -116,6 +116,8 @@ function mainPage(n) {
                         'Изменение настроек из Telegram отключено в LuCI (только просмотр).')));
     return {text:joined(lines, '\n'), markup:{inline_keyboard:[
         [{text:T('🔔 Notifications', '🔔 Уведомления'), callback_data:'gn'}, {text:T('🌐 Proxies', '🌐 Прокси'), callback_data:'gp'}],
+        // the service restarted and the router rebooted (power.uc)
+        [{text:T('🛠 Maintenance', '🛠 Обслуживание'), callback_data:'pw'}],
         [{text:T('🏠 Menu', '🏠 Меню'), callback_data:'v:m'}]]}};
 }
 

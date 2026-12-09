@@ -64,6 +64,7 @@
     "session_restart": true,
     "radio_cycle": false,
     "soft_reset": false,
+    "at_reset": false,
     "driver_rebind": false,
     "usb_reauthorize": true,
     "source": "IP without traffic is cured by a new session; CFUN=1,1 left AT alive and the radio dead (F28); a warm reboot needed a replug (4PDA 1057776-4745); another modem manager 3.5.8 restarts the session, then the USB port"

@@ -9,7 +9,7 @@
 
 /* the stylesheet carries the package version: LuCI versions its own scripts, not an app's
  * <link>, and a browser keeps an old dashboard.css after an upgrade (seen on the bench, 0.7.2) */
-var VERSION = '0.16.0-alpha1-r38';	/* = the engine's version */
+var VERSION = '0.16.0-alpha1-r50';	/* = the engine's version */
 
 /* a value as a list: the module has its own (a view's list is not in its scope; r26 broke the icon on this) */
 function list(v) { return Array.isArray(v) ? v : v == null || v === '' ? [] : [v]; }
@@ -46,7 +46,10 @@ function reachError(e) {
 	e = String(e || '');
 	return /^answered in under 4 ms/.test(e) ? _('modem responded locally, no cellular network (no SIM or no service)') :
 		/^an answer that is not TLS/.test(e) ? _('redirected to carrier portal instead of internet (zero balance or block)') :
-		/^the connection was cut right after it opened/.test(e) ? _('connection reset immediately — carrier portal or block (zero balance?)') : e;
+		/^the connection was cut right after it opened/.test(e) ? _('connection reset immediately — carrier portal or block (zero balance?)') :
+		/^not the internet: the plain check passes, but no strict request/.test(e) ? _('no answer to the strict access checks twice in a row, though the simple test passes') :
+		/^not the internet: the certificate of/.test(e) ? _('forged certificate: a carrier proxy or the modem itself answers instead of the internet') :
+		/^not the internet: /.test(e) ? _('a carrier or modem page answers instead of the internet (zero balance, block or no network)') : e;
 }
 function plural(n, one, few, many) {
 	var a = Math.abs(n) % 100, b = a % 10;
@@ -67,12 +70,12 @@ function privacy() {
 function secret(node, value) {
 	node._mmSecret = value;
 	node.classList.add('mm-secret');
-	text(node, value && privacy() ? _('hidden') : value);
+	text(node, value && privacy() ? _('hidden', 'privacy') : value);
 }
 function setPrivacy(on) {
 	try { localStorage.setItem('mm:private', on ? '1' : '0'); } catch (e) { /* this page only */ }
 	document.documentElement.classList.toggle('mm-private', on);
-	Array.prototype.forEach.call(document.querySelectorAll('.mm-secret'), function(n) { text(n, n._mmSecret && on ? _('hidden') : n._mmSecret); });
+	Array.prototype.forEach.call(document.querySelectorAll('.mm-secret'), function(n) { text(n, n._mmSecret && on ? _('hidden', 'privacy') : n._mmSecret); });
 }
 /* ---- the service check and the DNS check, shown alike for a modem and for any channel (spec 25.9.18, 25.9.20) ---- */
 var NC_WORD = { ok: _('online'), blocked: _('access denied'), timeout: _('no answer'), dns: _('name not found'), refused: _('connection refused'),
@@ -450,9 +453,9 @@ function busy(fn) {
 /* the engine's journal in words: one wording for the modem page and the dashboard's «Event» (2026-10-17) */
 function words(value) { return typeof value === 'string' && value !== '--' ? value : ''; }
 var REASONS = { session_stuck: _('the connection does not come up'), mm_bearer_stuck: _('ModemManager holds a broken connection'),
-	proto_missing: _('the connection protocol\'s package is not installed (resets will not help)'), registration_stuck: _('the modem does not register in the network'),
+	proto_missing: _('the connection protocol\'s package is not installed (resets will not help)'), iface_twin: _('another interface of this modem holds its connection (resets will not help)'), registration_stuck: _('the modem does not register in the network'),
 	modem_firmware_hang: _('the modem does not answer'), owner_conflict: _('a conflict of managing services'),
-	configuration: _('setup needed'), sim: _('SIM card error'), mm_not_holding: _('ModemManager does not manage the modem'), user_requested: _('started by hand'),
+	configuration: _('setup needed'), sim: _('SIM card error'), mm_not_holding: _('ModemManager does not manage the modem'), control_hung: _('the modem\'s control channel is hung'), user_requested: _('started by hand'),
 	no_internet: _('connected, but no internet'), no_data_2g: _('the modem fell back to 2G, no data is possible'),
 	registration_denied: _('the network refused the registration'), usb_power: _('the modem lacks USB power'),
 	ussd_cs_fallback: _('the modem lost the network after a USSD on LTE') };
@@ -496,6 +499,10 @@ var EVENTS = {
 	'fastboot-exit': ['⚠ ' + _('The modem was in its fastboot loader'), 'warn'],
 	/* a TTL rule of the operator's on the modem's device, beside MedveModem's own setting (mgr_neighbours.c) */
 	'ttl-foreign': ['⚠ ' + _('A TTL rule not from MedveModem'), 'warn'],
+	/* the operator sends TTL 1 down: the router online, the LAN not (mgr_ttlin.c) */
+	'ttl-in-low': ['⚠ ' + _('The operator sets TTL 1 on incoming packets'), 'warn'],
+	/* netifd has not loaded the modem's protocol: the router needs a restart (medvemodemd.c iface_proto_unknown) */
+	'proto-unknown': ['⚠ ' + _('Restart the router: its network has not loaded the modem\'s protocol'), 'warn'],
 	'radio-guard': ['⚠ ' + _('Cell lock guard'), 'warn'],
 	'band-guard': ['⚠ ' + _('Band lock guard'), 'warn'],
 	reregister: ['⚠ ' + _('Re-register in the network'), 'act'], 'band-change': [_('Band changed'), ''], 'cell-change': [_('Serving cell changed'), ''], 'ca-change': [_('Carrier aggregation changed'), ''],
@@ -506,6 +513,8 @@ var EVENTS = {
 	'fcc-native': [_('FCC unlock without ModemManager'), 'act'],
 	frozen: ['⚠ ' + _('Modem management paused by user'), 'act'], unfrozen: [_('Modem management resumed'), 'act'],
 	'qmodem-release': [_('Modem taken over from QModem per user setting'), 'act'], 'iface-repair': ['⚠ ' + _('Interface settings repaired'), 'act'],
+	/* the interface of the modem that sat in this port before, taken down: it would take this one (medvemodemd.c port_twin_park) */
+	'iface-parked': [_('Stopped the interface of the previous modem in this port'), 'act'],
 	config: ['⚠ ' + _('Network settings changed'), 'act'],
 	internet: [_('Internet via modem'), ''], failover: [_('Traffic switching'), 'warn']
 };
@@ -532,7 +541,8 @@ function eventWords(e) {
 		var stage = (STAGES[m[1]] || [m[1]])[0];
 		d = e.kind === 'recovery-start' ? _('“%s”, %s').format(stage, WHO[m[3]] || _('by hand')) + (m[2] !== 'user_requested' ? ' (' + (REASONS[m[2]] || m[2]) + ')' : '')
 			: _('“%s” — %s').format(stage, RESULTS[m[2]] || m[2]);
-	} else if (e.kind === 'mm-kick') d = d.replace(/^ports reported again \((\d+) of (\d+)\)/, function(m0, a, b) { return _('attempt %s of %s').format(a, b); });
+	} else if (e.kind === 'mm-kick') d = d.replace(/^ports reported again \((\d+) of (\d+)\)/, function(m0, a, b) { return _('attempt %s of %s').format(a, b); })
+		.replace(/^ModemManager restarted$/, _('ModemManager restarted: it had not taken the modem'));
 	else if (e.kind === 'config') d = d.replace(/^firewall reloaded: its rules missed (\S+)$/, function(m0, dev) { return _('the firewall reloaded: its rules had no device %s').format(dev); })
 		.replace(/^(\S+ \S+) (\S+)$/, function(m0, a, b) { return _('%s (interface %s)').format(a, b); }).replace(/^bringup/, _('bring-up')).replace(/^apply/, _('applying'))
 		.replace(/^release/, _('giving up control')).replace(/^rollback/, _('rollback')).replace(/^repair/, _('repair')).replace(/committed/, _('applied'))
@@ -550,6 +560,7 @@ function eventWords(e) {
 		.replace(/^(\S+): the modem reported no DNS servers$/, function(m0, i) { return _('interface %s: the modem reported no DNS servers').format(i); });
 	else if (e.kind === 'esim-takeover') d = d.replace(/^ModemManager let go of the modem for its eSIM$/, _('ModemManager let go of the modem to read its eSIM'))
 		.replace(/^ModemManager has the modem again$/, _('ModemManager has the modem again'));
+	else if (e.kind === 'ttl-in-low') d = d.replace(/^(\d+)$/, function(m0, v) { return _('TTL %s: the devices behind the router get no answers').format(v); });
 	else if (e.kind === 'ttl-foreign') d = d.replace(/^(.+) (\d+)$/, function(m0, src, v) { return _('%s, TTL %s').format(src, v); });
 	else if (e.kind === 'fcc-native') d = d.replace(/^sent$/, _('sent, the radio turned on')).replace(/^not taken$/, _('the modem did not take it'));
 	else if (e.kind === 'fastboot-exit') d = d.replace(/^back (\S+)$/, function(m0, v) { return _('restarted, the modem works again (%s)').format(v); })
@@ -573,7 +584,8 @@ function eventWords(e) {
 			d === 'wrong' ? _('Saved password was rejected by the modem web UI') : _('The modem\'s web asks for a password'), d === 'ok' ? 'ok' : 'warn']; d = ''; }
 	else if (e.kind === 'sim-unlock') { k = [d === 'done' ? _('SIM card unlocked') : _('SIM card not unlocked'), d === 'done' ? 'ok' : 'warn']; d = ''; }
 	else if (e.kind === 'sms-stuck-dropped') d = d ? _('message No. %s (an incomplete part blocked receiving)').format(d) : '';
-	else if (e.kind === 'mm-restart') d = d.replace(/^operator(: )?/, function(m0, sep) { return _('by the administrator') + (sep || ''); });
+	else if (e.kind === 'mm-restart') d = d.replace(/^operator(: )?/, function(m0, sep) { return _('by the administrator') + (sep || ''); })
+		.replace(/^engine: no modem taken after (\d+) reports$/, function(m0, n) { return _('automatically: ModemManager took no modem after %s attempts').format(n); });
 	else if (e.kind === 'mm-restart-end') d = d.replace(/^started again$/, _('the service started')).replace(/^init script status (\d+)$/, function(m0, c) { return _('start error (code %s)').format(c); });
 	else if ((e.kind === 'added' || e.kind === 'reattached') && d) d = FOUND_WHY[d] || (/attachment/.test(d) ? _('USB port changed') : /ports/.test(d) ? _('modem ports changed') : '');
 	else if (e.kind === 'internet') { k = [k[0], (INTERNET[d] || ['', ''])[1]]; d = (INTERNET[d] || [d])[0]; }
@@ -826,10 +838,27 @@ var NEW_MODEM_ISSUE = 'https://github.com/Medvedolog/medvemodem/issues/new?templ
  * out of date, not green: the main channel is checked every 60 s, a backup every 5 min (UPLINK_PRIMARY_MS,
  * UPLINK_BACKUP_MS). {text, tone: ok|warn|err|idle}, or null when nothing was checked.
  */
+/* a check too old to stand for now: the main channel is checked every minute, a backup every few (the external UX review
+ * of r43: «Резерв готов» only after a check that still holds) */
+/* the interface written for the other composition (the owner's DW5821e, r50 2026-12-09: switched to QMI, mm7 kept proto
+ * mbim, netifd's umbim held the port): [interface, its proto, the modem's] or null */
+function protoMismatch(d) {
+	var s = (d && d.session) || {}, drv = (((d && d.port_roles) || {}).control || {}).driver;
+	var qmi = drv === 'qmi_wwan' || drv === 'qmi_wwan_q', mbim = drv === 'cdc_mbim';
+	if (s.proto === 'mbim' && qmi) return [s.interface || '', 'MBIM', 'QMI'];
+	if (s.proto === 'qmi' && mbim) return [s.interface || '', 'QMI', 'MBIM'];
+	return null;
+}
+/* said the same on the dashboard and the modem page */
+function protoMismatchText(m) {
+	return _('The interface %s is set up for %s, but the modem is in the %s composition: the session does not come up. MedveModem sets the interface up again by itself; if it does not, press “Connect”.').format(m[0], m[1], m[2]);
+}
+function reachStale(reach, role) {
+	return !!reach && typeof reach.age_s === 'number' && reach.age_s > (role === 'carrying' ? 180 : 660);
+}
 function checkState(reach, role) {
 	if (!reach || typeof reach.ok !== 'boolean') return null;
-	var limit = role === 'carrying' ? 180 : 660;
-	if (typeof reach.age_s === 'number' && reach.age_s > limit)
+	if (reachStale(reach, role))
 		return { text: _('Data out of date · %s').format(reach.age_s < 3600 ? _('%d min').format(Math.round(reach.age_s / 60)) : _('%d h').format(Math.round(reach.age_s / 3600))), tone: 'idle' };
 	if (reach.limited) return { text: _('Limited access (whitelist)'), tone: 'warn' };
 	if (!reach.ok) return { text: _('Probe timed out'), tone: 'err' };
@@ -1052,7 +1081,7 @@ function undismiss(key) { var v = dismissedAll(); delete v[key]; dismissedSave(v
 var SPEED_ERR = [[/could not resolve the server/, _('the server is not found')], [/could not connect to the server/, _('the server does not answer')],
 	[/the server answered with an HTTP error/, _('the server refused')], [/the TLS connection failed/, _('the secure connection failed')],
 	[/the connection broke/, _('the connection broke')], [/curl is not installed/, _('curl is not installed')],
-	[/no such network device/, _('the modem\'s network device is gone')]];
+	[/no such network device|network device went away|network device was made anew/, _('the modem\'s network device is gone')]];
 function speedErrWord(e) {
 	var s = String(e || '');
 	for (var i = 0; i < SPEED_ERR.length; i++) if (SPEED_ERR[i][0].test(s)) return SPEED_ERR[i][1];
@@ -1122,7 +1151,7 @@ function copyText(t) {
 /* an operator's own sender (the owner, 2026-11-15: «подсвечивать чаты/сообщения именно от операторов»): its letter name
  * as the networks write it (letters only: a short number of the operator is not known for sure yet); a bank's or a
  * shop's letter name is not one */
-var SMS_OPERATORS = /^(megafon|мегафон|beeline|билайн|mts|мтс|tele2|t2|yota|motiv|мотив|rostelecom|ростелеком|sbermobile|сбермобайл|t-mobile|tinkoff ?mobile|тинькофф ?мобайл|letai|летай|danycom|volna|волна)$/i;
+var SMS_OPERATORS = /^(megafon|мегафон|beeline|билайн|mts|mtc|мтс|tele2|t2|yota|motiv|мотив|rostelecom|ростелеком|sbermobile|сбермобайл|t-mobile|tinkoff ?mobile|тинькофф ?мобайл|letai|летай|danycom|volna|волна)$/i;
 function smsOperator(sender) {
 	var s = words(sender).trim();
 	return !!s && SMS_OPERATORS.test(s);
@@ -1156,6 +1185,275 @@ function setOwnerBadge(node, owner) {
 	node.className = 'mm-owner-tag is-' + info[2];
 }
 
+/*
+ * «Подключить»: what the button does for a device of the engine's `devices`, the same on the main page's card and on the
+ * modem's page (a tester, 2026-12-06: after a hot swap the button was on the modem's page and not on the card). '' none,
+ * 'create' the interface is made (no interface yet, or ours netifd no longer has: deleted by hand), 'up' ours is switched
+ * back on (deactivated). Not offered while a recovery runs, for an interface the user made (handed over on the modem
+ * page), under QModem, or with a driver missing.
+ */
+function connectNeed(d) {
+	var sess = d.session || {}, net = sess.netifd || {}, k = d.connection || {};
+	if (d.present !== true || sess.state === 'connected' || sess.state === 'connecting' || (d.recovery || {}).state === 'running')
+		return '';
+	if ((d.owner || {}).control === 'qmodem' || (Array.isArray(d.drivers_missing) && d.drivers_missing.length))
+		return '';
+	/* a frozen modem is touched by nobody; one in storage or service mode has its own step («Исправить»): not «Connect»
+	 * (audit r39) */
+	if (d.frozen || (d.detection_status && d.detection_status !== 'candidate'))
+		return '';
+	if (!k.interface) return words(k.user_interface) ? '' : 'create';
+	if (k.managed && net.state === 'missing') return 'create';
+	return k.deactivated ? 'up' : '';
+}
+
+/*
+ * The «⋯» menu of a modem: the same items under the same conditions on the main page's card and on the modem's own page
+ * (the owner, 2026-12-06: «выпадающее меню карточки модема на главной и зайдя внутрь модема должны быть идентичны»).
+ * s: {present, connected, frozen, deactivated, iface, rank, pinned, speedDev, portKeyed, running}; true = shown.
+ */
+function modemMenu(s) {
+	var on = !!s.present && !s.frozen;
+	return {
+		reconnect: on && !!s.iface && !s.running,
+		/* another modem pinned: neither «make main» nor «pin» here, unpinned on its own card only (the owner, 2026-12-07) */
+		main: on && s.rank > 0 && !s.deactivated && !s.pinnedOther,
+		pin: !!s.pinned || (on && !!s.iface && !s.pinnedOther),
+		pause: on && !!s.iface,
+		freeze: !!s.present,
+		speed: on && !!s.connected && !!s.speedDev,
+		steps: !!s.present,
+		/* any modem (Alpha 2): one known by its port forgets the port's, one known by its number only itself */
+		forget: true
+	};
+}
+
+/* «Забыть»: the words of the menu item, its confirm and its answer, by how the modem is known */
+function forgetWords(portKeyed) {
+	return portKeyed ? {
+		label: _('Forget the modem saved for this port'),
+		ask: _('Forget the modem saved for this port? Its name, settings, interface and pause are deleted, together with those of modems that stood in this port before. The modem in the port starts afresh, as if plugged in for the first time.'),
+		done: _('The saved modem of this port is forgotten: the modem in it starts afresh.')
+	} : {
+		label: _('Forget this modem'),
+		ask: _('Forget this modem? Its name, settings, interface and pause are deleted. Plugged in again, it starts afresh, as if for the first time.'),
+		done: _('The modem is forgotten: plugged in again, it starts afresh.')
+	};
+}
+
+/* the engine's words (a refusal, a reason) in the reader's language: the modem page and the dashboard's «Подключить» alike
+ * (the owner's DW5821e, 2026-12-09: the dashboard showed them in English) */
+var WHY = [
+	/* r33, the owner's T77 page (2026-11-30): the engine's words shown in English */
+	[/netifd reports the interface down/, _('the network interface is down')],
+	[/ModemManager is running but has not taken this modem/, _('ModemManager has not claimed the modem yet; MedveModem is waiting so the modem does not end up with two managers')],
+	/* r33: a modem whose AT is fragile (profile radio.at_fragile) */
+	[/AT is fragile: it is read once its connection is set up/, _('this modem is sensitive to AT commands: its signal and settings are read once the connection is set up')],
+	[/AT is fragile: it is read once ModemManager has probed it/, _('this modem is sensitive to AT commands: its signal and settings are read once ModemManager has finished probing it')],
+	[/takes one AT job at a time/, _('the modem takes one AT request at a time: try again in a few seconds')],
+	/* netifd's NO_DEVICE: its interface has no device in its settings, or not the one the modem has now; the modem itself
+	 * may well be on the USB (the owner, 2026-11-19: «не надо писать no device если на порту он есть») */
+	/* netifd has not loaded the protocol (installed after the boot): before NO_DEVICE, which it also says */
+	[/netifd has no protocol handler/, _('the router\'s network has not loaded the modem\'s protocol: it was installed after the router started; restart the router')],
+	[/netifd: NO_DEVICE/, _('the network interface is not linked to the modem (its device setting does not match the modem)')],
+	[/does not answer USSD/, _('the modem\'s firmware does not answer USSD')],
+	/* r34.1: a SIM the network took for SMS only, and no answer on LTE (the owner's bench, 2026-12-01) */
+	[/registered the SIM for SMS only/, _('the network registered this SIM for SMS only: USSD is not possible on it')],
+	[/on LTE a USSD goes through 3G/, _('no answer: on LTE a USSD goes through 3G, and the network did not answer there')],
+	[/cost this modem its registration/, _('the last USSD on LTE cost this modem its network registration (the network refused its switch to 3G)')],
+	/* r94: the cell lock, the FM350's GTACT and a HiLink's SMS through its web */
+	[/cell lock could not be read/, _('this modem\'s cell lock could not be read')],
+	[/a technology this modem cannot lock/, _('this modem cannot lock a cell of this kind')],
+	[/cell lock is set over the engine's own AT port/, _('the cell lock is set only over the AT port MedveModem works through')],
+	[/needs the cell's PCI/, _('this modem locks only to a cell with its PCI')],
+	[/Fibocom keeps its own order/, _('Fibocom has no technology priority setting')],
+	[/the modem does not offer this combination/, _('the modem does not support this combination of technologies')],
+	[/did not answer AT\+GTACT/, _('the modem did not answer AT+GTACT?')],
+	[/the modem has no SIM card/, _('there is no SIM card in the modem')],
+	/* r30: the SIM slot of a modem MedveModem holds (mgr_simslot.c) */
+	[/firmware refused the switch/, _('modem firmware rejected the request')],
+	[/did not confirm the new slot/, _('the modem did not confirm the new slot')],
+	[/stayed on the other slot/, _('the modem stayed on the previous slot')],
+	[/answered ERROR to the slot query/, _('the modem does not report its active slot')],
+	[/the answer did not name the slot/, _('modem response does not include a slot number')],
+	[/this slot is in use already/, _('this slot is already in use')],
+	[/a SIM slot operation of this modem is running/, _('slot switch is already in progress')],
+	[/names no SIM slot command/, _('MedveModem does not support SIM slot switching on this modem')],
+	/* the last resort (mgr_usbrescue.c, r180) */
+	[/the router's own storage \((\S+) on/, _('the router\'s own storage (%s) is on this controller: restarting it would take the system down')],
+	[/a mounted disk \((\S+) on (\S+)\)/, _('a disk is mounted from USB (%s): unmount it first, or its data may be lost')],
+	[/the devices on the controller changed/, _('the devices on the controller changed: look at the list again and confirm')],
+	[/the modem is not on a USB controller/, _('the modem is not on a USB controller')],
+	[/a rescue is running/, _('a restart of the USB or of the power is already running')],
+	[/no such power line/, _('there is no such power line')],
+	[/the controller has no driver to unbind/, _('the controller has no driver that can be restarted')],
+	[/the modem is not connected/, _('the modem is not connected')],
+	[/the modem has no mobile network/, _('the modem has no mobile network: no signal of an operator')],
+	[/the modem's SIM card is not usable/, _('the modem\'s SIM card is not usable (locked or rejected)')],
+	[/web wants its password/, _('the modem\'s web page wants its password: set it in «Settings» on this page')],
+	[/web locked its logins/, _('the modem\'s web page locked its logins for a while')],
+	[/last login to the modem's web failed/, _('the last login to the modem\'s web page failed less than 5 minutes ago')],
+	[/keeps its SMS behind its own web/, _('this modem keeps its SMS in its own web page: the storage and the SMS centre are set there')],
+	[/an SMS request to the modem's web is running/, _('a request to the modem\'s web page is running; try again in a moment')],
+	/* the engine's refusals (English, for its log and ubus) the page had shown as they came */
+	[/^device not present$/, _('the modem is not plugged in')],
+	[/no AT port of it is known/, _('ModemManager does not drive this modem and its AT port is not found: the modem cannot be restarted')],
+	[/^ModemManager is probing the modem$/, _('ModemManager is probing the modem now; try again in a few minutes')],
+	[/^an AT job is running on this modem$/, _('an AT command is running on this modem; try again in a moment')],
+	[/^port is not on this device any more$/, _('the port is no longer on this modem; the engine is rescanning, try again in a moment')],
+	[/^another configuration change is being applied$/, _('other settings are being applied now, try again in a few seconds')],
+	[/^the modem is not known to the registry$/, _('the engine does not know this modem (unplugged or removed)')],
+	[/^QModem gets only the modems it is handed$/, _('QModem gets only the modems MedveModem hands it')],
+	[/^not a USB device$/, _('the modem is not a USB device')],
+	[/^cannot write the one-entry usbmode config$/, _('the router could not write the switch rule')],
+	[/^cannot start the tool$/, _('the switch tool did not start')],
+	[/^ports belong to another device$/, _('the ports belong to another modem')],
+	[/^several ModemManager objects claim this device$/, _('ModemManager shows this modem several times')],
+	[/session restart does not help/, _('a session restart does not help for this modem')],
+	[/no platform power-cycle plugin|nor a switchable USB port/, _('the router cannot switch off the modem\'s USB port')],
+	[/USB port of this modem cannot be switched off/, _('the modem\'s USB port cannot be switched off')],
+	[/has not left the USB bus and come back/, _('the modem has not come up on USB yet')],
+	[/QModem has a section for this modem again \(([^)]*)\); its dial may run/, _('QModem has created a section for this modem again (%s) and may connect it itself: MedveModem manages the modem, better delete QModem\'s section in QModem')],
+	[/QModem has a section for this modem again \(([^)]*)\)/, _('QModem has created a section for this modem again (%s); MedveModem manages the modem, QModem\'s section does not get in the way')],
+	/* a modem moved from ModemManager to MedveModem: ModemManager holds it until the engine lets it go (the owner's T77W968,
+	 * 2026-11-27: the engine's English shown under a Russian title) */
+	[/ModemManager took a modem configured for native netifd/, _('ModemManager is still holding the control port of a modem now managed by MedveModem. This usually resolves within a minute as MedveModem takes over.')],
+	[/QModem owns this modem/, _('QModem manages the modem; use QModem\'s tools')],
+	[/frozen by the operator/, _('the modem management is paused: resume it first')],
+	[/QModem still has a section for this modem/, _('the modem is set up in QModem (not MedveModem): delete it there or choose “QModem”')],
+	[/QModem manages this modem; choose/, _('QModem manages the modem; for MedveModem to take it, choose another way of management')],
+	[/QModem kept its section/, _('QModem did not let the modem go')],
+	[/QModem's section names an AT port that is not this modem's/, _('QModem\'s settings for this modem name another modem\'s AT port: commands are not sent')],
+	[/QModem's helper is busy/, _('QModem is busy, try again in a minute')],
+	[/QModem let go of the modem; the bring-up follows/, _('QModem let the modem go; the connection follows as soon as ModemManager takes it')],
+	[/the AT port belongs to ModemManager/, _('the AT port is ModemManager\'s')],
+	[/no specific profile matches/, _('the model is not known; steps that break the link are unavailable')],
+	[/does not declare this level/, _('this step is not provided for this model')],
+	[/capabilities are not validated/, _('the steps for this model are not tested')],
+	[/only bench-validated capabilities run without an operator/, _('only the steps tested on this model run automatically')],
+	[/through ModemManager, which does not own/, _('the step runs through ModemManager, but another service manages the modem')],
+	[/^manual recovery required after (\d+) failed/, _('a check by hand is needed: failed attempts in a row: %s')],
+	[/^cooling down for (\d+) s/, _('a pause after an error, %s s left')],
+	[/^(\d+) disruptive recoveries in the last 5 minutes/, _('the limit of steps that break the link is reached (in 5 min: %s)')],
+	[/another recovery is running/, _('another recovery is running')],
+	[/a recovery is running on this modem/, _('a recovery step runs on the modem; try again later')],
+	[/an eSIM operation holds this modem/, _('the modem is busy with an eSIM operation; try again later')],
+	[/^a bring-up is running$/, _('the modem is being brought up; try again later')],
+	[/a configuration change is being applied/, _('settings changes are being applied; try again later')],
+	[/the modem has no network interface yet/, _('the modem has no network interface yet: press “Save and connect”')],
+	[/netifd did not take the request/, _('the network service (netifd) did not take the request')],
+	[/QModem owns this modem; its SMS/, _('QModem manages the modem; SMS are in QModem\'s interface')],
+	[/need ModemManager or an AT port of the engine/, _('SMS and USSD work through ModemManager or through the modem\'s AT port, and this modem has neither')],
+	[/exchange is running on this modem's AT port/, _('the modem\'s AT port is busy with another SMS/USSD exchange; try again in a few seconds')],
+	[/the message is in the modem's storage and the AT port/, _('the message is in the modem\'s storage, and the AT port is unavailable now')],
+	[/does not fit 16 parts/, _('the text is longer than 16 SMS parts')],
+	[/^the AT port: /, _('the AT port is unavailable:')],
+	[/USSD not supported by the network or the modem/, _('USSD is not supported by the network or the modem')],
+	[/the network ended the session/, _('the network ended the session')],
+	[/the modem refused the request/, _('the modem refused the request')],
+	[/the modem did not list its messages over AT/, _('the modem did not list its messages over AT')],
+	[/^the number:/, _('number: only digits and “+” at the start, 3 to 20 digits')],
+	[/^the text:/, _('text: 1 to 1600 bytes, without control characters')],
+	[/does not fit ModemManager's request/, _('the message does not fit ModemManager\'s request')],
+	[/a message is being sent/, _('a message is already being sent from the modem')],
+	[/a message is being deleted/, _('the message is already being deleted')],
+	[/the messages are being read/, _('the messages are being read; try again in a second')],
+	[/too many SMS/, _('too many SMS/USSD tasks at once')],
+	[/^the code:/, _('code: digits, “*”, “#” and “+”, 2 to 32 characters')],
+	[/^the reply:/, _('reply: up to 64 printable characters, without quotes')],
+	[/a USSD request is running/, _('a USSD request is already running')],
+	[/the AT port belongs to ModemManager/, _('this modem\'s AT port is ModemManager\'s; the console is unavailable (through ModemManager: mmcli)')],
+	[/QModem owns this modem's AT ports/, _('QModem manages the modem\'s AT ports')],
+	[/no AT port is known/, _('modem AT port is unknown: Settings → AT port → “Find the AT port” (Detailed view)')],
+	[/^identity writes are never sent/, _('identifiers (IMEI and so on) are never written')],
+	[/^modem restarts belong to the recovery ladder/, _('a modem restart only as a recovery step on the “Diagnostics” tab')],
+	[/^composition changes run only as a validated recipe/, _('a USB composition change only by a tested recipe, not from the console')],
+	[/^denied by the hazard list/, _('the command is on the hazard list; the “Detailed” level does not lift it')],
+	[/^dial, online and prompting commands/, _('dial (ATD) and prompting commands (“>”) do not run from the console')],
+	[/^one printable line only/, _('only one line of printable characters')],
+	[/^the PIN: 4 to 8 digits/, _('the PIN: 4 to 8 digits')],
+	[/^the new PIN: 4 to 8 digits/, _('the new PIN: 4 to 8 digits')],
+	[/^the PUK: exactly 8 digits/, _('the PUK: exactly 8 digits')],
+	[/^one PIN try left/, _('one PIN try left')],
+	[/^one PUK try left/, _('one PUK try left')],
+	[/^no tries left/, _('no tries left')],
+	[/^the SIM is locked by its PUK/, _('the SIM card is locked: the PUK and a new PIN are needed')],
+	[/^the SIM asks for its PIN, not its PUK/, _('the SIM card asks for its PIN, not its PUK')],
+	[/^the SIM asks for neither/, _('the SIM card asks for neither the PIN nor the PUK any more')],
+	[/^the SIM is unlocked through ModemManager/, _('the SIM card is unlocked through ModemManager, and it does not manage this modem')],
+	[/^ModemManager reports no SIM/, _('ModemManager does not see the SIM card in the modem')],
+	[/^no SIM card in the modem: a reset brings none/, _('No SIM card in the modem — a reset will not help')],
+	[/^the modem reports no SIM card$/, _('the modem reports no SIM card')],
+	[/^an unlock of this SIM is running/, _('an unlock of this SIM card is already running')],
+	[/^too many unlocks are running/, _('too many unlocks are running')],
+	[/^cannot start mmcli/, _('mmcli could not be started')],
+	[/^no answer from ModemManager in time/, _('ModemManager did not answer in time')],
+	[/IncorrectPassword|Incorrect password/, _('wrong code')],
+	/* why a session cannot be set up (netcfg.c): what to do, not the engine's words (an FM350 tester, r135) */
+	[/backend native: the modem has no network device/, _('MedveModem cannot connect the modem itself: the modem has no network interface, its network driver is not loaded. Install it in “Drivers and services” on the “Diagnostics” tab (an FM350 needs kmod-usb-net-rndis), then choose “Automatically”.')],
+	[/backend native: the modem's AT port is not known yet/, _('MedveModem cannot connect this modem yet: AT port not found. Wait a minute or click “Find the AT port” in Settings → AT port (Detailed view).')],
+	[/backend native: no QMI\/MBIM control port and no AT dial recipe/, _('MedveModem cannot connect this modem itself: it has no QMI/MBIM control port and its profile has no AT dial. Choose “Automatically”.')],
+	/* netifd's protocol handler gave up (session.reason): ModemManager's failure in words (an LN960 without its SIM, r135) */
+	[/gave up; netifd: MM_FAILED_REASON_SIM_MISSING/, _('ModemManager does not see a SIM card in the modem; the connection waits for one')],
+	[/gave up; netifd: MM_FAILED_REASON_UNLOCK_REQUIRED/, _('the SIM card is locked with a PIN code: enter it on the “Settings” tab')],
+	[/gave up; netifd: MM_FAILED_REASON_SIM_ERROR/, _('ModemManager reports a SIM card error')],
+	[/the protocol handler gave up; netifd: (.+)$/, _('the connection was given up by the network service: %s')],
+	[/netifd does not know the session's interface/, _('the modem\'s interface is gone from the network settings: “Connect” creates it again')],
+	[/^not an AT command/, _('not an AT command (it must start with AT)')],
+	[/^empty or longer than 512/, _('empty or longer than 512 characters')],
+	[/^a template: the value in <>/, _('a template: the value in <> is yours to choose')],
+	[/^documentation only: a dangerous command/, _('for reference only: a dangerous command')],
+	[/the same kind of AT job is already running/, _('the console is already running a command on this modem')],
+	[/the port did not answer in time/, _('the port did not answer in time')],
+	[/^no answer to (.+) within (\d+) ms$/, _('the modem did not answer within the time given (the port may be the wrong one: «Settings» → «AT port»)')],
+	[/^busy/, _('the port is busy with another task')],
+	[/the port is held by another program[:,]\s*(.+)$/, _('the port is busy with another program: %s; MedveModem does not touch it')],
+	[/no answer from the network in time/, _('the network did not answer in time')],
+	[/ModemManager did not answer in time/, _('ModemManager did not answer in time')],
+	[/ModemManager did not list the messages/, _('ModemManager did not list the messages')],
+	[/not attached/, _('the modem is not connected')],
+	[/ModemManager has not taken the modem back/, _('ModemManager has not taken the modem back')],
+	[/the session is not connected again/, _('the connection is not restored')],
+	[/not all ports of the modem are back/, _('not all the modem\'s ports are back')],
+	[/no discovery pass since/, _('the USB rescan failed')],
+	[/ModemManager has not been read/, _('ModemManager\'s state is not received yet')],
+	[/not usable yet/, _('ModemManager found the modem, but it is not ready yet')],
+	[/holds no modem object/, _('ModemManager runs, but did not find the modem')],
+	[/^ModemManager does not take the modem after a port report and a USB reset/, _('ModemManager does not take the modem even after a USB reset: see its log (logread -e ModemManager); a modem in MBIM may come up in the QMI USB composition')],
+	[/every level of the ladder was tried/, _('all steps ran without result; a check by hand is required')],
+	[/control channel is hung: unplug the modem/, _('the modem\'s control channel is hung: unplug the modem or switch the router off at the socket for 15–20 s')],
+	[/^registration denied/, _('registration denied: the SIM card is blocked, there is no roaming, or the modem\'s firmware is for another region')],
+	[/^carrier restriction/, _('reconnecting did not help: check the balance, the traffic limit and the operator\'s network')],
+	[/configuration finding is reported/, _('setup is needed; a restart will not fix it')],
+	[/SIM problem is reported/, _('a SIM card error; a restart will not fix it')],
+	/* radio settings, stage 2 */
+	[/does not offer this combination of technologies/, _('ModemManager does not offer this combination of technologies for this modem')],
+	[/a band the modem does not have/, _('the modem does not support the chosen band')],
+	[/^read the settings first/, _('read the settings first')],
+	[/radio settings is still running/, _('the previous change has not finished yet')],
+	[/the connection did not come back in (\d+) s/, _('the internet through the modem did not come back in %s s')],
+	[/taken back by the operator/, _('by your command')],
+	[/the change was refused/, _('the modem refused the change, the previous settings are written')],
+	/* r34.1: bands ModemManager took that never reached the modem (read back, written twice) */
+	[/the modem kept others/, _('ModemManager accepted the bands, but the modem kept the previous ones')],
+	[/answered OK but kept its settings/, _('the modem answered OK, but its settings stayed as they were')],
+	[/keep at least one band of each kind/, _('keep at least one band of each kind (LTE, 5G, 3G)')],
+	[/QModem sets the allowed technologies only/, _('QModem does not set a technology priority')],
+	[/mode_pref has no preferred/, _('Quectel has no technology priority setting')],
+	[/Quectel: name the bands/, _('for Quectel mark the bands explicitly')],
+	[/dialect is not done yet/, _('changing the settings is not done for this model yet')],
+	[/generation \(QCFG\) is read only/, _('the change is not done for this Quectel generation yet')],
+	[/could not be undone/, _('the change could not have been undone, so it was not made')],
+	[/refused the old settings/, _('the modem refused the previous settings')],
+	[/the rollback could not start/, _('the rollback did not start')]
+];
+function why(line) {
+	var t = words(line).replace(/^L\d+: /, ''), m;
+	for (var i = 0; i < WHY.length; i++)
+		if ((m = WHY[i][0].exec(t))) return WHY[i][1].format(m[1] || '');
+	return t;
+}
+
 return baseclass.extend({
 	smsLinked: smsLinked, smsMatches: smsMatches, smsCode: smsCode, copyText: copyText, smsOperator: smsOperator,
 	busy: busy, speedErr: speedErr,
@@ -1169,7 +1467,7 @@ return baseclass.extend({
 	TECH_WORDS: TECH_WORDS,
 	techWords: techWords,
 	techExact: techExact,
-	REASONS: REASONS, STAGES: STAGES, EVENTS: EVENTS, FOLLOW_WHAT: FOLLOW_WHAT, WHO: WHO, eventWords: eventWords, RESULTS: RESULTS,
+	WHY: WHY, why: why, REASONS: REASONS, STAGES: STAGES, EVENTS: EVENTS, FOLLOW_WHAT: FOLLOW_WHAT, WHO: WHO, eventWords: eventWords, RESULTS: RESULTS,
 	TECH: TECH,
 	signalIcon: signalIcon, signalPct: signalPct,
 	CUTS: CUTS,
@@ -1201,8 +1499,8 @@ return baseclass.extend({
 	section: section,
 	OPS: OPS,
 	profileTitle: profileTitle,
-	knownLess: knownLess,
-	checkState: checkState,
+	knownLess: knownLess, modemMenu: modemMenu, connectNeed: connectNeed, forgetWords: forgetWords,
+	checkState: checkState, reachStale: reachStale, protoMismatch: protoMismatch, protoMismatchText: protoMismatchText,
 	NEW_MODEM_ISSUE: NEW_MODEM_ISSUE,
 	tempOf: tempOf,
 	tempCommand: tempCommand,

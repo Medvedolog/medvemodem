@@ -167,7 +167,8 @@ static bool valid_match(json_object *profile)
 			}
 		} else if (!strcmp(key, "bus") || !strcmp(key, "vid") || !strcmp(key, "pid") ||
 			   !strcmp(key, "manufacturer_contains") || !strcmp(key, "product_contains") ||
-			   !strcmp(key, "mm_manufacturer_contains") || !strcmp(key, "mm_model_contains")) {
+			   !strcmp(key, "mm_manufacturer_contains") || !strcmp(key, "mm_model_contains") ||
+			   !strcmp(key, "mm_revision_contains")) {
 			if (!json_object_is_type(value, json_type_string) || !*json_object_get_string(value))
 				return false;
 		} else {
@@ -244,6 +245,13 @@ static json_object *inherit_from(json_object *raws, json_object *child, unsigned
 	return result;
 }
 
+static bool has_vid(json_object *profile)
+{
+	json_object *match = NULL;
+
+	return json_object_object_get_ex(profile, "match", &match) && json_object_object_get_ex(match, "vid", NULL);
+}
+
 static bool array_has_driver(json_object *interfaces, const char *wanted)
 {
 	size_t i;
@@ -272,11 +280,13 @@ static void add_reason(json_object *arr, const char *reason)
 
 static int score_match(json_object *profile, const char *vid, const char *pid,
 		       const char *manufacturer, const char *product,
-		       const char *mm_manufacturer, const char *mm_model,
-		       json_object *interfaces, json_object *reasons)
+		       const char *mm_manufacturer, const char *mm_model, const char *mm_revision,
+		       json_object *interfaces, json_object *reasons, const char **miss)
 {
 	json_object *match = NULL, *o = NULL;
 	int score = 0;
+
+	*miss = NULL;	/* the condition that turned a profile of this very USB ID away, for the diagnosis */
 
 	if (!json_object_object_get_ex(profile, "match", &match))
 		return -1;
@@ -310,22 +320,28 @@ static int score_match(json_object *profile, const char *vid, const char *pid,
 	}
 	if (json_object_object_get_ex(match, "manufacturer_contains", &o)) {
 		const char *s = json_object_get_string(o);
-		if (!manufacturer || !s || !strcasestr(manufacturer, s))
+		if (!manufacturer || !s || !strcasestr(manufacturer, s)) {
+			*miss = "manufacturer_contains";
 			return -1;
+		}
 		score += 30;
 		add_reason(reasons, "manufacturer");
 	}
 	if (json_object_object_get_ex(match, "product_contains", &o)) {
 		const char *s = json_object_get_string(o);
-		if (!product || !s || !strcasestr(product, s))
+		if (!product || !s || !strcasestr(product, s)) {
+			*miss = "product_contains";
 			return -1;
+		}
 		score += 30;
 		add_reason(reasons, "product");
 	}
 	if (json_object_object_get_ex(match, "mm_manufacturer_contains", &o)) {
 		const char *s = json_object_get_string(o);
-		if (!mm_manufacturer || !s || !strcasestr(mm_manufacturer, s))
+		if (!mm_manufacturer || !s || !strcasestr(mm_manufacturer, s)) {
+			*miss = mm_manufacturer ? "mm_manufacturer_contains" : "mm_manufacturer_contains (ModemManager gave none)";
 			return -1;
+		}
 		score += 60;
 		add_reason(reasons, "mm-manufacturer");
 	}
@@ -338,10 +354,24 @@ static int score_match(json_object *profile, const char *vid, const char *pid,
 			const char *s = json_object_get_string(o);
 			found = mm_model && s && strcasestr(mm_model, s);
 		}
-		if (!found)
+		if (!found) {
+			*miss = mm_model ? "mm_model_contains" : "mm_model_contains (ModemManager gave none)";
 			return -1;
+		}
 		score += 80;
 		add_reason(reasons, "mm-model");
+	}
+	/* the firmware's own name (T99W175.F0.…): the MM revision, one string (schema.json), case-blind */
+	if (json_object_object_get_ex(match, "mm_revision_contains", &o)) {
+		const char *s = json_object_get_string(o);
+		bool found = mm_revision && s && strcasestr(mm_revision, s);
+
+		if (!found) {
+			*miss = mm_revision ? "mm_revision_contains" : "mm_revision_contains (ModemManager gave none)";
+			return -1;
+		}
+		score += 80;
+		add_reason(reasons, "mm-revision");
 	}
 	if (json_object_object_get_ex(match, "drivers_any", &o)) {
 		size_t i;
@@ -353,8 +383,10 @@ static int score_match(json_object *profile, const char *vid, const char *pid,
 				break;
 			}
 		}
-		if (!found)
+		if (!found) {
+			*miss = "drivers_any";
 			return -1;
+		}
 		score += 50;
 		add_reason(reasons, "driver");
 	}
@@ -364,7 +396,7 @@ static int score_match(json_object *profile, const char *vid, const char *pid,
 
 int mm_profile_resolve_usb_enriched(const char *dir, const char *vid, const char *pid,
 				    const char *manufacturer, const char *product,
-				    const char *mm_manufacturer, const char *mm_model,
+				    const char *mm_manufacturer, const char *mm_model, const char *mm_revision,
 				    json_object *interfaces,
 				    struct mm_profile_match *out)
 {
@@ -374,6 +406,7 @@ int mm_profile_resolve_usb_enriched(const char *dir, const char *vid, const char
 	memset(out, 0, sizeof(*out));
 	out->score = -1;
 	out->candidates = json_object_new_array();
+	out->rejected = json_object_new_array();
 	if (!(list = profiles_of(dir))) {
 		mm_profile_match_clear(out);
 		return -1;
@@ -383,6 +416,7 @@ int mm_profile_resolve_usb_enriched(const char *dir, const char *vid, const char
 		/* borrowed from the cache; the one kept is a copy: a caller may change it, never the cache */
 		json_object *profile = json_object_array_get_idx(list, index), *id = NULL, *reasons, *copy = NULL;
 		const char *idstr;
+		const char *miss = NULL;
 		int score;
 
 		if (!json_object_object_get_ex(profile, "id", &id))
@@ -390,7 +424,18 @@ int mm_profile_resolve_usb_enriched(const char *dir, const char *vid, const char
 		idstr = json_object_get_string(id);
 		reasons = json_object_new_array();
 		score = score_match(profile, vid, pid, manufacturer, product,
-				    mm_manufacturer, mm_model, interfaces, reasons);
+				    mm_manufacturer, mm_model, mm_revision, interfaces, reasons, &miss);
+		/* a profile of this USB ID that one more condition turned away: said, so «why not the Foxconn profile» is read
+		 * from the report, not guessed (a tester's T99W175, 2026-12-03) */
+		/* only a profile written for this maker (its vid matched): a generic one turned away by its drivers would fill
+		 * the eight places before the one that matters (audit r39) */
+		if (score < 0 && miss && json_object_array_length(out->rejected) < 8 && has_vid(profile)) {
+			json_object *r = json_object_new_object();
+
+			json_object_object_add(r, "id", json_object_new_string(idstr ? idstr : "?"));
+			json_object_object_add(r, "by", json_object_new_string(miss));
+			json_object_array_add(out->rejected, r);
+		}
 		if (score >= 0 && score >= best) {
 			if (score > best) {
 				json_object_put(out->candidates);
@@ -430,7 +475,7 @@ int mm_profile_resolve_usb(const char *dir, const char *vid, const char *pid,
 			   struct mm_profile_match *out)
 {
 	return mm_profile_resolve_usb_enriched(dir, vid, pid, manufacturer, product,
-					       NULL, NULL, interfaces, out);
+					       NULL, NULL, NULL, interfaces, out);
 }
 
 /* the catalog, kept while its file is the same (it was read for every modem at every discovery pass) */
@@ -493,6 +538,168 @@ out:
 	return found;
 }
 
+/* the decision served for a modem under ModemManager (or the operator's profile): the parts of the matched profile the
+ * engine and the page read, moved here from medvemodemd.c with the override (Alpha 2) */
+static const char *pstr(json_object *o, const char *key)
+{
+	json_object *v = NULL;
+
+	return json_object_object_get_ex(o, key, &v) && json_object_is_type(v, json_type_string) ? json_object_get_string(v) : NULL;
+}
+
+json_object *mm_profile_decision(const struct mm_profile_match *m)
+{
+	json_object *decision = json_object_new_object(), *dial = NULL;
+	struct mm_profile_match match = *m;	/* a shallow view: nothing here is put */
+
+	json_object_object_add(decision, "id", match.ambiguous ? NULL : json_object_new_string(match.id));
+	json_object_object_add(decision, "status", json_object_new_string(match.ambiguous ? "ambiguous" : "matched"));
+	json_object_object_add(decision, "candidates", json_object_get(match.candidates));
+	json_object_object_add(decision, "score", json_object_new_int(match.score));
+	json_object_object_add(decision, "fit", json_object_new_string(mm_profile_fit(&match)));
+	json_object_object_add(decision, "reasons", match.ambiguous ? NULL : json_object_get(match.reasons));
+	/* the profiles of this USB ID turned away, and by which condition (2026-12-03) */
+	if (match.rejected && json_object_array_length(match.rejected))
+		json_object_object_add(decision, "rejected", json_object_get(match.rejected));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "dial", &dial))
+		json_object_object_add(decision, "dial", json_object_get(dial));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "recovery", &dial))
+		json_object_object_add(decision, "recovery", json_object_get(dial));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "bind", &dial))
+		json_object_object_add(decision, "bind", json_object_get(dial));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "policy", &dial) &&
+	    pstr(dial, "mm_ports"))
+		json_object_object_add(decision, "mm_ports", json_object_new_string(pstr(dial, "mm_ports")));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "radio", &dial))
+		json_object_object_add(decision, "radio", json_object_get(dial));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "sim_slots", &dial))
+		json_object_object_add(decision, "sim_slots", json_object_get(dial));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "policy", &dial) && pstr(dial, "fcc_unlock"))
+		json_object_object_add(decision, "fcc_unlock", json_object_new_string(pstr(dial, "fcc_unlock")));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "hints", &dial) &&
+	    json_object_is_type(json_object_object_get(dial, "usb_configurations"), json_type_object))
+		json_object_object_add(decision, "usb_configurations", json_object_get(json_object_object_get(dial, "usb_configurations")));
+	/* a name for people when the USB strings say nothing, and a router mode that is the device's only one (UFI, 2026-10-19) */
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "hints", &dial)) {
+		if (pstr(dial, "title"))
+			json_object_object_add(decision, "title", json_object_new_string(pstr(dial, "title")));
+		if (pstr(dial, "router_mode"))
+			json_object_object_add(decision, "router_mode", json_object_new_string(pstr(dial, "router_mode")));
+		/* a firmware that never answers USSD (FM350): refused at once, hidden on the page */
+		if (pstr(dial, "ussd"))
+			json_object_object_add(decision, "ussd", json_object_new_string(pstr(dial, "ussd")));
+		/* the session protocols: «ppp» marks a serial-only modem (hostfix guesses no QMI interface on it) */
+		if (json_object_is_type(json_object_object_get(dial, "protocols"), json_type_array))
+			json_object_object_add(decision, "protocols", json_object_get(json_object_object_get(dial, "protocols")));
+	/* Explicit native QMI support does not change automatic owner priority. */
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "hints", &dial) &&
+	    json_object_is_type(json_object_object_get(dial, "native_qmi"), json_type_object) &&
+	    json_object_get_boolean(json_object_object_get(json_object_object_get(dial, "native_qmi"), "enabled")))
+		json_object_object_add(decision, "native_qmi", json_object_new_boolean(true));
+	}
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "hints", &dial) &&
+	    json_object_is_type(json_object_object_get(dial, "at_interface_numbers"), json_type_array))
+		json_object_object_add(decision, "at_interfaces", json_object_get(json_object_object_get(dial, "at_interface_numbers")));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "policy", &dial) &&
+	    json_object_is_type(json_object_object_get(dial, "owner_priority"), json_type_array) &&
+	    json_object_array_length(json_object_object_get(dial, "owner_priority")))
+		json_object_object_add(decision, "prefer_owner", json_object_get(
+			json_object_array_get_idx(json_object_object_get(dial, "owner_priority"), 0)));
+	if (!match.ambiguous && json_object_object_get_ex(match.profile, "policy", &dial) &&
+	    json_object_is_type(json_object_object_get(dial, "owner_priority"), json_type_array) &&
+	    json_object_array_length(json_object_object_get(dial, "owner_priority")) > 1 &&
+	    !strcmp(json_object_get_string(json_object_array_get_idx(json_object_object_get(dial, "owner_priority"), 1)),
+		    "native"))
+		json_object_object_add(decision, "fallback_owner", json_object_new_string("native"));
+	return decision;
+}
+
+bool mm_profile_compatible(json_object *profile, const char *vid, const char *pid, json_object *interfaces)
+{
+	json_object *match = NULL, *o = NULL;
+	bool named = false;
+
+	if (!vid || !pid || !json_object_object_get_ex(profile, "match", &match))
+		return false;
+	if (json_object_object_get_ex(match, "bus", &o) && strcmp(json_object_get_string(o), "usb") && strcmp(json_object_get_string(o), "any"))
+		return false;
+	if (json_object_object_get_ex(match, "vid", &o)) {
+		if (strcasecmp(json_object_get_string(o), vid))
+			return false;
+		named = true;
+	}
+	if (json_object_object_get_ex(match, "pid", &o)) {
+		if (strcasecmp(json_object_get_string(o), pid))
+			return false;
+		named = true;
+	}
+	if (json_object_object_get_ex(match, "drivers_any", &o)) {
+		bool found = false;
+
+		for (size_t i = 0; !found && i < json_object_array_length(o); i++)
+			found = array_has_driver(interfaces, json_object_get_string(json_object_array_get_idx(o, i)));
+		if (!found)
+			return false;
+		named = true;
+	}
+	return named;
+}
+
+json_object *mm_profile_compatible_list(const char *dir, const char *vid, const char *pid, json_object *interfaces)
+{
+	json_object *list = profiles_of(dir), *out = json_object_new_array();
+
+	for (size_t i = 0; list && i < json_object_array_length(list); i++) {
+		json_object *p = json_object_array_get_idx(list, i), *e, *hints = NULL, *title = NULL, *fit = NULL;
+
+		if (!mm_profile_compatible(p, vid, pid, interfaces))
+			continue;
+		e = json_object_new_object();
+		json_object_object_add(e, "id", json_object_get(json_object_object_get(p, "id")));
+		if (json_object_object_get_ex(p, "hints", &hints) && json_object_object_get_ex(hints, "title", &title) &&
+		    json_object_is_type(title, json_type_string))
+			json_object_object_add(e, "title", json_object_get(title));
+		json_object_object_add(e, "fit", json_object_new_string(
+			json_object_object_get_ex(p, "fit", &fit) && json_object_is_type(fit, json_type_string) &&
+			(!strcmp(json_object_get_string(fit), "family") || !strcmp(json_object_get_string(fit), "generic")) ?
+			json_object_get_string(fit) : "exact"));
+		json_object_array_add(out, e);
+	}
+	return out;
+}
+
+int mm_profile_forced(const char *dir, const char *id, const char *vid, const char *pid, json_object *interfaces,
+		      struct mm_profile_match *out)
+{
+	json_object *list = profiles_of(dir);
+
+	memset(out, 0, sizeof(*out));
+	out->score = -1;
+	for (size_t i = 0; id && list && i < json_object_array_length(list); i++) {
+		json_object *p = json_object_array_get_idx(list, i), *copy = NULL, *c;
+		const char *pidstr = json_object_get_string(json_object_object_get(p, "id"));
+
+		if (!pidstr || strcmp(pidstr, id) || !mm_profile_compatible(p, vid, pid, interfaces) ||
+		    json_object_deep_copy(p, &copy, NULL) || !copy)
+			continue;
+		snprintf(out->id, sizeof(out->id), "%s", pidstr);
+		out->score = 0;
+		out->operational = true;
+		out->profile = copy;
+		out->reasons = json_object_new_array();
+		json_object_array_add(out->reasons, json_object_new_string("operator"));
+		out->candidates = json_object_new_array();
+		c = json_object_new_object();
+		json_object_object_add(c, "id", json_object_new_string(pidstr));
+		json_object_object_add(c, "score", json_object_new_int(0));
+		json_object_object_add(c, "reasons", json_object_get(out->reasons));
+		json_object_array_add(out->candidates, c);
+		out->rejected = json_object_new_array();
+		return 0;
+	}
+	return -1;
+}
+
 void mm_profile_match_clear(struct mm_profile_match *m)
 {
 	if (!m)
@@ -503,6 +710,8 @@ void mm_profile_match_clear(struct mm_profile_match *m)
 		json_object_put(m->profile);
 	if (m->reasons)
 		json_object_put(m->reasons);
+	if (m->rejected)
+		json_object_put(m->rejected);
 	memset(m, 0, sizeof(*m));
 }
 

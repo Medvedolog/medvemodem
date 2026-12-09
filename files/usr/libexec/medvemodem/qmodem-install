@@ -85,7 +85,7 @@ installed_version() {
 }
 
 # the installed QModem is this build's (its version, a package release after it): else this build updates it — ours
-# carries its own version (3.3.0_p20261108) so a router with an earlier build of the same upstream version gets it
+# carries its own version (3.3.0_p20261117) so a router with an earlier build of the same upstream version gets it
 # true when $1 is older than $2: numbers compared field by field (2.6.10 > 2.6.9; 2.6.3-r1 > 2.6.3)
 older() {
 	awk -v a="$1" -v b="$2" 'BEGIN {

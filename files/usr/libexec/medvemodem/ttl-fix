@@ -2,7 +2,11 @@
 # The fixed TTL of a modem's outgoing packets (a tariff for phones), run by medvemodemd:
 #   ttl-fix [<dev> <ttl> ...]   the IPv4 TTL and IPv6 hop limit of what leaves through each <dev>
 #                               become <ttl>; no pairs removes every rule
-#   ttl-fix status              {"<dev>": {"ttl": N, "packets": N, "egress": true|false}, ...}
+#   ttl-fix [<dev> in ...]      the TTL of what comes in through <dev> for the LAN becomes 64 (an
+#                               operator sending TTL 1 down: the router online, the LAN not); the
+#                               router's own packets keep theirs; mixed with the pairs above freely
+#   ttl-fix status              {"<dev>": {"ttl": N, "packets": N, "egress": true|false}, ...,
+#                                "in:<dev>": {"ttl": 64, "packets": N}}
 # Exit: 0 done; 3 done, but some device has no egress hook (flow offloading passes those
 # rules by); 1 nft refused; 2 bad arguments.
 #
@@ -36,7 +40,9 @@ if [ "$1" = status ]; then
 	{ $NFT list table $T; $NFT list table $D; } 2>/dev/null | awk '
 		/hook egress device "/ { split($0, q, "\""); dev = q[2]; egress[dev] = 1 }
 		/oifname "/ { split($0, q, "\""); dev = q[2] }
+		/iifname "/ { split($0, q, "\""); dev = "in:" q[2] }
 		/ttl set|hoplimit set/ {
+			n = 0
 			for (i = 1; i <= NF; i++) {
 				if ($i == "packets") n = $(i + 1)
 				if ($i == "set") t = $(i + 1)
@@ -48,8 +54,11 @@ if [ "$1" = status ]; then
 		END {
 			printf "{"
 			for (d in ttl) {
-				printf "%s\"%s\": {\"ttl\": %d, \"packets\": %d, \"egress\": %s}", sep, d, ttl[d],
-					(d in egress) ? ep[d] : pp[d], (d in egress) ? "true" : "false"
+				if (d ~ /^in:/)
+					printf "%s\"%s\": {\"ttl\": %d, \"packets\": %.0f}", sep, d, ttl[d], pp[d]
+				else
+					printf "%s\"%s\": {\"ttl\": %d, \"packets\": %.0f, \"egress\": %s}", sep, d, ttl[d],
+						(d in egress) ? ep[d] : pp[d], (d in egress) ? "true" : "false"
 				sep = ", "
 			}
 			print "}"
@@ -57,20 +66,35 @@ if [ "$1" = status ]; then
 	exit 0
 fi
 
-pairs=
+pairs= ins=
 while [ $# -gt 0 ]; do
 	[ $# -ge 2 ] || { echo "ttl-fix: <dev> without a TTL" >&2; exit 2; }
 	case "$1" in ''|*[!A-Za-z0-9._@-]*) echo "ttl-fix: bad device name" >&2; exit 2 ;; esac
+	if [ "$2" = in ]; then
+		ins="$ins $1"
+		shift 2
+		continue
+	fi
 	case "$2" in ''|*[!0-9]*) echo "ttl-fix: bad TTL" >&2; exit 2 ;; esac
 	[ "$2" -ge 1 ] && [ "$2" -le 255 ] || { echo "ttl-fix: TTL out of 1..255" >&2; exit 2; }
 	pairs="$pairs $1:$2"
 	shift 2
 done
 
-if [ -z "$pairs" ]; then
-	$NFT delete table $T 2>/dev/null
-	$NFT delete table $D 2>/dev/null
-	exit 0
+# a table is gone once nft lists it no more: a refused delete is an error, not a success (the external audit of
+# fb354160, 06: the rules stayed after the option was turned off and the engine was told they were removed)
+gone() {	# <family> <name>
+	local t
+	$NFT delete table "$1" "$2" 2>/dev/null
+	# known gone only from a listing nft gave: a refused one (no access, no nft) is not «gone» (a second audit of r43)
+	t=$($NFT list tables "$1" 2>/dev/null) || { echo "ttl-fix: nft could not list the $1 tables" >&2; return 1; }
+	! printf '%s\n' "$t" | grep -qx "table $1 $2" || { echo "ttl-fix: nft kept table $1 $2" >&2; return 1; }
+}
+
+if [ -z "$pairs$ins" ]; then
+	gone $T; a=$?
+	gone $D || exit 1
+	exit $a
 fi
 
 tmp=${TMPDIR:-/tmp}/medvemodem-ttl.$$
@@ -87,6 +111,19 @@ trap 'rm -f "$tmp"' EXIT
 		echo "		oifname \"${p%%:*}\" meta l4proto != ipv6-icmp counter ip6 hoplimit set ${p##*:}"
 	done
 	echo "	}"
+	# before the forwarding takes one off and drops a TTL 1; what is for the router itself keeps its TTL. Past the
+	# destination NAT (dstnat, -100): a reply to a LAN client behind masquerade, or a forwarded port, is addressed to
+	# the router until conntrack turns it back to the client, and at mangle (-150) «fib daddr type local» kept its
+	# TTL 1 (the external audit of fb354160, 02)
+	if [ -n "$ins" ]; then
+		echo "	chain prerouting {"
+		echo "		type filter hook prerouting priority -99; policy accept;"
+		for d in $ins; do
+			echo "		iifname \"$d\" fib daddr type != local counter ip ttl set 64"
+			echo "		iifname \"$d\" meta l4proto != ipv6-icmp fib daddr type != local counter ip6 hoplimit set 64"
+		done
+		echo "	}"
+	fi
 	echo "}"
 } > "$tmp"
 if ! err=$($NFT -f "$tmp" 2>&1); then
@@ -96,7 +133,8 @@ fi
 
 # the egress hooks, one chain per device; a device the kernel cannot hook is left out
 status=0 n=0
-$NFT delete table $D 2>/dev/null
+gone $D || exit 1
+[ -n "$pairs" ] || exit 0
 for p in $pairs; do
 	n=$((n + 1))
 	{

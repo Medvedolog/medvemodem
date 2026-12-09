@@ -304,6 +304,8 @@ p.mm-risk { font: inherit; white-space: normal; padding: 0; border: 0; border-ra
 .mm-contact-who > *, .mm-contact-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mm-contact-num { white-space: nowrap; }
 .mm-contact-acts { display: flex; gap: 12px; white-space: nowrap; }
+.mm-al-cform { flex-wrap: wrap; align-items: center; }
+.mm-al-cform .mm-input { flex: 1 1 160px; min-width: 0; width: auto; }
 @container (max-width: 480px) { .mm-contact { grid-template-columns: minmax(0, 1fr) auto; } .mm-contact-acts { grid-column: 1 / -1; } }
 .mm-cact { margin: 0; gap: 6px; flex-wrap: wrap; }
 .mm-cform { display: grid; gap: 8px; padding: 8px 0; }
@@ -367,6 +369,7 @@ p.mm-risk { font: inherit; white-space: normal; padding: 0; border: 0; border-ra
 .mm-ca { display: flex; gap: 3px; height: 38px; }
 .mm-ca-seg { border-radius: 8px; display: grid; align-content: center; padding: 0 8px; min-width: 58px; font-size: 12px; overflow: hidden; white-space: nowrap; border: 1px solid var(--border-color-medium, #d8dee4); background: var(--background-color-medium, #f6f8fa); }
 .mm-ca-seg b { font-size: 13px; color: var(--text-color-highest, #1f2328); }
+.mm-ca-seg.is-on { border-color: var(--primary-color-medium, #0969da); }
 .mm-ca-seg.is-pcc { border-color: var(--primary-color-medium, #0969da); box-shadow: inset 0 0 0 1px var(--primary-color-medium, #0969da); }
 .mm-ca-seg.is-nr { border-style: dashed; }
 
@@ -703,9 +706,14 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-feed-msg.is-out { border-color: var(--primary-color-medium, #0969da); }
 .mm-feed-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-width: 0; }
 .mm-feed-open { margin-left: auto; }
-.mm-feed-op { font-size: 12px; padding: 0 6px; border-radius: 8px; color: var(--primary-color-medium, #0969da);
-	border: 1px solid var(--primary-color-medium, #0969da); }
-.mm-feed-msg.is-op, .mm-sms-thread.is-op, .mm-sms-msg.is-op { box-shadow: inset 3px 0 0 var(--primary-color-medium, #0969da); }
+/* an operator's own sender: a grey word beside the name, never a coloured bar that reads as «unread» (the owner,
+ * 2026-12-08: «уже час как тыкал по всем смс но синее таким висит») */
+.mm-op-tag { flex: none; font-size: 12px; font-weight: 400; padding: 0 6px; border-radius: 8px; white-space: nowrap;
+	color: var(--text-color-medium, #59636e); border: 1px solid var(--border-color-medium, #d0d7de); }
+.mm-thr-h > .mm-thr-who { display: flex; flex: 1 1 auto; align-items: baseline; gap: 6px; min-width: 0; white-space: normal; }
+.mm-thr-who > b { display: grid; min-width: 0; }
+.mm-thr-who > b > span, .mm-thr-who > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-thr.is-unread .mm-thr-who > b { font-weight: 700; color: var(--text-color-high, inherit); }
 .mm-sms-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding: 10px 14px; cursor: pointer; list-style: none; }
 .mm-sms-head::-webkit-details-marker { display: none; }
 .mm-sms-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1109,6 +1117,7 @@ details:not([open]) > .mm-pop { display: none; }
 /* SMS: unread conversations and messages (the owner, 2026-11-09) */
 .mm-thr.is-unread { background: color-mix(in srgb, var(--primary-color-medium, #1f6feb) 10%, transparent); }
 .mm-thr.is-unread .mm-thr-h > b, .mm-thr.is-unread .mm-thr-x { font-weight: 700; color: var(--text-color-high, inherit); }
+.mm-sms-msg { transition: background-color .6s, border-color .6s; }
 .mm-thr-new { color: var(--primary-color-medium, #1f6feb); font-weight: 700; }
 .mm-bub.is-new { background: color-mix(in srgb, var(--primary-color-medium, #1f6feb) 14%, var(--background-color-medium, #f6f8fa));
   border-color: var(--primary-color-medium, #1f6feb); }
@@ -1137,7 +1146,7 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-whitelist .mm-wlc-table th:first-child { position: sticky; left: 0; z-index: 2; background: var(--background-color-high, var(--background-color, #fff)); min-width: 130px; max-width: 230px; }
 .mm-whitelist .mm-wlc-table thead th:first-child { z-index: 3; }
 .mm-whitelist .mm-wl-history-list { display: grid; gap: 0; }
-.mm-whitelist .mm-wl-history-row { display: grid; grid-template-columns: minmax(132px, .8fr) minmax(100px, 1fr) minmax(130px, 1fr); gap: 8px; align-items: baseline; border-bottom: 1px solid var(--border-color-low, #d8dee4); padding: 8px 0; overflow-wrap: anywhere; }
+.mm-whitelist .mm-wl-history-row { display: grid; grid-template-columns: minmax(132px, .8fr) minmax(100px, 1fr) minmax(130px, 1fr); gap: 8px; align-items: baseline; border-bottom: 1px solid var(--border-color-low, #d8dee4); padding: 8px 0; overflow-wrap: break-word; }
 .mm-whitelist .mm-wl-history-row:last-child { border-bottom: 0; }
 .mm-whitelist .mm-wl-advanced { border: 1px solid var(--border-color-low, #d8dee4); border-radius: 10px; padding: 10px 12px; }
 .mm-whitelist .mm-wl-advanced > summary { font-weight: 600; cursor: pointer; padding: 6px 0; }
@@ -1148,8 +1157,8 @@ details:not([open]) > .mm-pop { display: none; }
 @container (max-width: 560px) {
   .mm-whitelist .mm-wl-channel { grid-template-columns: minmax(0, 1fr); }
   .mm-whitelist .mm-wl-channel-foot { grid-column: 1; }
-  .mm-whitelist .mm-wl-history-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .mm-whitelist .mm-wl-history-row time { grid-column: 1 / -1; }
+  /* one item a line: in two columns the status took the width and the modem's name stood a letter a line (Safari) */
+  .mm-whitelist .mm-wl-history-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .mm-whitelist .mm-wlc-filter { max-width: 100%; width: 100%; }
 }
 
@@ -1199,3 +1208,23 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-emu-checks { grid-template-columns: minmax(0, 1fr); }
 .mm-emu-checks li { min-width: 0; overflow-wrap: anywhere; }
 .mm-emu-checks .mm-light { white-space: normal; }   /* a phone with a wider font: the checks wrap (r26 build, 2026-11-26) */
+
+/* a press on a card, its progress and outcome in words (not by colour alone: the text says it) */
+.mm-act-line { font-weight: 500; }
+.mm-act-line.is-ok { color: var(--mm-ok, #1a7f37); }
+.mm-act-line.is-warn { color: var(--mm-warn, #9a6700); }
+.mm-act-line.is-err { color: var(--mm-err, #cf222e); }
+.mm-act-line.is-run { color: var(--text-color-high, #424a53); }
+/* «Разобраться»: what is known, under the card */
+.mm-why { display: grid; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-color-medium, #d0d7de); }
+.mm-why .mm-why-list { margin: 0; padding-left: 18px; }
+.mm-why .mm-btn { justify-self: start; }
+/* the whitelist page's two readings on top */
+.mm-whitelist .mm-wl-head { font-weight: 600; margin: 0 0 8px; }
+
+/* «Управление модемом»: the card's most important choice, set apart (the owner, 2026-12-09) */
+.mm-owner-box { display: grid; gap: 6px; padding: 12px 14px; margin: 4px 0 14px; border-radius: 8px; border: 1px solid var(--border-color-medium, #d8dee4); border-left: 3px solid var(--primary-color-medium, #0969da); background: var(--background-color-medium, #f6f8fa); }
+.mm-owner-box .mm-owner-h { font-size: 15px; font-weight: 700; color: var(--text-color-highest, #1f2328); }
+.mm-owner-box .mm-owner-now { margin: 0; font-weight: 600; }
+.mm-owner-box .mm-owner-rec { margin: 0; color: var(--text-color-high, #424a53); }
+.mm-owner-box .mm-backend-hint { margin: 0; }

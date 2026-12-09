@@ -17,7 +17,8 @@ for file in "$pkg" "$upd" "$ssh"; do
     }
 done
 grep -Fq 'pm_lock || fail' "$pkg"
-[ "$(grep -Fc 'pm_lock || fail' "$upd")" -eq 2 ]
+# the archive's run and addon, and the same two from the owfeed feed by name
+[ "$(grep -Fc 'pm_lock || fail' "$upd")" -eq 4 ]
 grep -Fq "trap 'pm_unlock' EXIT" "$pkg"
 [ "$(grep -Fc "trap 'pm_unlock' EXIT" "$upd")" -eq 2 ]
 grep -Fq 'take_package_lock' "$ssh"

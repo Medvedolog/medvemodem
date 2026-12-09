@@ -138,7 +138,10 @@ const char *mm_netcfg_user_interface(json_object *rec, json_object *network, jso
  */
 json_object *mm_netcfg_foreign(json_object *rec, json_object *network, json_object *ledgers)
 {
-	static const char *const protos[] = { "mbim", "qmi", "ncm", "3g", "wwan", "directip", NULL };
+	/* xmm: a FM350-class modem dialled over its AT port by another modem manager on the router (the
+	 * firmware's own init system on some routers writes `network.modem` with proto xmm); ModemManager handed that
+	 * port would take the dialler's line. modemmanager is not here: ModemManager serves that one, nothing to withdraw */
+	static const char *const protos[] = { "mbim", "qmi", "ncm", "xmm", "3g", "wwan", "directip", NULL };
 	json_object *ports = get(rec, "ports"), *nodes, *out;
 	size_t i;
 	int k;
@@ -755,7 +758,13 @@ static json_object *desired_for(json_object *rec, json_object *current, json_obj
 	}
 	/* with apn_auto unset, the APN (and its login) our interface was made with stays: taken from the SIM at
 	 * the creation, never dropped by a later transaction, never replaced by a newer suggestion */
-	if (own && eq(iface, own) && !str(decision, "apn_auto") && !(str(decision, "apn") && *str(decision, "apn")) &&
+	/* ... and with apn_auto on while the SIM gives no suggestion now (the owner's DW5821e, r50 2026-12-09: the SIM in an
+	 * «illegal state» at the transaction, its APN «internet» deleted, no session after) */
+	if (own && eq(iface, own) &&
+	    (!str(decision, "apn_auto") ||
+	     (eq(str(decision, "apn_auto"), "1") && !(str(get(get(rec, "connection"), "apn_suggestion"), "apn") &&
+						       *str(get(get(rec, "connection"), "apn_suggestion"), "apn")))) &&
+	    !(str(decision, "apn") && *str(decision, "apn")) &&
 	    !get(fields, "apn") && str(get(network, iface), "apn")) {
 		static const char *const keep[] = { "apn", "auth", "username", "password", NULL };
 		int k;

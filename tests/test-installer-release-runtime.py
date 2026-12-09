@@ -13,7 +13,7 @@ import tempfile
 script = pathlib.Path(__file__).resolve().parents[1] / "medvemodem-install.sh"
 source = script.read_text()
 match = re.search(
-    r"TAG=\$\(awk '([\s\S]*?)' \"\$TMP/release-dates\" \"\$TMP/release-tags\" \"\$TMP/release-drafts\"\)",
+    r"newest_tag\(\) \{[\s\S]*?awk '([\s\S]*?)' \"\$TMP/release-dates\" \"\$TMP/release-tags\" \"\$TMP/release-drafts\"",
     source,
 )
 assert match, "Installer must use self-contained awk selector (no paste)"

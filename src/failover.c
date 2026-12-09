@@ -360,7 +360,12 @@ json_object *mm_failover_plan(json_object *routes, json_object *levels, json_obj
 			to = base;
 			why = "off";
 		} else if (!alive) {
-			continue;	/* nothing to steer towards: leave the routes as they are */
+			/* nothing to steer towards: leave the routes as they are, but for a route a pin taken off had put behind
+			 * (the external audit of fb354160, 05: without a fresh look it stayed behind past the operator's unpin) */
+			if (!json_object_get_boolean(get(st, "by_pin")))
+				continue;
+			to = base;
+			why = "unpinned";
 		} else if ((lv && !strcmp(lv, "down")) || (hold = held(routes, levels, state, manual, demote, get(opts, "quota"), dev))) {
 			why = hold ? hold : "down";
 			if (!hold)
@@ -385,6 +390,11 @@ json_object *mm_failover_plan(json_object *routes, json_object *levels, json_obj
 			json_object_object_del(st, "set");
 		else
 			json_object_object_add(st, "set", json_object_new_int64(to));
+		/* the pin's own move told apart from failover's (05) */
+		if (!strcmp(why, "pin"))
+			json_object_object_add(st, "by_pin", json_object_new_boolean(1));
+		else
+			json_object_object_del(st, "by_pin");
 	}
 	return moves;
 }

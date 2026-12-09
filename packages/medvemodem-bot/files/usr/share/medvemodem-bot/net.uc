@@ -40,8 +40,12 @@ function netLinks(addr) {
     for (let i = 0; i < length(backups); i++) rank[backups[i].device] = i + 1;
     for (let id in state.deviceIds) {
         let d = state.deviceSafe[id];
+        // a frozen modem carries no check of ours, nor a public IP lookup, connected or not (r48 audit): its device is
+        // marked seen, so the engine's list of channels below does not bring it back
+        if (d?.frozen && match(d.session?.device || '', /^[A-Za-z0-9._@-]{1,15}$/)) { seen[d.session.device] = true; continue; }
         if (!d || d.session.state != 'connected' || !match(d.session.device || '', /^[A-Za-z0-9._@-]{1,15}$/) || seen[d.session.device]) continue;
         seen[d.session.device] = true;
+        if (d.frozen) continue;
         let dev = d.session.device;
         push(out, {key:ui.shortKey(d), name:d.name, device:dev, addr:addr.addrs?.[dev], role:role[dev] ?? d.uplink?.role, rank:rank[dev],
                    reach:d.uplink?.reach, ms:d.uplink?.reach == 'available' ? d.uplink?.latency_ms : null});
@@ -167,7 +171,8 @@ function onNet(pressed, answer, edit, mid) {
         if (!CONTROL) { answer(lang.T('Control disabled in LuCI', 'Управление отключено в LuCI')); edit(wlView()); return; }
         let r = null;
         try { r = state.bus ? state.bus.call('medvemodem', 'wlmode', {action:pressed.action}) : null; } catch (e) { r = null; }
-        answer(r?.result == 'started' ? (pressed.action == 'on' ? lang.T('Enabling…', 'Включение…') : lang.T('Disabling…', 'Выключение…')) :
+        answer(r?.result == 'started' ? (pressed.action == 'on' ? lang.T('Enabling…', 'Включение…') : pressed.action == 'auto' ?
+                                         lang.T('Automatic control is back', 'Автоматическое управление возвращено') : lang.T('Disabling…', 'Выключение…')) :
                r?.result == 'busy' ? lang.T('Busy, try again in a minute', 'Занято, попробуйте через минуту') :
                lang.T('Failed', 'Не удалось'));
         edit(wlView());

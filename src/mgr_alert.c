@@ -318,7 +318,7 @@ static void host_name(char *buf, size_t size)
 		buf[0] = 0;	/* the default says nothing */
 }
 
-/* what a person reads for a link: «модем T99», «туннель wg0», «адаптер eth1» */
+/* what a person reads for a link: «модем T99», «туннель wg0», «WAN (PPPoE)», «WAN (кабель, eth1)» */
 static void name_one(json_object *names, const char *key, bool r)
 {
 	char b[160];
@@ -326,10 +326,7 @@ static void name_one(json_object *names, const char *key, bool r)
 	if (!key || json_object_object_get(names, key))
 		return;
 	if (!strncmp(key, "dev:", 4)) {
-		const char *k = mm_alert_dev_kind(key + 4);
-
-		snprintf(b, sizeof(b), "%s %s", !strcmp(k, "tunnel") ? (r ? "туннель" : "tunnel") :
-			 !strcmp(k, "wifi") ? "Wi-Fi" : (r ? "адаптер" : "adapter"), key + 4);
+		mm_alert_dev_name(key + 4, r, b, sizeof(b));
 	} else {
 		char lb[64];
 

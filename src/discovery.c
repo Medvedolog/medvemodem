@@ -282,6 +282,7 @@ static json_object *scan_usb_device(const char *name, json_object *msw_devices)
 			.tty = tty, .wdm = wdm, .net = net,
 			.catalog_known = catalog_known, .config_value = config,
 			.modeswitch = modeswitch_entry(msw_devices, vid, pid),
+			.modeswitch_rules = msw_devices != NULL,
 			.mm_held = (held_paths && strrchr(real, '/') && json_object_object_get(held_paths, strrchr(real, '/') + 1)) ||
 				   (force_modem && json_object_object_get(force_modem, vp)),
 		};

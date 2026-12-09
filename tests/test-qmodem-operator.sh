@@ -13,6 +13,7 @@ cat > "$tmp/test.c" <<'EOF'
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 EOF
 # r34.1: whichever src/*.c holds the function (the core split moves functions out of medvemodemd.c)
 cat "$root"/src/*.c | awk '/^static void fibocom_operator_from_at\(/ {copy=1} copy {print} copy && /^}$/ {exit}' >> "$tmp/test.c"
@@ -31,6 +32,13 @@ int main(void)
     fibocom_operator_from_at(m, "ERROR\r\n");
     name = json_object_get_string(json_object_object_get(m, "operator"));
     if (strcmp(name, "China Telecom")) return 3;
+    /* a MediaTek placeholder keeps the network's code (QModem fe1f01a5 falls back from it too) */
+    json_object_object_add(m, "operator", json_object_new_string("25001"));
+    fibocom_operator_from_at(m, "+GTCURCAR: 0,\"Generic\"\r\nOK\r\n");
+    fibocom_operator_from_at(m, "+GTCURCAR: 0,\" UNKNOWN \"\r\nOK\r\n");
+    fibocom_operator_from_at(m, "+GTCURCAR: 0,\"  \"\r\nOK\r\n");
+    name = json_object_get_string(json_object_object_get(m, "operator"));
+    if (strcmp(name, "25001")) return 4;
     json_object_put(m);
     puts("PASS: QModem owner-side GTCURCAR carrier parsing");
     return 0;

@@ -47,11 +47,13 @@ var uciDelete = rpc.declare({ object: 'uci', method: 'delete', params: ['config'
 var uciCommit = rpc.declare({ object: 'uci', method: 'commit', params: ['config'], reject: true });
 var forgive = rpc.declare({ object: 'medvemodem', method: 'failover_forgive', params: ['device'], reject: true });
 var connect = rpc.declare({ object: 'medvemodem', method: 'connect', params: ['id', 'up', 'who'], reject: true });
+var checkNow = rpc.declare({ object: 'medvemodem', method: 'check', params: ['id'], reject: true });
 var bringup = rpc.declare({ object: 'medvemodem', method: 'bringup', params: ['id'], reject: true });
 var setPriority = rpc.declare({ object: 'medvemodem', method: 'priority', params: ['order', 'set'], reject: true });
 var freeze = rpc.declare({ object: 'medvemodem', method: 'freeze', params: ['id', 'on', 'who'], reject: true });
 var pinCall = rpc.declare({ object: 'medvemodem', method: 'pin', params: ['id', 'pin', 'who'], reject: true });
 var recoverStep = rpc.declare({ object: 'medvemodem', method: 'recover', params: ['id', 'level', 'wait', 'source'], reject: true });
+var forgetModem = rpc.declare({ object: 'medvemodem', method: 'forget', params: ['id', 'confirm'], reject: true });
 var usbRescue = rpc.declare({ object: 'medvemodem', method: 'usb_rescue', params: ['id'], reject: true });
 var usbRescueRun = rpc.declare({ object: 'medvemodem', method: 'usb_rescue_run', params: ['id', 'what', 'gpio', 'confirm'], reject: true });
 /* as the modem page says it: the paused modems a controller restart takes down too */
@@ -116,7 +118,7 @@ function words(value) {
 	return typeof value === 'string' && value !== '--' ? value : '';
 }
 function list(value) { return Array.isArray(value) ? value : []; }
-var wireName = mm.wireName;
+var wireName = mm.wireName, protoMismatch = mm.protoMismatch, protoMismatchText = mm.protoMismatchText;
 /* the carriers a modem uses now, for the cards' CA line (the owner, 2026-10-23: «агрегацию прямо на карточке»), from what
  * there is: QMI's carrier aggregation (with ModemManager's 5G cell beside it), else ModemManager's serving cells, else the
  * bands a modem's own web names. [{name: «B3», mhz}] */
@@ -197,7 +199,7 @@ function usbSpeed(mbps) {
 	if (typeof mbps !== 'number' || mbps <= 0) return '';
 	return mbps >= 1000 ? _('%s Gbit/s').format(num(mbps / 1000)) : _('%s Mbit/s').format(num(mbps));
 }
-var USB_KIND = { storage: _('Storage'), net: _('Network adapter'), wifi: 'Wi-Fi', hub: _('Hub'), input: _('Input device'), other: _('USB device') };
+var USB_KIND = { storage: _('Storage', 'USB device'), net: _('Network adapter'), wifi: 'Wi-Fi', hub: _('Hub'), input: _('Input device'), other: _('USB device') };
 var USB_CONTROL = { modemmanager: 'ModemManager', qmodem: 'QModem', native: 'MedveModem', medvemodem: 'MedveModem', hilink: _('the modem\'s web'),
 	none: _('nobody'), unresolved: _('not determined') };
 var USB_BOUNCE = [['reconnects', _('reconnects in an hour')], ['reset', _('resets')], ['err71', _('errors -71')], ['err110', _('no answer (-110)')],
@@ -218,7 +220,7 @@ function usbWhen(t) {
 	return typeof t === 'number' && t > 0 ? hhmm(t) : '';
 }
 /* a channel's role in words: the channels table and the plain USB tree */
-var CHAN_ROLE = { carrying: _('carries the traffic'), backup_ready: _('backup ready'), backup_not_ready: _('backup not ready'), backup_limited: _('backup, limited access'),
+var CHAN_ROLE = { carrying: _('carries the traffic'), backup_ready: _('backup ready'), backup_not_ready: _('backup not ready'), backup_limited: _('backup, limited access'), backup_stale: _('backup, not checked lately'),
 	limited: _('whitelist only'), limited_tunnel: _('whitelisted; rest via tunnel'), no_internet: _('no internet'), checking: _('being checked'), down: _('no session'),
 	standing_by: _('standing by') };
 function usbEventWords(e, place) {
@@ -300,7 +302,9 @@ var ROLES = { carrying: [_('Primary uplink'), 'ok', null, _('Primary uplink')],
 	limited: [_('Whitelist only'), 'warn'],
 	/* the whitelist with a tunnel over it that answers (the owner, 2026-10-28): the traffic passes, through the tunnel */
 	limited_tunnel: [_('Whitelisted; internet via tunnel'), 'ok', null, _('Main channel, through the tunnel')],
-	backup_limited: [_('Backup channel, limited access'), 'warn', _('Backup channel %d, limited access'), _('Backup, limited access'), _('Backup #%d (whitelist)')] };
+	backup_limited: [_('Backup channel, limited access'), 'warn', _('Backup channel %d, limited access'), _('Backup, limited access'), _('Backup #%d (whitelist)')],
+	/* ready by a check too old to stand for now: not said «ready» (the external UX review of r43) */
+	backup_stale: [_('Backup channel, not checked lately'), 'neutral', _('Backup channel %d, not checked lately'), _('Backup, not checked lately'), _('Backup %d, not checked lately')] };
 var REASONS = mm.REASONS, STAGES = mm.STAGES, RESULTS = mm.RESULTS;
 /* a tile folded or open as the person left it; never touched: open when it is the only modem (spec 25.9.7) */
 function stored(id, alone) {
@@ -330,7 +334,8 @@ function describe(device, status) {
 	var mmFresh = !!device.reading_fresh ||
 		(!ownReading && owner.control === 'modemmanager' && (status.modemmanager || {}).backend === 'available' &&
 		 typeof mmAge === 'number' && mmAge <= 30);
-	var readingPending = present && ownReading && !device.reading_failed;
+	/* a frozen modem is read by no one: «Чтение данных модема…» under it waited for good (the owner's M150-4, r50) */
+	var readingPending = present && ownReading && !device.reading_failed && !device.frozen;
 	/* taken down and kept down: by the operator («Деактивировать»), or netifd gave up (the owner, 2026-10-16) */
 	var paused = present && state !== 'connected' && (device.connection || {}).deactivated || null;
 	/* «Приостановить управление» (the owner, 2026-10-19): no service touches it until «Возобновить управление» */
@@ -362,7 +367,9 @@ function describe(device, status) {
 	if (device.usb_power)
 		prob(_('USB power fault (kernel: "%s"). Rebooting will not help — use a powered USB hub or try another port.').format(words(device.usb_power.last)));
 	if (!present) prob(_('The modem is not found. Check its connection and power.'));
-	else {
+	/* a frozen modem has nothing to fix: the pill says management is paused, «Возобновить» is in its menu; no hint to
+	 * connect it, no check, no ladder (the owner's DW5821e, 2026-12-09: «Разобраться» listed the same hint twice) */
+	else if (!frozen) {
 		retune = !!owner.conflict || config.state === 'locked' || !!(config.state && ['unknown', 'ready', 'ok', 'expected'].indexOf(config.state) < 0) ||
 			(state === 'connected' && uplink.dns && uplink.dns.ok === false);
 		/* field 2026-10-17: a Huawei waited for drivers the router lacked; the modem page installs them */
@@ -385,6 +392,7 @@ function describe(device, status) {
 		else if (qmodemDown)
 			prob(_('QModem is assigned to this modem, but its qmodem_network service is stopped. Click "Fix" to start it (or go to Settings → MedveModem service → "Start QModem"), or select another backend on the modem page.'));
 		if (owner.conflict) prob(_('Management conflict: several services manage the modem.'));
+		if (present && !frozen && protoMismatch(device)) prob(protoMismatchText(protoMismatch(device)));
 		if (mmFresh && mm.failed_reason === 'sim-missing') prob(_('SIM card not detected — ensure it is seated properly.'), true);
 		if (list(device.action_needed).indexOf('fcc-unlock') >= 0)
 			prob(_('The modem\'s radio is off: this model does so without an FCC unlock. It can be switched on on the modem\'s page, the “Diagnostics” tab.'));
@@ -397,11 +405,22 @@ function describe(device, status) {
 			prob(_('The SIM\'s traffic limit is used up: %s.').format(quotaWords(device.quota)) + (device.quota.action === 'backup' ? ' ' + _('The channel is kept as a backup until the next period.') : ''), true);
 		if (stability.state === 'flapping') prob(_('The modem reconnects often.'));
 		else if (stability.state === 'degraded') prob(_('Failures of the modem were recorded.'));
-		if (state === 'failed' && !denied) prob(_('The connection could not be set up.'), true);
+		/* netifd has not loaded the modem's protocol (installed after the boot, a tester's Cudy on 25.12, 2026-12-07):
+		 * NO_DEVICE until the router restarts, nothing on the modem helps */
+		var noProto = /netifd has no protocol handler (\S+)/.exec(session.reason || '');
+		if (noProto)
+			prob(_('The router\'s network has not loaded the protocol %s: it was installed after the router started. Restart the router.').format(noProto[1]), true);
+		else if (state === 'failed' && !denied) prob(_('The connection could not be set up.'), true);
 		if (state === 'disconnected' && !paused && !noSim && !denied && !(phone && !sharing)) prob(_('The connection is broken.'));
 		if (state === 'connected' && uplink.dns && uplink.dns.ok === false)
 			prob(_('Router DNS is not responding: the link is up, but domains fail to resolve. If using custom DNS under a whitelist, try %s.').format(mmc.WL_DNS));
-		if (list(net.errors).length) prob(_('Network error: %s').format(net.errors.join(', ')), true);
+		if (list(net.errors).length && !noProto) prob(_('Network error: %s').format(net.errors.join(', ')), true);
+		/* the operator sends TTL 1 down (the owner, 2026-12-06, MTS): the router online, the LAN not; the raise is the
+		 * modem's own setting */
+		var ttlIn = (device.connection || {}).ttl_in || {};
+		if (state === 'connected' && ttlIn.low && !ttlIn.raise)
+			prob(_('The operator sets TTL 1 on incoming packets: the router is online, the devices are not (sharing is limited by the operator).') +
+				' ' + _('The modem\'s settings can raise it.'), true);
 		if (state === 'connected' && uplink.role === 'no_internet') prob(_('The connection is up, but there is no internet access.') + ' ' + cap(checkWords(uplink.reach)) + '.');
 		if (health.state === 'stalled' && /^carrier restriction/.test(health.stalled || ''))
 			prob(_('Reconnect failed. Check SIM balance, data cap, and carrier coverage.'));
@@ -414,7 +433,9 @@ function describe(device, status) {
 		 * оправдано направить пользователя»); not for a SIM or an operator's refusal, where it would not help */
 		var lastStep = ((device.recovery || {}).last_steps) || {};
 		rescue = (health.state === 'stalled' && !/^(carrier restriction|registration denied)/.test(health.stalled || '')) ||
-			(['usb-reset', 'power-cycle'].indexOf(lastStep.level) >= 0 && lastStep.result === 'failed');
+			/* a failed USB reset counts while the trouble lasts, not for good: the FM350 failed one in the morning and
+			 * worked all day as the main channel with the hint still on its card (the owner, 2026-12-09) */
+			(['usb-reset', 'power-cycle'].indexOf(lastStep.level) >= 0 && lastStep.result === 'failed' && !!health.state && health.state !== 'ok');
 		if (rescue) prob(_('If the modem does not answer at all, the last resort is on its page: restarting the USB controller or its power.'));
 		/* «Исправить» does the next step itself (the owner, 2026-11-23: «почему исправить перекидывает внутрь модема»): the
 		 * engine's next level of this trouble's own ladder (health.next_level, src/watch.c), when the modem supports it;
@@ -424,7 +445,8 @@ function describe(device, status) {
 			return l && l.level === health.next_level && l.supported && STAGES[l.name]; })[0] : null;
 		fixStep = !rescue && health.state !== 'stalled' && !frozen && nextStep ? nextStep.name : null;
 	}
-	var roleKey = uplink.role === 'limited' && (uplink.tunnel || {}).ok === true ? 'limited_tunnel' : uplink.role;
+	var roleKey = uplink.role === 'limited' && (uplink.tunnel || {}).ok === true ? 'limited_tunnel' :
+		uplink.role === 'backup_ready' && mmc.reachStale(uplink.reach, uplink.role) ? 'backup_stale' : uplink.role;
 	var role = present && state === 'connected' ? ROLES[roleKey] : null;
 	/* the model ModemManager named last, also while it does not hold the modem (a reset) */
 	var titled = mmc.profileTitle(device, mm), model = titled || words(mm.model) || words(device.model) || words(device.product) || _('USB modem');
@@ -467,7 +489,7 @@ function describe(device, status) {
 			(paused.why ? ': ' + (NETIFD_WHY[paused.why] || words(paused.why)) : '') +
 			(typeof paused.retry_in_s === 'number' ? ' · ' + (paused.retry_in_s > 0 ? _('retry in %d s').format(paused.retry_in_s) : _('retry now')) : '') :
 			_('Deactivated by the user') + (words(paused.who) ? ' (' + words(paused.who) + ')' : '')) :
-			role ? role[0] + ((uplink.role === 'carrying' || uplink.role === 'backup_ready') &&
+			role ? role[0] + ((roleKey === 'carrying' || roleKey === 'backup_ready') &&
 			typeof net.uptime === 'number' && net.uptime > 0 ? ' · ' + duration(net.uptime) : '') :
 			phone && present && !sharing ? _('Not sharing the internet') :
 			noSim && state !== 'connected' ? _('No SIM card') : names[state] || _('No internet connection'),
@@ -571,7 +593,7 @@ function describe(device, status) {
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r38';
+var VIEW_VERSION = '0.16.0-alpha1-r50';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -640,7 +662,7 @@ return view.extend({
 		 * трафик зеленым»: the order by ↑ ↓ in place of «why so»; a reason only when something is off, beside the status */
 		/* spec §42.2.1: «Пик ↓/↑» since the router's boot; the other heads short so the table does not grow, the full words
 		 * in their titles */
-		this.chanHeads = ['№', _('Channel'), _('Device'), _('Status'), _('Metric'), _('Today'), _('Peak'), _('Latency'), _('Order')];
+		this.chanHeads = ['№', _('Channel'), _('Device'), _('Status', 'channel'), _('Metric'), _('Today'), _('Peak'), _('Latency'), _('Order')];
 		var chanTitles = { 4: _('Metric (setting / kernel)'), 5: _('Traffic today'), 6: _('The highest speed over 5 seconds since the router booted, download / upload'),
 			7: _('The internet check through this channel'), 8: _('Order of the channels') };
 		this.chanTotal = E('p', { 'class': 'mm-faint mm-chans-total' });
@@ -886,10 +908,12 @@ return view.extend({
 			var sigWords = card.sigWords || '';
 			/* the card's own actions, by its buttons: one behaviour, one confirmation */
 			var acts = [];
-			if (!card.fix.hidden) acts.push(E('a', { 'class': 'mm-btn is-primary mm-fix-btn', href: card.fix.getAttribute('href'), title: card.fix.title,
-				click: function(ev) { if (card.qmodemDown || (card.data || {}).fixStep) { ev.preventDefault(); card.fix.click(); } } }, _('Fix')));
+			if (!card.fix.hidden) acts.push(E('a', { 'class': card.fix.className, href: card.fix.getAttribute('href'), title: card.fix.title,
+				click: function(ev) { if (card.qmodemDown || (card.data || {}).fixStep) { ev.preventDefault(); card.fix.click(); } } },
+				card.fixMode === 'why' ? _('Diagnostics') : card.fix.textContent));
 			if (!card.connect.hidden) acts.push(E('button', { type: 'button', 'class': 'mm-btn is-primary', click: function() { card.connect.click(); } }, card.connect.textContent));
-			var menuItems = [card.main, card.pin, card.pause, card.freeze, card.speed, card.forget].filter(function(b) { return !b.hidden; }).map(function(b) {
+			if (!card.checkBtn.hidden) acts.push(E('button', { type: 'button', 'class': 'mm-btn', click: function() { card.checkBtn.click(); } }, card.checkBtn.textContent));
+			var menuItems = [card.reconnect, card.main, card.pin, card.pause, card.freeze, card.speed, card.steps, card.portForget, card.forget].filter(function(b) { return !b.hidden; }).map(function(b) {
 				return E('button', { type: 'button', 'class': 'mm-btn is-quiet', click: function() { menu.open = false; b.click(); } }, b.textContent);
 			});
 			var menu = E('details', { 'class': 'mm-menu mm-more', toggle: function() { if (!menu.open && self.tableDirty) self.applyTable(); } }, [
@@ -978,7 +1002,7 @@ return view.extend({
 		};
 		var items = [E('strong', {}, _('Selected: %d').format(cards.length))];
 		items.push(run(_('Switch the connection on'), null, function(c) { return connect(c.device.device_id, true, 'LuCI'); }));
-		items.push(run(_('Disconnect'), _('Switch the connection off for'), function(c) { return connect(c.device.device_id, false, 'LuCI'); }));
+		items.push(run(_('Disconnect', 'connection'), _('Switch the connection off for'), function(c) { return connect(c.device.device_id, false, 'LuCI'); }));
 		if (cards.length === 1) items.push(run(_('Set as primary'), _('Set as primary'), function(c) {
 			var id = c.device.device_id;
 			return setPriority([id].concat((self.ranked || []).filter(function(x) { return x !== id; }))).then(function(r) {
@@ -1030,6 +1054,11 @@ return view.extend({
 		refs.mimo = E('span', { 'class': 'mm-mono mm-faint mm-mimo', hidden: true });
 		refs.apn = E('span', { 'class': 'mm-mono mm-faint mm-apn', hidden: true });
 		refs.recovering = E('div', { 'class': 'mm-jobline mm-recovering', hidden: true });
+		/* what a press here is doing and how it ended, in the card itself, not in a corner toast that is missed or taken
+		 * for the next modem's (the external UX review of r43); a failure stays until the next press */
+		refs.actLine = E('div', { 'class': 'mm-jobline mm-act-line', role: 'status', 'aria-live': 'polite', hidden: true });
+		/* «Разобраться»: what is known, the last check and the modem's diagnostics, opened under the card */
+		refs.why = E('div', { 'class': 'mm-why', hidden: true });
 		refs.problem = E('div', { 'class': 'mm-tile-prob mm-problem', hidden: true });
 		refs.freshness = E('p', { 'class': 'mm-faint', hidden: true });
 		/* the basic level: the internet through this modem as checked, apart from its role in the pill (second audit) */
@@ -1097,13 +1126,22 @@ return view.extend({
 				if (names[3] && !window.confirm(_('“%s” on “%s”: the link through this modem breaks (%s). Continue?').format(names[0], name, names[2])))
 					return;
 				refs.fix.setAttribute('aria-busy', 'true');
-				mm.toast('fix-' + id, _('“%s”: starting…').format(names[0]), 'run', 0);
+				var act = self.actStart(refs, 'fix');
 				return recoverStep(id, step, false, 'luci').then(function(r) {
 					r = r || {};
-					mm.toast('fix-' + id, _('“%s”: %s').format(names[0], RESULTS[r.result] || r.result || _('no answer')) +
-						(r.result !== 'started' && r.reason ? ' — ' + (PAUSE_WHY[r.reason] || r.reason) : ''), r.result === 'started' ? 'ok' : 'warn', 8000);
-				}, function() { mm.toast('fix-' + id, _('The MedveModem service does not answer.'), 'err', 8000); })
+					if (r.result !== 'started')
+						act.error = _('“%s”: %s').format(names[0], RESULTS[r.result] || r.result || _('no answer')) +
+							(r.reason ? ' — ' + (PAUSE_WHY[r.reason] || r.reason) : '');
+				}, function() { act.error = _('The MedveModem service does not answer.'); })
 					.finally(function() { refs.fix.removeAttribute('aria-busy'); return self.update(); });
+			}
+			/* nothing to do here: «Разобраться» opens what is known under the card, the diagnostics by its link */
+			if (!refs.qmodemDown && refs.fixMode === 'why') {
+				ev.preventDefault();
+				refs.whyOpen = !refs.whyOpen;
+				refs.fix.setAttribute('aria-expanded', String(!!refs.whyOpen));
+				self.whyRender(refs);
+				return;
 			}
 			/* QModem's dial stopped: started again here, one call (field 2026-10-20: «qmodem не перезапускается») */
 			if (!refs.qmodemDown) return;
@@ -1127,11 +1165,28 @@ return view.extend({
 		} }, _('Fix'));
 		/* the fix itself when it is one call (the owner, 2026-10-17): the interface made and brought up */
 		refs.connect = E('button', { type: 'button', 'class': 'mm-btn is-primary mm-connect-btn', hidden: true, click: mm.busy(function() {
+			var act = self.actStart(refs, 'connect');
+			var down = function() { act.error = _('The MedveModem service does not answer.'); };
+			if (refs.need === 'up') return connect(id, true, 'LuCI').then(function(r) {
+				if (r && r.result !== 'done') act.error = _('Not activated: %s').format(PAUSE_WHY[r.reason] || r.reason || r.result);
+			}, down).finally(function() { return self.update(); });
 			return bringup(id).then(function(r) {
 				r = r || {};
-				if (['connected', 'started', 'running'].indexOf(r.result) < 0) window.alert(_('Not connected: %s').format(PAUSE_WHY[r.reason] || r.reason || r.result || _('no answer')));
-			}, function() { window.alert(_('The MedveModem service does not answer.')); }).finally(function() { return self.update(); });
+				if (['connected', 'started', 'running'].indexOf(r.result) < 0) act.error = _('Not connected: %s').format(PAUSE_WHY[r.reason] || mm.why(r.reason || r.result || '') || _('no answer'));
+			}, down).finally(function() { return self.update(); });
 		}) }, _('Connect'));
+		/* up with no internet, or a backup not checked lately: the check now, not «Подключить» (the external UX review of
+		 * r43); the answer comes with the next refresh */
+		refs.checkBtn = E('button', { type: 'button', 'class': 'mm-btn mm-check-btn', hidden: true, click: mm.busy(function() {
+			var act = self.actStart(refs, 'check');
+			act.asked = true;
+			return checkNow(id).then(function(r) {
+				var res = (r || {}).result;
+				if (res !== 'started' && res !== 'running')
+					act.error = res === 'not-connected' ? _('The connection is not up: no check possible.') : _('Connection check: %s').format(res || _('no answer'));
+				window.setTimeout(function() { self.update(); }, 3000);
+			}, function() { act.error = _('The MedveModem service does not answer.'); }).finally(function() { return self.update(); });
+		}) }, _('Check the connection'));
 		/* «Деактивировать» (owner's request 2026-10-15): the interface down through the engine until «Активировать»
 		 * or a reboot; netifd keeps it down and the engine leaves it alone (m_connect) */
 		var self = this;
@@ -1216,7 +1271,31 @@ return view.extend({
 			}).finally(function() { refs.speed.disabled = false; return self.update(); });
 		}) }, _('Measure the speed'));
 		refs.speedSaid = E('span', { 'class': 'mm-mono mm-faint mm-speed-said', hidden: true });
-		refs.morePop.append(refs.main, refs.pin, refs.pause, refs.freeze, refs.speed);
+		/* the rest of the modem page's menu, so both say the same (the owner, 2026-12-06; the rule: mm.modemMenu) */
+		refs.reconnect = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-reconnect', hidden: true, click: mm.busy(function() {
+			var st = STAGES.session || [_('Reconnect internet'), '', '', true];
+			if (st[3] && !window.confirm(_('“%s”: the link through this modem breaks (%s). Continue?').format(st[0], st[2]))) return;
+			return recoverStep(id, 'session', false, 'luci').then(function(r) {
+				r = r || {};
+				if (r.result !== 'started' && r.result !== 'done') window.alert(_('“%s”: %s').format(st[0], RESULTS[r.result] || r.result || _('no answer')) +
+					(r.reason ? ' — ' + (REASONS[r.reason] || r.reason) : ''));
+			}, function() { window.alert(_('The MedveModem service does not answer.')); }).finally(function() { return self.update(); });
+		}) }, _('Reconnect internet'));
+		refs.steps = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-steps', hidden: true, click: function() {
+			location.href = refs.link.getAttribute('href').replace('#', '#svc:');
+		} }, _('Recovery steps →'));
+		refs.portForget = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-port-forget', hidden: true, click: mm.busy(function() {
+			var w = mmc.forgetWords(/^usb-(port|path):/.test(id));
+			if (!window.confirm(w.ask))
+				return;
+			return forgetModem(id, true).then(function(r) {
+				r = r || {};
+				window.alert(r.result === 'done' ? w.done :
+					r.result === 'partial' ? _('The modem is not forgotten completely: the interface and the pause are removed, the name and settings are not (%s). Press again.').format(r.settings_error || '') :
+					_('It did not work: %s.').format(REASONS[r.reason] || r.reason || r.result));
+			}, function() { window.alert(_('The MedveModem service does not answer.')); }).finally(function() { return self.update(); });
+		}) }, mmc.forgetWords(/^usb-(port|path):/.test(id)).label);
+		refs.morePop.append(refs.reconnect, refs.main, refs.pin, refs.pause, refs.freeze, refs.speed, refs.steps, refs.portForget);
 		/* a modem pulled out of USB: nothing to fix, it can only be taken off the list (the owner, 2026-10-31). The engine keeps
 		 * it until the router or the service restarts, so its name and settings come back with it; here it is hidden in this
 		 * browser until it is plugged in again */
@@ -1238,8 +1317,8 @@ return view.extend({
 				title: _('Network and signal: cells, bands') }, refs.icon), refs.badge, refs.network]),
 			refs.sub = E('a', { 'class': 'mm-sum-sub mm-pairs mm-to-radio', href: href.replace('#', '#radio:'), title: _('Network and signal: cells, bands') }),
 			refs.health, refs.firstNote, refs.sim, refs.usage,
-			refs.recovering, refs.problem, refs.autofix, refs.freshness, refs.known, refs.details, refs.goneNote,
-			E('div', { 'class': 'mm-actions' }, [refs.connect, refs.fix, refs.forget, refs.link, refs.more]),
+			refs.recovering, refs.actLine, refs.problem, refs.why, refs.autofix, refs.freshness, refs.known, refs.details, refs.goneNote,
+			E('div', { 'class': 'mm-actions' }, [refs.connect, refs.fix, refs.checkBtn, refs.forget, refs.link, refs.more]),
 			refs.ownerTag
 		]);
 		this.grid.appendChild(refs.node);
@@ -1340,12 +1419,14 @@ return view.extend({
 			card.freeze.setAttribute('data-frozen', data.frozen ? '1' : '0');
 			text(card.freeze, data.frozen ? _('Resume management') : _('Pause management'));
 			card.pause.setAttribute('data-up', data.connected ? '1' : '0');
-			text(card.pause, data.connected ? _('Disconnect') : _('Switch the connection on'));
+			text(card.pause, data.connected ? _('Disconnect', 'connection') : _('Switch the connection on'));
 			var rank = self.ranked.indexOf(id);
-			card.main.hidden = !data.present || rank <= 0 || data.paused;
+			card.main.hidden = !data.present || rank <= 0 || data.paused || !!(((uplink && uplink.failover) || {}).pin || {}).device_id;
 			var carrier = (uplink && uplink.carrier) || {}, carrierCard = carrier.device_id && self.cards.get(carrier.device_id);
 			var pin = ((uplink && uplink.failover) || {}).pin, pinned = !!(pin && pin.device_id === id);
-			card.pin.hidden = !pinned && (!data.present || !iface || data.frozen);
+			/* another modem pinned: no «pin» nor «make main» on this card (the owner, 2026-12-07) */
+			var pinnedOther = !pinned && !!(pin && pin.device_id);
+			card.pin.hidden = !pinned && (pinnedOther || !data.present || !iface || data.frozen);
 			card.pin.setAttribute('data-pinned', pinned ? '1' : '0');
 			text(card.pin, pinned ? _('Unpin') : _('Pin as the only channel'));
 			/* this modem's channel moved to the backup: when and why, on its own card */
@@ -1364,7 +1445,13 @@ return view.extend({
 				_('speed ↓ %s ↑ %s').format(spr.down === null ? '—' : speedWords(spr.down), spr.up === null ? '—' : speedWords(spr.up)));
 			card.speedSaid.title = spr && spr.note || '';
 			card.speedSaid.hidden = !spr || !data.present;
-			card.more.hidden = card.main.hidden && card.pin.hidden && card.pause.hidden && card.freeze.hidden && card.speed.hidden;
+			var menuOn = mmc.modemMenu({ present: data.present, connected: data.connected, frozen: data.frozen, deactivated: data.paused && !data.frozen,
+				iface: iface, rank: rank, pinned: pinned, pinnedOther: pinnedOther, speedDev: spDev, portKeyed: /^usb-(port|path):/.test(id),
+				running: (device.recovery || {}).state === 'running' });
+			var MENU = { reconnect: card.reconnect, main: card.main, pin: card.pin, pause: card.pause, freeze: card.freeze, speed: card.speed,
+				steps: card.steps, forget: card.portForget };
+			Object.keys(MENU).forEach(function(n) { MENU[n].hidden = !menuOn[n]; });
+			card.more.hidden = !Object.keys(MENU).some(function(n) { return menuOn[n]; });
 			/* the header: the hardware's name, its place in the priority or why it carries nothing */
 			parts.push([rank < 0 ? 1e9 : rank, data.hw + ' (' + (!data.present ? _('disconnected from USB') + (device.frozen ? ', ' + _('management paused') : '') : data.frozen ? _('management paused') : data.pausedAuto ? _('switched off, reconnecting') : data.paused ? _('deactivated') :
 				(rank === 0 ? (data.carrying ? _('primary') : _('first in the priority')) : rank > 0 ? (self.ranked.length > 2 ? _('backup %d').format(rank) : _('backup')) : _('no interface')) +
@@ -1450,7 +1537,9 @@ return view.extend({
 			if (data.usage_pct !== null) card.usageBar.firstChild.style.width = data.usage_pct + '%';
 			card.usage.className = 'mm-usage' + (data.usage_tone === 'exceeded' ? ' is-err' : data.usage_tone === 'warn' ? ' is-warn' : '');
 			var fixedBoth = autofixLine(device.autofix), fixed = fixedBoth[0], fixN = (device.autofix && device.autofix.count) || 1;
-			text(card.autofix, fixed); card.autofix.hidden = !fixed || lv === 'normal';
+			/* «Восстановлено … связь восстановлена» under a card without a session read as a lie (the owner, r50 2026-12-09); the
+			 * badge keeps the hour's repairs */
+			text(card.autofix, fixed); card.autofix.hidden = !fixed || lv === 'normal' || (device.session || {}).state !== 'connected';
 			/* the «! N» of the last hour's automatic repairs at every level and in the table (the owner, 2026-11-09: «в подробном
 			 * виде на карточках модемов и в режиме таблицы нет отображения ошибок самодиагностики как в базовом») */
 			var fixAt = fixed && typeof device.autofix.at === 'number' ? device.autofix.at : 0;
@@ -1472,13 +1561,35 @@ return view.extend({
 				card.sms.title = said;
 			}
 			card.problem.className = 'mm-tile-prob mm-problem' + (!data.present || data.probErr ? ' is-err' : '');
-			card.connect.hidden = !data.noIface || (device.recovery || {}).state === 'running';
+			/* the modem page's rule (common.js): no interface, ours gone from netifd, or switched off */
+			card.need = mmc.connectNeed(device);
+			card.connect.hidden = !card.need;
 			card.qmodemDown = data.qmodemDown;
-			card.fix.hidden = !data.present || !data.problems.length || data.noIface || (device.recovery || {}).state === 'running';
+			card.fix.hidden = !data.present || !data.problems.length || !!card.need || (device.recovery || {}).state === 'running';
 			/* the ladder spent: «Исправить» opens the last resort on the modem's page */
 			card.fix.setAttribute('href', card.link.getAttribute('href').replace('#', data.rescue ? '#rescue:' : '#svc:'));
 			/* what the button does, said before the press */
 			card.fix.title = data.fixStep && STAGES[data.fixStep] ? STAGES[data.fixStep][0] : '';
+			/* nothing to do here (a SIM, the operator's refusal, a spent ladder): the button says it opens the modem's
+			 * diagnostics, not «Исправить» (the owner, 2026-12-07: «почему Исправить просто перекидывает в диагностику») */
+			/* the button says what it does (the external UX review of r43): the step by its name, the PIN, QModem's dial;
+			 * with nothing to do here «Разобраться» opens what is known under the card */
+			var pinAsked = data.present && !data.frozen && words((device.modemmanager || {}).unlock_required) === 'sim-pin';
+			var fixName = data.fixStep && STAGES[data.fixStep];
+			card.fixMode = fixName ? 'step' : data.qmodemDown ? 'qmodem' : pinAsked ? 'pin' : data.rescue ? 'rescue' : 'why';
+			var acts = card.fixMode !== 'why' && card.fixMode !== 'rescue';
+			/* the ladder spent: its last resort on the modem's page, «Диагностика» as before (the owner, 2026-12-07) */
+			card.fix.textContent = fixName ? fixName[0] : data.qmodemDown ? _('Start QModem\'s connection') : pinAsked ? _('Enter the PIN') :
+				data.rescue ? _('Diagnostics') : _('Look into it');
+			if (fixName) card.fix.title = fixName[1] + ' ' + cap(fixName[2]) + '.';
+			if (pinAsked) card.fix.setAttribute('href', card.link.getAttribute('href').replace('#', '#sim:'));
+			if (card.fixMode === 'why') card.fix.setAttribute('aria-expanded', String(!!card.whyOpen)); else card.fix.removeAttribute('aria-expanded');
+			card.fix.classList.toggle('is-primary', acts);
+			self.whyRender(card);
+			self.actRender(card, device, data);
+			/* the check beside «Исправить», not instead: a step that acts stays the one primary action */
+			card.checkBtn.hidden = !data.connected || data.frozen || !!card.need || (device.recovery || {}).state === 'running' ||
+				['no_internet', 'backup_not_ready', 'backup_stale'].indexOf(data.roleKey) < 0;
 			card.forget.hidden = card.goneNote.hidden = !!data.present;
 			/* taken off the list while away; back by itself once plugged in */
 			if (data.present) hiddenGone(id, false);
@@ -1495,7 +1606,7 @@ return view.extend({
 			/* a slow answer (over 500 ms, a T77W968's 1017 ms) in amber; the dot stays green: the internet is there */
 			card.healthText.classList.toggle('is-slow', !!st && st.tone === 'ok' && typeof (data.reach || {}).latency_ms === 'number' && data.reach.latency_ms > 500);
 			/* one action on a basic card: «Подключить» or «Исправить» when there is one; the name opens the modem anyway */
-			card.link.hidden = lv === 'normal' && (!card.connect.hidden || !card.fix.hidden);
+			card.link.hidden = lv === 'normal' && (!card.connect.hidden || !card.fix.hidden || !card.checkBtn.hidden);
 			text(card.known.firstChild, mmc.knownLess(device)); card.known.hidden = !mmc.knownLess(device);
 			['owner', 'iface', 'proto', 'address', 'simstate', 'uptime', 'check', 'session_traffic', 'today', 'quota', 'event', 'path', 'id', 'generation', 'reason'].forEach(function(key) {
 				var r = card.rows[key], show = (!r[2] || lv === 'expert') && !(key === 'quota' && data.quota === '—');
@@ -1652,6 +1763,60 @@ return view.extend({
 		})();
 	},
 
+	/* a press on a card: its progress and outcome said in the card from now on (actRender) */
+	actStart: function(card, kind) {
+		card.act = { kind: kind, since: Date.now() / 1000 };
+		this.actRender(card, card.device || {}, card.data || {});
+		return card.act;
+	},
+
+	/* «Подключаем…» → «Подключение установлено, проверяем интернет…» → «Интернет через EP06 работает»: from the session
+	 * and a check of this modem made after the press; the engine is asked to check once the session is up */
+	actRender: function(card, device, data) {
+		var a = card.act, line = card.actLine, now = Date.now() / 1000;
+		var show = function(t, tone) { text(line, t || ''); line.className = 'mm-jobline mm-act-line' + (tone ? ' is-' + tone : ''); line.hidden = !t; };
+		if (!a) return show('');
+		var name = (card.titleLink && card.titleLink.textContent) || _('modem'), reach = (device.uplink || {}).reach || {};
+		var finish = function(t, tone) { a.done = t; a.tone = tone; a.doneAt = now; show(t, tone); };
+		if (a.error && !a.done) finish(a.error, 'err');
+		if (a.done) {
+			/* a success leaves after a minute, a failure after ten or with the next press */
+			if (now - a.doneAt > (a.tone === 'ok' ? 60 : 600)) { card.act = null; return show(''); }
+			return show(a.done, a.tone);
+		}
+		if (data.present === false) { card.act = null; return show(''); }
+		if (!data.connected && (device.recovery || {}).state === 'running') return show('');	/* the recovery's own line says it */
+		if (!data.connected) {
+			if (now - a.since > 150) return finish(_('“%s” did not connect within 2 minutes; the reason is in the modem\'s diagnostics.').format(name), 'err');
+			return show(a.kind === 'fix' ? _('“%s”: waiting for the connection…').format(name) : _('Connecting “%s”…').format(name), 'run');
+		}
+		/* a check after the press (10 s for the poll's own delay) */
+		var fresh = typeof reach.ok === 'boolean' && typeof reach.age_s === 'number' && now - reach.age_s >= a.since - 10;
+		if (!fresh) {
+			if (!a.asked && device.device_id) { a.asked = true; checkNow(device.device_id).catch(function() {}); }
+			if (now - a.since > 150) return finish(_('The check through “%s” gave no result within 2 minutes.').format(name), 'warn');
+			return show(a.kind === 'check' ? _('Checking the internet through “%s”…').format(name) : _('The connection is up, checking the internet…'), 'run');
+		}
+		if (reach.limited) return finish(_('Through “%s” only the sites of the operator\'s whitelist open.').format(name), 'warn');
+		if (reach.ok) return finish(typeof reach.latency_ms === 'number' ? _('The internet through “%s” works, %d ms.').format(name, reach.latency_ms) :
+			_('The internet through “%s” works.').format(name), 'ok');
+		return finish(_('No internet through “%s”: %s.').format(name, words(mm.reachError(reach.error)) || _('no answer')), 'err');
+	},
+
+	/* «Разобраться» opened: every problem in full, the last check, the modem's diagnostics */
+	whyRender: function(card) {
+		var d = card.data || {}, open = card.fixMode === 'why' && !!card.whyOpen && !card.fix.hidden;
+		card.why.hidden = !open;
+		/* the list below says the card's problem line in full: the line steps aside, not said twice (2026-12-09) */
+		card.problem.hidden = !list(d.problems).length || open;
+		if (!open) return;
+		card.why.replaceChildren(
+			E('ul', { 'class': 'mm-why-list' }, list(d.problems).map(function(t) { return E('li', {}, t); })),
+			/* the last check only where one runs: a modem without a connection has none to tell */
+			d.present && d.connected ? E('p', { 'class': 'mm-faint' }, _('Last check: %s').format(checkWords(d.reach) || _('not run yet'))) : '',
+			E('a', { 'class': 'mm-btn', href: card.link.getAttribute('href').replace('#', '#svc:') }, _('Open the diagnostics →')));
+	},
+
 	/* one verdict: is the router online, through what, is a backup ready (spec 25.9.10) */
 	applyUplink: function(uplink, devices, connected, present) {
 		var carrier = uplink && uplink.carrier, paths = list(uplink && uplink.paths), byId = {}, cards = this.cards;
@@ -1691,17 +1856,27 @@ return view.extend({
 			var parked = function(p) { var d = byId[p.device_id] || {}; return !!(d.frozen || (d.connection || {}).deactivated); };
 			var spare = modems.filter(function(p) { return (p.role === 'backup_ready' || p.role === 'backup_not_ready') && !parked(p); });
 			var self2 = this;
-			var ready = spare.filter(function(p) { return p.role === 'backup_ready'; }), notReady = spare.filter(function(p) { return p.role !== 'backup_ready'; });
+			/* ready only by a check that still holds, said with its time (the external UX review of r43); an older one is
+			 * «not checked lately», neither ready nor failed */
+			var stale = function(p) { return p.role === 'backup_ready' && mmc.reachStale(p.reach, p.role); };
+			var at = function(p) { return hhmm(Date.now() / 1000 - ((p.reach || {}).age_s || 0)); };
+			var ready = spare.filter(function(p) { return p.role === 'backup_ready' && !stale(p); }), old = spare.filter(stale);
+			var notReady = spare.filter(function(p) { return p.role !== 'backup_ready'; });
+			var oldest = ready.reduce(function(a, p) { return !a || ((p.reach || {}).age_s || 0) > ((a.reach || {}).age_s || 0) ? p : a; }, null);
 			this.backup.hidden = !spare.length;
 			/* the backups in the priority order, names only: the checks and the states are in the channels table (the owner,
 			 * 2026-10-26: «просто перечислить по приоритету: Резервы: 1. FM350 …») */
 			var order = function(p) { var n = (self2.ranked || []).indexOf(p.device_id); return n < 0 ? 1e6 : n; };
 			this.backupLong = _('Backups: %s').format(spare.slice().sort(function(a, b) { return order(a) - order(b); }).map(function(p, i) {
 				var n = _('“%s”').format(words(p.name) || titled(p.device_id, words(((byId[p.device_id] || {}).modemmanager || {}).model) || p.device));
-				return (i + 1) + '. ' + (p.role === 'backup_ready' ? n : _('%s (not ready)').format(n)); }).join(', ')) + '.';
-			this.backupShort = [ready.length ? (ready.length === 1 ? _('The backup channel is ready') : _('Backup channels ready: %d').format(ready.length)) : '',
-				notReady.length ? (ready.length ? _('not ready: %d') : _('Backup channel not ready: %d')).format(notReady.length) : ''].filter(Boolean).join(', ') + '.';
-			if (notReady.length === 1 && !ready.length) this.backupShort = _('The backup channel is not ready.');
+				return (i + 1) + '. ' + (stale(p) ? _('%s (last checked at %s)').format(n, at(p)) : p.role === 'backup_ready' ? _('%s (checked at %s)').format(n, at(p)) :
+					_('%s (not ready)').format(n)); }).join(', ')) + '.';
+			this.backupShort = [ready.length ? (ready.length === 1 ? _('The backup channel is ready, checked at %s').format(at(oldest)) :
+					_('Backup channels ready: %d, checked at %s').format(ready.length, at(oldest))) : '',
+				old.length ? (ready.length ? _('not checked lately: %d') : _('Backup channels not checked lately: %d')).format(old.length) : '',
+				notReady.length ? (ready.length || old.length ? _('not ready: %d') : _('Backup channel not ready: %d')).format(notReady.length) : ''].filter(Boolean).join(', ') + '.';
+			if (notReady.length === 1 && !ready.length && !old.length) this.backupShort = _('The backup channel is not ready.');
+			if (old.length === 1 && !ready.length && !notReady.length) this.backupShort = _('The backup channel was last checked at %s; it is not known whether it is ready now.').format(at(old[0]));
 			this.backupMore.hidden = !simple;
 			text(this.backupText, simple && !this.backupOpen ? this.backupShort : this.backupLong);
 			/* the modem the operator put first, present and up, but not carrying the traffic yet: amber, said by name */
@@ -1742,8 +1917,9 @@ return view.extend({
 		this.foBack.hidden = !(fo && fo.active && kept.length);
 		var dead = paths.filter(function(p) { return p.role === 'no_internet'; })[0], alive = paths.filter(function(p) { return p.role === 'backup_ready'; })[0];
 		var wl = (uplink && uplink.wlmode) || {}, wlWhat = [];
-		if (wl.lan) wlWhat.push(_('the whole LAN'));
-		if (wl.router) wlWhat.push(_('the router'));
+		/* asked but refused (the direct section's guard, or a site seen in the tunnel): not said as routed */
+		if (wl.lan && !wl.whole_refused) wlWhat.push(_('the whole LAN'));
+		if (wl.router && !wl.whole_refused) wlWhat.push(_('the router'));
 		this.wlLine.hidden = !wl.on;
 		text(this.wlLine, wl.on ? _('Whitelist mode on: the tunnel through “%s”').format(wl.label || wl.server || '—') +
 			(typeof wl.delay_ms === 'number' ? ', ' + _('%d ms').format(wl.delay_ms) : '') +
@@ -1777,7 +1953,8 @@ return view.extend({
 		var self = this, rows = (paths || []).filter(function(p) { return p.device || p.device_id || p.interface; });
 		/* each modem's role, for the plain USB tree too */
 		this.roleOf = {};
-		var roleOf = function(p) { return p.role === 'limited' && tunnelled ? 'limited_tunnel' : p.role === 'standby' ? 'standing_by' : p.role; };
+		var roleOf = function(p) { return p.role === 'limited' && tunnelled ? 'limited_tunnel' : p.role === 'standby' ? 'standing_by' :
+			p.role === 'backup_ready' && mmc.reachStale(p.reach, p.role) ? 'backup_stale' : p.role; };
 		rows.forEach(function(p) { if (p.device_id) self.roleOf[p.device_id] = roleOf(p); });
 		/* switched off in Settings → Internet and backup (the owner, 2026-10-26), per browser */
 		var on = true;
@@ -1790,6 +1967,11 @@ return view.extend({
 		var ROLE = CHAN_ROLE;
 		var all = fo && fo.routes ? fo.routes : [];
 		rows.sort(function(a, b) { return (a.device ? 0 : 1) - (b.device ? 0 : 1) || rank(a) - rank(b); });
+		/* the SIM's operator by its code (the engine's sim_operator, else ModemManager's SIM), its name as the badges say it */
+		var simOp = function(d) {
+			var code = String((d.sim_operator || {}).code || ((d.modemmanager || {}).sim_card || {}).operator_code || '');
+			return (mmc.OPS[code] || [])[0] || '';
+		};
 		this.chanBody.replaceChildren.apply(this.chanBody, rows.map(function(p, i) {
 			var d = byId[p.device_id] || {}, r = all.filter(function(x) { return x && x.device === p.device; })[0] || {};
 			var why = d.frozen ? _('management paused') : (d.connection || {}).deactivated ? _('deactivated') :
@@ -1839,7 +2021,10 @@ return view.extend({
 			/* the latency only; when it was measured is said once under the table (the owner, 2026-11-03) */
 			var reach = p.reach && typeof p.reach.ok === 'boolean' ? (p.reach.ok ? (p.reach.latency_ms != null ? _('%d ms').format(p.reach.latency_ms) : _('answers')) : _('no answer')) : '—';
 			var cells = [E('td', { 'class': 'num' }, p.device_id ? String(i + 1) : '—'),
-				E('td', {}, p.device_id ? words(p.name) || titled(p.device_id, words(d.product) || p.device) :
+				/* the pin seen in the table, the SIM's operator beside the name (the owner, 2026-12-07) */
+				E('td', {}, p.device_id ? [words(p.name) || titled(p.device_id, words(d.product) || p.device),
+					simOp(d) ? E('span', { 'class': 'mm-faint mm-chan-op' }, ' (' + simOp(d) + ')') : '',
+					fo && fo.pin && fo.pin.device_id === p.device_id ? E('span', { 'class': 'mm-chan-pin', title: _('Pinned: the internet goes through this modem only') }, ' 📌') : ''] :
 					wireName(p)),
 				E('td', { 'class': 'mm-mono' }, p.device || '—'),
 				E('td', {}, [ROLE[roleOf(p)] || words(p.role) || '—', why ? E('div', { 'class': 'mm-faint mm-chan-why' }, why) : '']),
@@ -1909,7 +2094,7 @@ return view.extend({
 			var when = t ? t.toLocaleString(mm.LANG, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 			return E('div', { 'class': 'mm-feed-msg' + (out ? ' is-out' : '') + (op ? ' is-op' : ''), 'data-device-id': x.id }, [
 				E('div', { 'class': 'mm-feed-head' }, [E('b', { 'class': 'mm-mono' }, (out ? '→ ' : '') + (words(m.number) || '—')),
-					op ? E('span', { 'class': 'mm-feed-op' }, _('operator')) : '',
+					op ? E('span', { 'class': 'mm-op-tag' }, _('operator')) : '',
 					E('span', { 'class': 'mm-faint' }, [when, x.modem].filter(Boolean).join(' · ')),
 					E('a', { 'class': 'mm-link mm-feed-open', href: page + '#sms:' + encodeURIComponent(x.id) }, _('Open'))]),
 				E('div', { 'class': 'mm-sms-body' }, m.binary ? _('[binary message, no text]') : mm.smsLinked(m.text)),
@@ -2074,7 +2259,7 @@ return view.extend({
 		/* «по запросу»: kept across the 5 s refresh for the device it was asked for */
 		var moreOf = function(d) {
 				var extra = [], add = function(k, v) { if (v) extra.push(E('dt', {}, k), E('dd', {}, v)); };
-				add(_('Serial number'), d.serial ? (privacy() ? _('hidden') : d.serial) : _('none'));
+				add(_('Serial number'), d.serial ? (privacy() ? _('hidden', 'privacy') : d.serial) : _('none'));
 				add(_('Configuration'), d.configuration ? (d.configurations ? _('%s of %s').format(d.configuration, d.configurations) : d.configuration) : '');
 				add(_('Power control'), d.power_control);
 				Object.keys(d.net || {}).forEach(function(ifn) {

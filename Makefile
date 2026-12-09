@@ -2,19 +2,19 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=medvemodem
 PKG_VERSION:=0.16.0_alpha1
-PKG_RELEASE:=38
+PKG_RELEASE:=50
 
 # QModem's core, built from its source by CI for the LuCI installer
 # (files/usr/libexec/medvemodem/qmodem-install);
 # CI sets MEDVEMODEM_DOWNLOAD_BASE to the release that carries those packages
-QMODEM_VERSION:=3.3.0_p20261108
-QMODEM_COMMIT:=3196ab787e06f93ef343d0beceadd9758e78ef8b
+QMODEM_VERSION:=3.3.0_p20261117
+QMODEM_COMMIT:=f9dd0af1d1f5a0353c2e44811b82162c7dcf6746
 QMODEM_ARCHES:=aarch64_cortex-a53 aarch64_generic x86_64
-MEDVEMODEM_DOWNLOAD_BASE?=https://github.com/Medvedolog/medvemodem/releases/download/qmodem-$(QMODEM_VERSION)-r2
+MEDVEMODEM_DOWNLOAD_BASE?=https://github.com/Medvedolog/medvemodem/releases/download/qmodem-$(QMODEM_VERSION)-r1
 # an empty one passed through the environment (tools/build.sh, sdk-build.sh) counts as set for ?=: the public r12
 # shipped with no QModem source at all («нет адреса пакетов QModem», the owner's router 2026-11-20)
 ifeq ($(strip $(MEDVEMODEM_DOWNLOAD_BASE)),)
-override MEDVEMODEM_DOWNLOAD_BASE:=https://github.com/Medvedolog/medvemodem/releases/download/qmodem-$(QMODEM_VERSION)-r2
+override MEDVEMODEM_DOWNLOAD_BASE:=https://github.com/Medvedolog/medvemodem/releases/download/qmodem-$(QMODEM_VERSION)-r1
 endif
 
 PKG_LICENSE:=GPL-3.0-only
@@ -69,7 +69,7 @@ define Package/medvemodem
   DEPENDS:=+libjson-c
   # needed on the router, not to build: the SDK does not compile them (with their kernel modules) for every new
   # release line, apk and opkg still install them from the router's feed
-  EXTRA_DEPENDS:=jsonfilter (>=0), modemmanager (>=0), qmi-utils (>=0)
+  EXTRA_DEPENDS:=jsonfilter (>=0), modemmanager (>=0), qmi-utils (>=0), curl (>=0), ca-bundle (>=0)
 endef
 
 define Package/medvemodem/description
@@ -116,7 +116,7 @@ define Build/Compile
 		$(PKG_BUILD_DIR)/uevent.c $(PKG_BUILD_DIR)/history.c $(PKG_BUILD_DIR)/recovery.c $(PKG_BUILD_DIR)/hostfix.c $(PKG_BUILD_DIR)/watch.c $(PKG_BUILD_DIR)/uplink.c $(PKG_BUILD_DIR)/apn.c $(PKG_BUILD_DIR)/mmgr.c \
 		$(PKG_BUILD_DIR)/roles.c $(PKG_BUILD_DIR)/lease.c $(PKG_BUILD_DIR)/sms.c $(PKG_BUILD_DIR)/simid.c $(PKG_BUILD_DIR)/pdu.c $(PKG_BUILD_DIR)/sms_at.c $(PKG_BUILD_DIR)/presets.c $(PKG_BUILD_DIR)/radio.c $(PKG_BUILD_DIR)/failover.c $(PKG_BUILD_DIR)/quota.c $(PKG_BUILD_DIR)/sighist.c \
 		$(PKG_BUILD_DIR)/mgr_radio.c $(PKG_BUILD_DIR)/mgr_quota.c $(PKG_BUILD_DIR)/mgr_sms_seen.c $(PKG_BUILD_DIR)/mgr_signal.c \
-		$(PKG_BUILD_DIR)/mgr_sms.c $(PKG_BUILD_DIR)/mgr_sim.c $(PKG_BUILD_DIR)/mgr_simslot.c $(PKG_BUILD_DIR)/simslot.c $(PKG_BUILD_DIR)/simwatch.c $(PKG_BUILD_DIR)/mgr_web.c $(PKG_BUILD_DIR)/mgr_usbconf.c $(PKG_BUILD_DIR)/mgr_usbtree.c $(PKG_BUILD_DIR)/mgr_modemclass.c $(PKG_BUILD_DIR)/mgr_usbrescue.c $(PKG_BUILD_DIR)/usbtree.c $(PKG_BUILD_DIR)/mgr_esim.c $(PKG_BUILD_DIR)/mgr_at_history.c $(PKG_BUILD_DIR)/mgr_foreign.c $(PKG_BUILD_DIR)/mgr_downtime.c $(PKG_BUILD_DIR)/downtime.c $(PKG_BUILD_DIR)/mgr_traffic.c $(PKG_BUILD_DIR)/trafhist.c $(PKG_BUILD_DIR)/mgr_mmlog.c $(PKG_BUILD_DIR)/mmlog.c $(PKG_BUILD_DIR)/mgr_neighbours.c $(PKG_BUILD_DIR)/mgr_alert.c $(PKG_BUILD_DIR)/mgr_wlmode.c $(PKG_BUILD_DIR)/mgr_redirect.c $(PKG_BUILD_DIR)/cellev.c $(PKG_BUILD_DIR)/alert.c $(PKG_BUILD_DIR)/mgr_clash.c $(PKG_BUILD_DIR)/mgr_procs.c $(PKG_BUILD_DIR)/mgr_kfault.c $(PKG_BUILD_DIR)/mgr_orphans.c $(PKG_BUILD_DIR)/mgr_mbimdns.c $(PKG_BUILD_DIR)/mgr_fastboot.c $(PKG_BUILD_DIR)/mgr_fcc.c $(PKG_BUILD_DIR)/kfault.c $(PKG_BUILD_DIR)/subnet.c $(PKG_BUILD_DIR)/chain.c \
+		$(PKG_BUILD_DIR)/mgr_sms.c $(PKG_BUILD_DIR)/mgr_sim.c $(PKG_BUILD_DIR)/mgr_simslot.c $(PKG_BUILD_DIR)/simslot.c $(PKG_BUILD_DIR)/simwatch.c $(PKG_BUILD_DIR)/mgr_web.c $(PKG_BUILD_DIR)/mgr_usbconf.c $(PKG_BUILD_DIR)/mgr_usbtree.c $(PKG_BUILD_DIR)/mgr_modemclass.c $(PKG_BUILD_DIR)/mgr_usbrescue.c $(PKG_BUILD_DIR)/usbtree.c $(PKG_BUILD_DIR)/mgr_esim.c $(PKG_BUILD_DIR)/mgr_at_history.c $(PKG_BUILD_DIR)/mgr_foreign.c $(PKG_BUILD_DIR)/mgr_downtime.c $(PKG_BUILD_DIR)/downtime.c $(PKG_BUILD_DIR)/mgr_traffic.c $(PKG_BUILD_DIR)/hwstat.c $(PKG_BUILD_DIR)/trafhist.c $(PKG_BUILD_DIR)/mgr_mmlog.c $(PKG_BUILD_DIR)/mmlog.c $(PKG_BUILD_DIR)/mgr_neighbours.c $(PKG_BUILD_DIR)/mgr_alert.c $(PKG_BUILD_DIR)/mgr_wlmode.c $(PKG_BUILD_DIR)/mgr_redirect.c $(PKG_BUILD_DIR)/mgr_arbiter.c $(PKG_BUILD_DIR)/arbiter.c $(PKG_BUILD_DIR)/cellev.c $(PKG_BUILD_DIR)/alert.c $(PKG_BUILD_DIR)/mgr_clash.c $(PKG_BUILD_DIR)/mgr_procs.c $(PKG_BUILD_DIR)/mgr_kfault.c $(PKG_BUILD_DIR)/mgr_orphans.c $(PKG_BUILD_DIR)/mgr_mbimdns.c $(PKG_BUILD_DIR)/mgr_fastboot.c $(PKG_BUILD_DIR)/mgr_fcc.c $(PKG_BUILD_DIR)/mgr_ttlin.c $(PKG_BUILD_DIR)/mgr_profile.c $(PKG_BUILD_DIR)/kfault.c $(PKG_BUILD_DIR)/subnet.c $(PKG_BUILD_DIR)/chain.c \
 		$(addprefix $(PKG_BUILD_DIR)/,$(MEDVEMODEM_CONFIG)) \
 		$(PKG_BUILD_DIR)/medvemodemd.c \
 		$(TARGET_LDFLAGS) $(MEDVEMODEM_STATIC)/libuci.a $(MEDVEMODEM_LIBS)
@@ -179,6 +179,7 @@ define Package/medvemodem/install
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/wl-emulate $(1)/usr/libexec/medvemodem/wl-emulate
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/ttl-fix $(1)/usr/libexec/medvemodem/ttl-fix
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/netcheck $(1)/usr/libexec/medvemodem/netcheck
+	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/reach-arbiter $(1)/usr/libexec/medvemodem/reach-arbiter
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/web-forward $(1)/usr/libexec/medvemodem/web-forward
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/sms-forward $(1)/usr/libexec/medvemodem/sms-forward
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/sms-alert $(1)/usr/libexec/medvemodem/sms-alert
@@ -191,6 +192,7 @@ define Package/medvemodem/install
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/proxy-probe $(1)/usr/libexec/medvemodem/proxy-probe
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/local-proxy $(1)/usr/libexec/medvemodem/local-proxy
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/self-update $(1)/usr/libexec/medvemodem/self-update
+	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/feed $(1)/usr/libexec/medvemodem/feed
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/fcc-unlock-foxconn $(1)/usr/libexec/medvemodem/fcc-unlock-foxconn
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/service $(1)/usr/libexec/medvemodem/service
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/esim-apdu $(1)/usr/libexec/medvemodem/esim-apdu

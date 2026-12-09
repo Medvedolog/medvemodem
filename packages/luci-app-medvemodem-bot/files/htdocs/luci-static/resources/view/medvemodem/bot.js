@@ -40,7 +40,7 @@ return view.extend({
 		} else if (enabled)
 			this.botState.set('bad', _('enabled, not responding — click "Restart bot"'));
 		else
-			this.botState.set('off', _('disabled'));
+			this.botState.set('off', _('disabled', 'bot state'));
 		if (!bot.running && bot.unanswered !== 'timeout') this.explain();
 		this.tokenState.set(done.token ? 'ok' : 'off', done.token ? _('saved') : _('not set'));
 		this.adminState.set(admin ? 'ok' : 'off', admin ? _('assigned (ID %s)').format(admin) : _('not assigned'));

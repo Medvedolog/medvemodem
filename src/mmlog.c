@@ -22,6 +22,15 @@ static const struct { const char *needle, *kind; } patterns[] = {
 
 const char *mm_mmlog_kind(const char *line)
 {
+	/* the control port answered neither QMI nor MBIM in MM's probe: MM then has no type for it (the owner's DW5821e,
+	 * 2026-12-09: «could not grab port cdc-wdm0: Cannot add port 'usbmisc/cdc-wdm0', unhandled port type», in MBIM and
+	 * in QMI alike; qmicli's CID allocation timed out too). A hung module, not a busy port */
+	if (line && strstr(line, "unhandled port type") && strstr(line, "cdc-wdm"))
+		return "control-silent";
+	/* the QMI service has no client id left to give (another modem manager 4.1.17 resets the modem on it): no QMI
+	 * request of anyone's goes through until the modem restarts */
+	if (line && strstr(line, "ClientIdsExhausted"))
+		return "control-silent";
 	for (size_t i = 0; line && i < sizeof(patterns) / sizeof(*patterns); i++)
 		if (strstr(line, patterns[i].needle))
 			return patterns[i].kind;

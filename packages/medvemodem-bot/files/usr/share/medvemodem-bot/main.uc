@@ -17,6 +17,7 @@ import { netWatchdog } from './net.uc';
 import { settingsProbeDone } from './botset.uc';
 import { onUpdate } from './pages.uc';
 import { tick as updateTick } from './update.uc';
+import { tick as powerTick } from './power.uc';
 
 restoreQueue();
 // the «Меню» button beside the input field, in the admin's chat only; once a start
@@ -29,6 +30,7 @@ if (hasAdmin) {
 function tick() {
     watchdogTasks();
     updateTick(time());
+    powerTick();
     netWatchdog();
     refreshRoutes();
     if (!state.bus && time() >= state.busRetryAt) {

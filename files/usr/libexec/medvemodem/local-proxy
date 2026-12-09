@@ -60,7 +60,7 @@ host_ok() {
 }
 
 found() {
-	local pkg s port lan user pass act ip c
+	local pkg s port lan user pass act ip c flag
 	for pkg in $PKGS; do
 		for s in $(sections "$pkg" section); do
 			[ "$(get "$pkg.$s.enabled")" = 0 ] && continue
@@ -70,7 +70,10 @@ found() {
 			port=$(get "$pkg.$s.mixed_proxy_port"); [ -n "$port" ] || port=2080
 			port_ok "$port" || continue
 			user=; pass=
-			if [ "$(get "$pkg.$s.mixed_proxy_auth_enabled")" = 1 ]; then
+			# the login: an enabled flag where the manager has one; podkop-exp 0.8 has none and asks it whenever both the
+			# username and the password are set (model/mixed.go; the whitelist audit, 2026-12-07)
+			flag=$(get "$pkg.$s.mixed_proxy_auth_enabled")
+			if [ "$flag" = 1 ] || { [ -z "$flag" ] && [ -n "$(get "$pkg.$s.mixed_proxy_username")" ] && [ -n "$(get "$pkg.$s.mixed_proxy_password")" ]; }; then
 				user=$(get "$pkg.$s.mixed_proxy_username"); pass=$(get "$pkg.$s.mixed_proxy_password")
 				login_ok "$user" "$pass" || continue	# a login asked and not readable: a proxy that would only fail
 			fi
@@ -149,7 +152,8 @@ list() {
 		u=$(get "medvemodem.$s.username"); w=$(get "medvemodem.$s.password"); r=$(get "medvemodem.$s.replaces")
 		# a correction without a login keeps the found proxy's (its user, or its password when only the user changed)
 		if [ -n "$r" ] && [ -z "$w" ]; then
-			line=$(printf '%s\n' "$f" | awk -v u="$r" '$1 == u { print $3; exit }')
+			# the login is the rest of the line: a password may hold a space (r48 audit)
+			line=$(printf '%s\n' "$f" | awk -v u="$r" '$1 == u { sub(/^[^ ]+ +[^ ]+ */, ""); print; exit }')
 			if [ -n "$line" ]; then [ -n "$u" ] || u=${line%%:*}; w=${line#*:}; fi
 		fi
 		[ -z "$u" ] || login_ok "$u" "$w" || continue
@@ -196,8 +200,10 @@ check)
 	command -v curl >/dev/null 2>&1 || { echo '{"ok":false,"error":"no curl"}'; exit 2; }
 	line=$(list | awk -v u="$2" '$1 == u { print; exit }')
 	[ -n "$line" ] || { echo '{"ok":false,"error":"not found"}'; exit 1; }
-	set -- $line
-	proxy=$1 auth=$3
+	# the login is the rest of the line, as read: a space or a * in the password is neither cut nor globbed (r48 audit)
+	IFS=' ' read -r proxy _src auth <<EOF
+$line
+EOF
 	printf '{"ok":true,"url":"%s"' "$proxy"
 	for t in github:https://github.com/ openwrt:https://downloads.openwrt.org/; do
 		if [ -n "$auth" ]; then

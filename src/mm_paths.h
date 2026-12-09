@@ -96,6 +96,9 @@
 #ifndef NETIFD_PROTO_DIR
 #define NETIFD_PROTO_DIR "/lib/netifd/proto"
 #endif
+#ifndef MM_ARBITER_HELPER
+#define MM_ARBITER_HELPER "/usr/libexec/medvemodem/reach-arbiter"
+#endif
 #ifndef MM_RELOAD_HOOK
 #define MM_RELOAD_HOOK "/usr/libexec/medvemodem/config-reload"
 #endif

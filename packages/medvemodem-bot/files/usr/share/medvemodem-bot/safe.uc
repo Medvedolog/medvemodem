@@ -67,9 +67,7 @@ function label(value) {
 }
 
 // a host name the engine found (the operator's page): letters, digits, dots and dashes only, or nothing
-function hostName(value) {
-    return type(value) == 'string' && length(value) <= 63 && match(value, /^[a-z0-9][a-z0-9.-]*$/) ? value : null;
-}
+function hostName(value) { return type(value) == 'string' && length(value) <= 63 && match(value, /^[a-z0-9][a-z0-9.-]*$/) ? value : null; }
 
 // allow: the router's own SIM numbers (simNumber), the only numbers a message may carry; any other is hidden
 function message(value, allow, limit) {
@@ -95,9 +93,9 @@ function words(list) {
     return out;
 }
 
-function numeric(value) {
-    return type(value) == 'int' || type(value) == 'double' ? value : null;
-}
+function numeric(value) { return type(value) == 'int' || type(value) == 'double' ? value : null; }
+// a modem's id, in memory only: label() hid «usb-serial:…» and «Каналы» died on it (the owner's r38, 06.12.2026)
+function devId(v) { return type(v) == 'string' && match(v, /^[A-Za-z0-9:._@\/+-]{1,200}$/) ? v : null; }
 
 // a received power the modem really measured: -32768 and the like are «no reading» (the owner's chat, 2026-10-20:
 // «NR RSRP -32768 дБм» for a modem on LTE alone)
@@ -247,7 +245,7 @@ function uplink(raw) {
         // why a backup has no internet as its web said (r154, a closed list); the route metric to order the backups
         let err = type(p.reach) == 'object' && type(p.reach.error) == 'string' ? p.reach.error : '';
         push(r.paths, {device: label(p.device), name: label(p.name), role: label(p.role),
-                      reach: reachWord(p.reach), id: type(p.device_id) == 'string' ? label(p.device_id) : null,
+                      reach: reachWord(p.reach), id: devId(p.device_id),
                       why: type(p.reach) == 'object' && hostName(p.reach.redirect) ? 'restricted' :
                            index(err, "the modem's web says: no SIM") == 0 ? 'no_sim' :
                            index(err, "the modem's web says: the SIM") == 0 ? 'bad_sim' :
@@ -261,14 +259,16 @@ function uplink(raw) {
         r.tunnel = {ok: true, delay_ms: type(raw.tunnel.delay_ms) == 'int' && raw.tunnel.delay_ms >= 0 && raw.tunnel.delay_ms < 100000 ?
                     raw.tunnel.delay_ms : null};
     // channel switching off while the carrier has no internet and a backup answers (the tester's T99 with no money,
-    // 2026-11-03: the traffic stayed on the dead channel and nobody said why)
+    // 2026-11-03: the traffic stayed on the dead channel and nobody said why); the pinned modem's id (core.pin, «Закрепить»)
     r.switch_off = raw.failover?.enabled === false;
+    r.pin = devId(raw.failover?.pin?.device_id);
     // spec §44: the whitelist mode as the engine has it; the server's name only as a label
     if (type(raw.wlmode) == 'object')
         r.wlmode = {on: raw.wlmode.on === true, enabled: raw.wlmode.enabled === true, manual: raw.wlmode.manual === true,
+                    held_off: raw.wlmode.held_off === true, limited: raw.wlmode.limited === true, auto: raw.wlmode.auto !== false,
                     server: type(raw.wlmode.label) == 'string' && raw.wlmode.label ? label(raw.wlmode.label) : type(raw.wlmode.server) == 'string' ? label(raw.wlmode.server) : null,
                     delay_ms: type(raw.wlmode.delay_ms) == 'int' && raw.wlmode.delay_ms >= 0 && raw.wlmode.delay_ms < 100000 ? raw.wlmode.delay_ms : null,
-                    lan: raw.wlmode.lan === true, router: raw.wlmode.router === true};
+                    lan: raw.wlmode.lan === true, router: raw.wlmode.router === true, whole_refused: index(['none', 'missing', 'off', 'not_direct', 'below', 'leak'], raw.wlmode.whole_refused) >= 0 ? raw.wlmode.whole_refused : null, leak: type(raw.wlmode.leak) == 'string' && match(raw.wlmode.leak, /^[a-z0-9.:-]{1,253}$/) ? raw.wlmode.leak : null};
     r.manual = [];
     for (let d in (type(raw.failover?.manual) == 'array' ? raw.failover.manual : []))
         if (type(d) == 'string' && match(d, /^[A-Za-z0-9._@-]{1,15}$/) && length(r.manual) < 16) push(r.manual, d);

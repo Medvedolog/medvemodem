@@ -1,13 +1,13 @@
 # Зависимости пакетов MedveModem и QModem / Package dependencies
 
-Источник истины: `Makefile` и `packages/*/Makefile` в этом репозитории, а для QModem — [FUjr/QModem, закреплённый коммит `3196ab787e06f93ef343d0beceadd9758e78ef8b`](https://github.com/FUjr/QModem/tree/3196ab787e06f93ef343d0beceadd9758e78ef8b/application). Состав ниже — **заявленные зависимости пакетов**, а не гарантия наличия каждого имени в каждом feed. `apk` (OpenWrt 25.12.6) и `opkg` (OpenWrt 24.10.8) сами разрешают `DEPENDS`/`EXTRA_DEPENDS`; ручная установка всего списка не нужна.
+Источник истины: `Makefile` и `packages/*/Makefile` в этом репозитории, а для QModem — [FUjr/QModem, закреплённый коммит `f9dd0af1d1f5a0353c2e44811b82162c7dcf6746`](https://github.com/FUjr/QModem/tree/f9dd0af1d1f5a0353c2e44811b82162c7dcf6746/application). Состав ниже — **заявленные зависимости пакетов**, а не гарантия наличия каждого имени в каждом feed. `apk` (OpenWrt 25.12.6) и `opkg` (OpenWrt 24.10.8) сами разрешают `DEPENDS`/`EXTRA_DEPENDS`; ручная установка всего списка не нужна.
 
 ## Наш комплект: обязательные зависимости
 
 | Пакет | Заявленные зависимости из Makefile | Установка |
 | --- | --- | --- |
-| `medvemodem` | `libjson-c`; `jsonfilter (>=0)`, `modemmanager (>=0)`, `qmi-utils (>=0)` как `EXTRA_DEPENDS` | **Движок обязателен**. Даже если отдельному модему не нужен ModemManager, текущий пакетный рецепт формально требует его. `libubox`, `libubus`, `libuci` статически собраны в движок, отдельно для него не нужны. |
-| `luci-app-medvemodem` | `luci-base`, `medvemodem` и **точная версия** `medvemodem (=<версия>-r<N>)` того же релиза через `EXTRA_DEPENDS` | Для LuCI обязателен; движок и интерфейс должны быть **одной ревизии**. `luci-base/host` — зависимость **сборки**, не роутера. |
+| `medvemodem` | `libjson-c`; `jsonfilter (>=0)`, `modemmanager (>=0)`, `qmi-utils (>=0)`, `curl (>=0)`, `ca-bundle (>=0)` как `EXTRA_DEPENDS` (curl: замер скорости, проверки связи и DNS, веб модемов) | **Движок обязателен**. Даже если отдельному модему не нужен ModemManager, текущий пакетный рецепт формально требует его. `libubox`, `libubus`, `libuci` статически собраны в движок, отдельно для него не нужны. |
+| `luci-app-medvemodem` | `luci-base`, `medvemodem` и **точная версия** `medvemodem (=<версия>-r<N>)` того же релиза через `EXTRA_DEPENDS`; там же `luci-proto-modemmanager`, `luci-proto-qmi`, `luci-proto-mbim` (>=0), без них страница «Интерфейсы» OpenWrt показывает mm* с неизвестным протоколом | Для LuCI обязателен; движок и интерфейс должны быть **одной ревизии**. `luci-base/host` — зависимость **сборки**, не роутера. |
 | `medvemodem-bot` | `medvemodem (>=<версия>-r<N>)` того же или более нового релиза, `ucode`, `ucode-mod-ubus`, `ucode-mod-uloop`, `ucode-mod-fs`, `ucode-mod-uci`, `ucode-mod-log`, `ucode-mod-digest`, `curl`, `ca-bundle`, `jq` | Опционально, только для Telegram-бота. |
 | `luci-app-medvemodem-bot` | `luci-base`, `medvemodem-bot`, `luci-app-medvemodem`; `medvemodem-bot` и `luci-app-medvemodem` не старше своего релиза через `EXTRA_DEPENDS` (его русский перевод лежит в каталоге `luci-app-medvemodem`) | Опционально, вместе с ботом, если нужна его страница LuCI. |
 | `medvemodem-lpac` | `libcurl` | Опционально для расширенной работы с eSIM. Его `stdio`-драйвер входит в базовый пакет. Независимая версия lpac **не обязана** совпадать с ревизией движка. |

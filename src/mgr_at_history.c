@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "at.h"
 #include "daemon.h"
 
 /*
@@ -62,7 +63,20 @@ void at_hist_add(const char *id, const char *cmd, json_object *reply)
 	}
 	e = json_object_new_object();
 	json_object_object_add(e, "t", json_object_new_int64(now));
-	json_object_object_add(e, "cmd", json_object_new_string(cmd));
+	/* an identity write is refused, and its value (an IMEI) is not kept either: the command's name only (the owner's
+	 * screenshot, 2026-12-07: a refused AT+EGMR stood in the day's history with the whole number) */
+	if (mm_at_hazard(cmd) && !strcmp(mm_at_hazard(cmd), "identity-write")) {
+		const char *eq = strchr(cmd, '=');
+		char masked[64];
+		/* without «=» (AT+EGMR1,7,"…"), the name up to its first digit, quote or comma: never a number of the value
+		 * (the external audit of fb354160, the second report: 16 characters could hold the IMEI's start) */
+		size_t n = eq ? (size_t)(eq - cmd) : strspn(cmd, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+^$%#&*_");
+
+		snprintf(masked, sizeof(masked), "%.*s=…", (int)(n < 48 ? n : 48), cmd);
+		json_object_object_add(e, "cmd", json_object_new_string(masked));
+	} else {
+		json_object_object_add(e, "cmd", json_object_new_string(cmd));
+	}
 	for (k = 0; keep[k]; k++)
 		if (json_object_object_get(reply, keep[k]))
 			json_object_object_add(e, keep[k], json_object_get(json_object_object_get(reply, keep[k])));

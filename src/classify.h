@@ -22,6 +22,7 @@ struct mm_facts {
 	bool catalog_known;
 	const char *config_value;	/* bConfigurationValue; "" or "0" when unconfigured */
 	json_object *modeswitch;	/* usb-mode.json devices[vid:pid], or NULL */
+	bool modeswitch_rules;		/* usb-mode.json was read (usb-modeswitch is installed) */
 	bool mm_held;			/* ModemManager holds a modem on this device */
 };
 
@@ -34,6 +35,8 @@ bool mm_is_qmi_driver(const char *driver);
 bool mm_modeswitch_unconfigures(json_object *entry);
 /* vendor 12d1 with mass-storage interfaces only: a Huawei stick before its mode switch */
 bool mm_huawei_storage(const char *vid, json_object *interfaces);
+/* vendor 12d1, 19d2 or 1c9e with mass-storage interfaces only: a stick before its mode switch */
+bool mm_vendor_storage(const char *vid, json_object *interfaces);
 bool mm_likely_modem(json_object *interfaces, json_object *tty,
 		     json_object *wdm, json_object *net, bool catalog_known);
 /* Returns the decision; *configuration receives a new {state, evidence} object. */

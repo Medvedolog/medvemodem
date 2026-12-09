@@ -14,7 +14,7 @@ function cardOf(id, result) {
     if (index(ids, id) < 0) ids = state.deviceIds;
     let n = index(ids, id), total = length(ids);
     // the data's own time beside the page's (audit R07: an old green card said «Обновлено» now while the engine was down)
-    return ui.card(state.deviceSafe[id], {n:n + 1, total, main:ui.mainId(view()) == id, control:CONTROL, now:time(),
+    return ui.card(state.deviceSafe[id], {n:n + 1, total, main:ui.mainId(view()) == id, pinned:view().uplinks?.pin == id, pinnedOther:!!view().uplinks?.pin && !!state.deviceSafe[view().uplinks.pin] && view().uplinks.pin != id, control:CONTROL, now:time(),
         readAt:state.devicesReadAt, stale:state.engine != 'ok' || time() - (state.devicesReadAt || 0) > 3 * REFRESH_SECONDS,
         prev:ui.shortKey(state.deviceSafe[ids[(n + total - 1) % total]]),
         next:ui.shortKey(state.deviceSafe[ids[(n + 1) % total]]), result});

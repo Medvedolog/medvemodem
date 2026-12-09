@@ -90,6 +90,9 @@ Usage: sh medvemodem-install.sh [--install|--update|--reinstall|--remove|--remov
 --allow-disconnect  permit service stop that may interrupt SSH and mobile internet
 Default: newest published MedveModem release (stable OR prerelease), not GitHub latest (stable only).
 --tag overrides automatic selection with an exact version.
+A router subscribed to the owfeed-packages feed (LuCI: MedveModem > Settings, or the
+feed's own subscribe.sh) gets the packages by name from it when the feed carries
+them; GitHub Releases otherwise. --tag always takes GitHub.
 No persistent proxy, feeds or network configuration is changed.
 HELP
 }
@@ -208,6 +211,109 @@ installed_version() {
         ' /lib/apk/db/installed 2>/dev/null
     fi
 }
+# The owfeed community feed (files/usr/libexec/medvemodem/feed subscribes; the owner, 2026-12-07): the same
+# subscription test and version pick, kept here because a clean router has no MedveModem yet.
+FEED_URL=${MEDVEMODEM_FEED_URL:-https://repo.owfeed.org}
+FEED_ROOT=${MEDVEMODEM_FEED_ROOT:-}
+feed_subscribed() {
+    case "$PM" in
+        apk) [ -s "$FEED_ROOT/etc/apk/keys/owfeed-packages.pem" ] &&
+             grep -q "^$FEED_URL/" "$FEED_ROOT/etc/apk/repositories.d/owfeed-packages.list" 2>/dev/null ;;
+        opkg) [ -s "$FEED_ROOT/etc/opkg/keys/${MEDVEMODEM_FEED_USIGN_ID:-9040356b214084da}" ] &&
+              grep -q "^src/gz owfeed-packages $FEED_URL/" "$FEED_ROOT/etc/opkg/customfeeds.conf" 2>/dev/null ;;
+        *) return 1 ;;
+    esac
+}
+# the newest version of $1 the feed itself offers (read after "$PM update")
+feed_version() {
+    case "$PM" in
+        apk) apk policy "$1" 2>/dev/null | awk -v u="$FEED_URL/" '
+                /^  [^ ].*:$/ { v = $1; sub(/:$/, "", v); next }
+                /^    / && index($1, u) == 1 && v != "" { print v }' ;;
+        opkg) opkg list "$1" 2>/dev/null | awk -v n="$1" '$1 == n && $2 == "-" { print $3 }' ;;
+    esac | awk '
+        function vkey(v, k,   x, n, i, j, c, r, pn, t, m) {
+            sub(/^v/, "", v); r = 4; pn = 0; t = ""
+            if (match(v, /(alpha|beta|rc)[0-9]*/)) {
+                m = substr(v, RSTART, RLENGTH); t = substr(v, RSTART + RLENGTH); v = substr(v, 1, RSTART - 1)
+                r = (m ~ /^alpha/) ? 1 : (m ~ /^beta/) ? 2 : 3; gsub(/[^0-9]/, "", m); pn = m + 0
+            }
+            n = split(v, x, /[^0-9]+/); c = 0
+            for (i = 1; i <= n; i++) if (x[i] != "") { c++; if (c <= 3) k[c] = x[i] + 0; else t = t "." x[i] }
+            for (j = c + 1; j <= 3; j++) k[j] = 0
+            k[4] = r; k[5] = pn; c = 5
+            n = split(t, x, /[^0-9]+/)
+            for (i = 1; i <= n; i++) if (x[i] != "") k[++c] = x[i] + 0
+            return c }
+        function vcmp(a, b,   ka, kb, na, nb, i, p, q) {
+            na = vkey(a, ka); nb = vkey(b, kb)
+            for (i = 1; i <= (na > nb ? na : nb); i++) {
+                p = i <= na ? ka[i] : -1; q = i <= nb ? kb[i] : -1
+                if (p != q) return p < q ? -1 : 1
+            }
+            return 0 }
+        function newer(a, b) { return vcmp(a, b) > 0 }
+        NF && (best == "" || newer($1, best)) { best = $1 }
+        END { if (best != "") print best }'
+}
+# FEED_VERSION set when no --tag was asked, the router is subscribed and the feed carries engine and LuCI
+FEED_VERSION=
+feed_select() {
+    [ -z "$TAG" ] && feed_subscribed || return 0
+    say 'Router subscribed to the owfeed-packages feed; reading its lists...'
+    no_proxy_env "$PM" update >/dev/null 2>&1 || "$PM" update >/dev/null 2>&1 || {
+        say 'Package lists unavailable; GitHub Releases used.'; return 0; }
+    v=$(feed_version medvemodem)
+    lv=$(feed_version luci-app-medvemodem)
+    # the same version of both: LuCI depends on the engine's exact one (an external audit of r43)
+    if [ -n "$v" ] && [ "$v" = "$lv" ]; then
+        FEED_VERSION=$v
+        say "The feed offers MedveModem $v"
+    else
+        say 'The feed carries no MedveModem yet; GitHub Releases used.'
+        return 0
+    fi
+    # GitHub asked too, straight only (no proxy prompt for a mere comparison): the newer of the two is installed (the
+    # owner, 2026-12-08: «брать большую из двух»); unreachable, the feed's stands
+    gh=
+    fetch_direct 'https://api.github.com/repos/Medvedolog/medvemodem/releases?per_page=100' "$TMP/releases.json" 2>/dev/null &&
+        gh=$(newest_tag "$TMP/releases.json" 2>/dev/null) || gh=
+    if [ -z "$gh" ]; then
+        say "GitHub Releases not reachable directly; the feed's $v is used."
+    elif version_older "$v" "${gh#v}"; then
+        say "GitHub Releases offer ${gh#v}, newer than the feed's $v; GitHub Releases used."
+        FEED_VERSION=
+    else
+        say "GitHub Releases offer ${gh#v}; the feed's $v is used."
+    fi
+}
+# the version as major.minor.patch, then the pre-release (alpha < beta < rc < none), its number, the release (r48 audit:
+# the numbers alone took 0.17.0_alpha1-r48 for newer than 0.17.0_beta1-r1 and than 0.17.0-r1)
+# true when version $1 is older than $2 (0.16.0_alpha1-r42 < 0.16.0-alpha1-r43 < 0.16.0-beta1-r1)
+version_older() {
+    awk -v a="$1" -v b="$2" '
+    function vkey(v, k,   x, n, i, j, c, r, pn, t, m) {
+        sub(/^v/, "", v); r = 4; pn = 0; t = ""
+        if (match(v, /(alpha|beta|rc)[0-9]*/)) {
+            m = substr(v, RSTART, RLENGTH); t = substr(v, RSTART + RLENGTH); v = substr(v, 1, RSTART - 1)
+            r = (m ~ /^alpha/) ? 1 : (m ~ /^beta/) ? 2 : 3; gsub(/[^0-9]/, "", m); pn = m + 0
+        }
+        n = split(v, x, /[^0-9]+/); c = 0
+        for (i = 1; i <= n; i++) if (x[i] != "") { c++; if (c <= 3) k[c] = x[i] + 0; else t = t "." x[i] }
+        for (j = c + 1; j <= 3; j++) k[j] = 0
+        k[4] = r; k[5] = pn; c = 5
+        n = split(t, x, /[^0-9]+/)
+        for (i = 1; i <= n; i++) if (x[i] != "") k[++c] = x[i] + 0
+        return c }
+    function vcmp(a, b,   ka, kb, na, nb, i, p, q) {
+        na = vkey(a, ka); nb = vkey(b, kb)
+        for (i = 1; i <= (na > nb ? na : nb); i++) {
+            p = i <= na ? ka[i] : -1; q = i <= nb ? kb[i] : -1
+            if (p != q) return p < q ? -1 : 1
+        }
+        return 0 }
+    BEGIN { exit vcmp(a, b) < 0 ? 0 : 1 }'
+}
 command -v jsonfilter >/dev/null 2>&1 || fail 'jsonfilter required for GitHub release selection'
 # Use the SAME detector as LuCI (files/usr/libexec/medvemodem/neighbours).
 # On a clean router that file is not installed yet. Fetch the canonical script
@@ -308,26 +414,16 @@ remove_flow() {
 # GitHub /releases/latest EXCLUDES prereleases. Use the published release list,
 # sort by published_at (not tag spelling/created_at) and ignore QModem,
 # draft, and un-published entries. Never silently fall back to an older tag.
-resolve_latest_release() {
-    [ -z "$TAG" ] || { say "Explicit release requested: $TAG"; return 0; }
-    api='https://api.github.com/repos/Medvedolog/medvemodem/releases?per_page=100'
-    say 'Finding newest published MedveModem release (including prereleases)...'
-    if ! fetch_direct "$api" "$TMP/releases.json"; then
-        say 'GitHub Releases API unavailable directly'
-        [ -n "${http_proxy:-}" ] || select_proxy
-        fetch "$api" "$TMP/releases.json" || fail 'cannot query GitHub Releases API; refusing to guess an older version'
-    fi
+# the newest published v* tag of a GitHub release list (the API's JSON), or nothing; 1 when it cannot be read
+newest_tag() {
     # jsonfilter emits one value per release in the API array. Preserve row
     # ordering before sorting by ISO8601 UTC publication timestamp.
-    jsonfilter -i "$TMP/releases.json" -e '@[*].tag_name' > "$TMP/release-tags" ||
-        fail 'cannot parse release tags'
-    jsonfilter -i "$TMP/releases.json" -e '@[*].published_at' > "$TMP/release-dates" ||
-        fail 'cannot parse release publication dates'
-    jsonfilter -i "$TMP/releases.json" -e '@[*].draft' > "$TMP/release-drafts" ||
-        fail 'cannot parse release draft statuses'
+    jsonfilter -i "$1" -e '@[*].tag_name' > "$TMP/release-tags" || return 1
+    jsonfilter -i "$1" -e '@[*].published_at' > "$TMP/release-dates" || return 1
+    jsonfilter -i "$1" -e '@[*].draft' > "$TMP/release-drafts" || return 1
     # BusyBox OpenWrt has awk but may not have paste (coreutils).
     # getline reads the corresponding fields in lockstep without extra tools.
-    TAG=$(awk '
+    awk '
         BEGIN {
             while ((getline stamp < ARGV[1]) > 0) {
                 if ((getline tag < ARGV[2]) <= 0 ||
@@ -342,8 +438,18 @@ resolve_latest_release() {
             if (selected != "") print selected
             exit
         }
-    ' "$TMP/release-dates" "$TMP/release-tags" "$TMP/release-drafts") ||
-        fail 'cannot correlate GitHub release metadata'
+    ' "$TMP/release-dates" "$TMP/release-tags" "$TMP/release-drafts"
+}
+resolve_latest_release() {
+    [ -z "$TAG" ] || { say "Explicit release requested: $TAG"; return 0; }
+    api='https://api.github.com/repos/Medvedolog/medvemodem/releases?per_page=100'
+    say 'Finding newest published MedveModem release (including prereleases)...'
+    if ! fetch_direct "$api" "$TMP/releases.json"; then
+        say 'GitHub Releases API unavailable directly'
+        [ -n "${http_proxy:-}" ] || select_proxy
+        fetch "$api" "$TMP/releases.json" || fail 'cannot query GitHub Releases API; refusing to guess an older version'
+    fi
+    TAG=$(newest_tag "$TMP/releases.json") || fail 'cannot read the GitHub release list'
     [ -n "$TAG" ] || fail 'no published MedveModem v* release found in GitHub API; no older-version fallback'
     say "Newest published MedveModem release: $TAG"
 }
@@ -468,7 +574,7 @@ confirm_installation() {
     if [ -n "$SERVICE_RESTORE" ]; then
         warning="This will temporarily stop:$SERVICE_RESTORE. SSH/mobile internet may disconnect."
     fi
-    ask "Install $TAG ($package_files)? $warning" no
+    ask "Install ${TAG:-$FEED_VERSION} ($package_files)? $warning" no
 }
 quiesce_for_upgrade() {
     # Interactive users authorize service interruption in confirm_installation.
@@ -510,14 +616,28 @@ install_flow() {
         say "WARNING: firmware and SDK patch versions differ; running dependency check first."
     fi
     take_package_lock
-    prepare_network
+    feed_select
+    if [ -n "$FEED_VERSION" ]; then
+        say "Source: owfeed-packages feed (signed index), MedveModem $FEED_VERSION"
+        say "Release notes: $REPO/releases"
+    else
+        prepare_network
+    fi
     audit_modem_owners
-    show_release
+    [ -n "$FEED_VERSION" ] || show_release
     with_bot=0
     choose_bot && with_bot=1
     package_files='medvemodem luci-app-medvemodem'
     [ "$with_bot" = 0 ] || package_files="$package_files medvemodem-bot luci-app-medvemodem-bot"
-    expected_version=$(printf '%s' "${TAG#v}" | sed 's/-alpha/_alpha/')
+    if [ -n "$FEED_VERSION" ] && [ "$with_bot" = 1 ] &&
+       { [ -z "$(feed_version medvemodem-bot)" ] || [ -z "$(feed_version luci-app-medvemodem-bot)" ]; }; then
+        fail 'the feed carries no Telegram bot packages; run with --no-bot or --tag'
+    fi
+    if [ -n "$FEED_VERSION" ]; then
+        expected_version=$FEED_VERSION
+    else
+        expected_version=$(printf '%s' "${TAG#v}" | sed 's/-alpha/_alpha/')
+    fi
     all_current=1
     for name in $package_files; do
         current_version=$(installed_version "$name")
@@ -526,8 +646,13 @@ install_flow() {
         fi
     done
     if [ "$all_current" = 1 ] && [ "$FORCE" != 1 ]; then
-        say "Selected packages are already at $TAG; nothing to do."
+        if [ -n "$FEED_VERSION" ]; then say "Selected packages are already at $FEED_VERSION; nothing to do."
+        else say "Selected packages are already at $TAG; nothing to do."; fi
         return 0
+    fi
+    if [ -n "$FEED_VERSION" ]; then
+        feed_install_packages
+        return
     fi
     base=$(printf '%s' "$TAG" | sed 's/^v//')
     archive="medvemodem-$base-$ARCH-$SDK_RELEASE.tar.gz"
@@ -592,6 +717,9 @@ install_flow() {
             apk add --allow-untrusted $files || fail 'installation failed'
         fi
     fi
+    finish_install
+}
+finish_install() {
     restore_services
     # A running service must not have inherited duplicated old processes.
     for family in medvemodemd medvemodem-bot; do
@@ -603,6 +731,54 @@ install_flow() {
     done
     for name in $package_files; do installed "$name" || fail "missing installed $name"; done
     say 'Installed successfully. QModem is managed separately in LuCI.'
+    netifd_protos_check
+}
+# From the subscribed feed by name: the package manager checks the feed's signed index, no --allow-untrusted.
+feed_install_packages() {
+    say 'Checking package dependencies (dry-run)...'
+    if [ "$PM" = opkg ]; then
+        opkg install --noaction $package_files || fail 'missing/conflicting dependencies'
+    else
+        apk add --simulate --upgrade $package_files || fail 'missing/conflicting dependencies'
+    fi
+    collect_running_services
+    if ! confirm_installation; then
+        say 'Cancelled, no packages changed.'
+        return 0
+    fi
+    quiesce_for_upgrade
+    if [ "$PM" = opkg ]; then
+        if [ "$FORCE" = 1 ]; then
+            opkg install --force-reinstall $package_files || fail 'reinstallation failed'
+        else
+            opkg install $package_files || fail 'installation failed'
+        fi
+    else
+        if [ "$FORCE" = 1 ]; then
+            apk add --force-reinstall --upgrade $package_files || fail 'reinstallation failed'
+        else
+            apk add --upgrade $package_files || fail 'installation failed'
+        fi
+    fi
+    finish_install
+}
+# netifd loads its protocol handlers only when it starts: our own medvemodem one on a first install (the external audit
+# of fb354160, the second report) and a ModemManager (uqmi, umbim) installed now stay unknown to
+# it until the router restarts, and its interfaces answer NO_DEVICE (a tester's Cudy on 25.12, 2026-12-07). Said, not
+# fixed here: restarting netifd restarts Wi-Fi too.
+netifd_protos_check() {
+    command -v ubus >/dev/null 2>&1 || return 0
+    handlers=$(ubus call network get_proto_handlers 2>/dev/null) || return 0
+    [ -n "$handlers" ] || return 0
+    missing=
+    for proto in medvemodem modemmanager qmi mbim; do
+        [ -f "/lib/netifd/proto/$proto.sh" ] || continue
+        printf '%s' "$handlers" | grep -q "\"$proto\"" || missing="$missing $proto"
+    done
+    [ -n "$missing" ] || return 0
+    say ''
+    say "RESTART THE ROUTER: the network service started before these protocols were installed:$missing."
+    say 'Until it restarts, modem interfaces using them do not come up (netifd: NO_DEVICE).'
 }
 case "$ACTION" in
     menu)

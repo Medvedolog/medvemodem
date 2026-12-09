@@ -190,6 +190,16 @@ json_object *mm_registry_apply(struct mm_registry *r, json_object *scan, long lo
 	return events;
 }
 
+bool mm_registry_drop_absent(struct mm_registry *r, const char *id)
+{
+	json_object *rec;
+
+	if (!r->devices || !id || !json_object_object_get_ex(r->devices, id, &rec) || bool_of(rec, "present"))
+		return false;
+	json_object_object_del(r->devices, id);
+	return true;
+}
+
 json_object *mm_registry_list(const struct mm_registry *r, bool include_absent)
 {
 	json_object *arr = json_object_new_array();

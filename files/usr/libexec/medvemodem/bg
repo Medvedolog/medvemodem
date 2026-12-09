@@ -6,6 +6,17 @@
 #                                        error output after it
 # Only the commands below run (the speed test too: it was refused and ran as a plain call, «XHR request timed out»,
 # the owner 2026-11-16); the rpcd ACL names each of them per access level as well.
+# installed, it keeps nothing of its caller's environment, as speedtest and ttl-fix: rpcd's file.exec takes one, and a
+# MEDVEMODEM_* there steered this directory (its chmod and its clean-up) or a command's own helper, MEDVEMODEM_CURL of
+# the DNS check (the external audit of fb354160, the second report); the tests run it from the tree
+case "$0" in
+/usr/libexec/medvemodem/*)
+	for _v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
+		case "$_v" in PATH|HOME|PWD|SHLVL) ;; *) unset "$_v" 2>/dev/null ;; esac
+	done
+	unset _v
+	export HOME=/root ;;
+esac
 D=${MEDVEMODEM_BG_DIR:-/tmp/medvemodem/bg}
 # what a caller's environment could slip into the command it starts: a preload, a library path, a shell start file,
 # a field separator; PATH is the system's (audit SEC-01, 2026-11-19)
@@ -24,7 +35,8 @@ start)
 	shift 2
 	case "$1 $2" in
 		"/usr/sbin/medvemodem channels"|"/usr/sbin/medvemodem dns-check"|"/usr/sbin/medvemodem diag"|\
-		"/usr/libexec/medvemodem/apn-update update") ;;
+		"/usr/libexec/medvemodem/apn-update update"|"/usr/libexec/medvemodem/feed subscribe"|\
+		"/usr/libexec/medvemodem/feed unsubscribe") ;;
 		*) case "$1" in /usr/libexec/medvemodem/netcheck|/usr/libexec/medvemodem/speedtest) ;; *) echo "bg: not allowed" >&2; exit 2 ;; esac ;;
 	esac
 	mkdir -p "$D" && chmod 0700 "$D" || exit 1

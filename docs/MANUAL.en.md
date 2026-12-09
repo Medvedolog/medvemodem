@@ -452,6 +452,7 @@ A profile is JSON under `/usr/share/medvemodem/profiles/generic/`. Source schema
 | `pid` | 100 |
 | `vid` | 80 |
 | `mm_model_contains` | 80 |
+| `mm_revision_contains` (the firmware's own name from ModemManager) | 80 |
 | `mm_manufacturer_contains` | 60 |
 | `drivers_any` | 50 |
 | `manufacturer_contains`, `product_contains` | 30 each |

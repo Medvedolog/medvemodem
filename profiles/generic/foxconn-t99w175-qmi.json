@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "foxconn-t99w175-qmi",
   "extends": "generic-qmi",
-  "description": "Foxconn T99W175 / Dell Snapdragon X55 in QMI composition. FCC unlock: ModemManager's Foxconn SDX55 script (data/dispatcher-fcc-unlock/105b, CC0): the v2 hash, then the plain authentication; offered on the operator's word, never by itself (the owner, 2026-12-02: «fcc unlock тоже для семейства»)",
+  "description": "Foxconn T99W175 / Dell Snapdragon X55 in QMI composition. FCC unlock: ModemManager's Foxconn SDX55 script (data/dispatcher-fcc-unlock/105b, CC0): the v2 hash, then the plain authentication; offered on the operator's word, never by itself (the owner, 2026-12-02: «fcc unlock тоже для семейства») Matched by the firmware's own name (ModemManager's revision «T99W175.…») with the model, not by the OEM that brands it: Dell says «DELL», a tester's unit says «Thales Snapdragon X55» with USB manufacturer «Microsoft» (the report of 2026-12-03). 05c6:9025 is shared with Compal's RXM-G1 (other revision, other model): it never gets this profile.",
   "match": {
     "bus": "usb",
     "vid": "05c6",
@@ -10,8 +10,8 @@
     "drivers_any": [
       "qmi_wwan"
     ],
-    "mm_manufacturer_contains": "DELL",
-    "mm_model_contains": "Snapdragon X55"
+    "mm_model_contains": "Snapdragon X55",
+    "mm_revision_contains": "T99W175"
   },
   "policy": {
     "owner_priority": [

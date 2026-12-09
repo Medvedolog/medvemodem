@@ -11,20 +11,21 @@ import { atomic, enqueue, respond } from './queue.uc';
 import { freshen, idByKey, routerInfo, view } from './engine.uc';
 import { actionLine, cardOf, onExclude, runAction } from './actions.uc';
 import { sendLog, smsInbox } from './sms.uc';
-import { netView, onNet } from './net.uc';
+import { netView, onNet, wlView } from './net.uc';
 import { onSettings, onSettingsText, settingsPage, settingsSend } from './botset.uc';
 import * as smssend from './smssend.uc';
 import * as ussd from './ussd.uc';
 import * as update from './update.uc';
 import * as quotaedit from './quotaedit.uc';
 import * as chan from './chan.uc';
+import * as power from './power.uc';
 
 // what the admin did, one syslog line each (the owner 2026-11-02): a name from the
 // bot's closed lists only, never the text that came with it (an SMS or USSD answer, a PIN, a proxy link). The admin is
 // one person, so no name or id of who.
 const VIEWS = {m:'menu', s:'status', u:'channels', q:'quota', i:'sms', l:'log', a:'logall', j:'journal'};
 const COMMANDS_SEEN = {'/start':true, '/menu':true, '/modem':true, '/status':true, '/modems':true, '/uplinks':true, '/channels':true, '/sms':true,
-                       '/network':true, '/quota':true, '/settings':true, '/events':true, '/log':true, '/logall':true, '/help':true,
+                       '/network':true, '/whitelists':true, '/quota':true, '/settings':true, '/events':true, '/log':true, '/logall':true, '/help':true,
                        '/send':true, '/ussd':true};
 function audit(what) {
     if (type(what) == 'string' && match(what, /^[a-z0-9_]{1,40}$/)) log.syslog(log.LOG_INFO, 'admin_%s', what);
@@ -34,13 +35,13 @@ function pressName(p) {
     if (p.kind == 'view') return 'view_' + (VIEWS[p.view] || 'journal');
     if (p.kind == 'set') return 'settings_' + (type(p.op) == 'string' ? p.op + (p.op == 'toggle' && type(p.key) == 'string' ? '_' + p.key : '') : p.page);
     if ((p.kind == 'action' || p.kind == 'confirm') && type(p.op) == 'string') return p.kind + '_' + p.op;
-    if (p.kind == 'net_wl' && (p.action == 'on' || p.action == 'off')) return 'wlmode_' + p.action;
+    if (p.kind == 'net_wl' && (p.action == 'on' || p.action == 'off' || p.action == 'auto')) return 'wlmode_' + p.action;
     return p.kind;
 }
 
 function onButton(cq, m) {
     if (type(cq.id) != 'string' || !match(cq.id, /^[A-Za-z0-9_-]{1,64}$/)) return;
-    let pressed = settings.parse(cq.data) || chan.parse(cq.data) || ui.parseCallback(cq.data);
+    let pressed = settings.parse(cq.data) || chan.parse(cq.data) || power.parse(cq.data) || ui.parseCallback(cq.data);
     audit(pressName(pressed));
     let answer = (text) => enqueue(text || '', 'info', {method:'answerCallbackQuery', cb:cq.id, urgent:true});
     let edit = (page) => enqueue(page.text, 'info', {method:'editMessageText', edit:m.message_id, markup:page.markup, html:true, urgent:true});
@@ -67,6 +68,7 @@ function onButton(cq, m) {
     if (index(pressed.kind, 'ussd_') == 0) { ussd.onPress(pressed, answer, m.message_id); return; }
     if (index(pressed.kind, 'update_') == 0) { update.onPress(pressed, answer, edit); return; }
     if (index(pressed.kind, 'chan_') == 0) { chan.onPress(pressed, answer, edit, m.message_id); return; }
+    if (index(pressed.kind, 'power_') == 0) { power.onPress(pressed, answer, edit); return; }
     let id = pressed.key ? idByKey(pressed.key) : null;
     if (pressed.kind == 'list' || !id) {
         answer(pressed.kind != 'list' ? lang.T('Modem not found — list refreshed', 'Модем не найден, список обновлён') : '');
@@ -166,6 +168,10 @@ function onUpdate(up) {
     else if (cmd == '/ussd') { freshen(); ussd.start(null); }
     else if (cmd == '/network') {
         let page = netView();
+        enqueue(page.text, 'info', {markup:page.markup, html:true, raw:true, reply:true});
+    }
+    else if (cmd == '/whitelists') {
+        let page = wlView();
         enqueue(page.text, 'info', {markup:page.markup, html:true, raw:true, reply:true});
     }
     else if (cmd == '/quota') { freshen(); respond(ui.quotas(view()), ui.quotaKeys(view(), CONTROL)); }

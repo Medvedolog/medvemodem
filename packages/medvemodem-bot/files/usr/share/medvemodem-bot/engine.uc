@@ -237,7 +237,9 @@ function refreshUplink() {
         }
         // spec §44: the whitelist mode turned on or off, or its server moved
         let w0 = state.uplinks?.wlmode, w1 = next.wlmode;
-        if (state.uplinkBaseline && w1 && (!!w0?.on != !!w1.on || (w1.on && w0?.server && w1.server && w0.server != w1.server)))
+        // and the LAN taken out of the tunnel while it is on (a site of the probe list seen in it, FR-1.0d)
+        if (state.uplinkBaseline && w1 && (!!w0?.on != !!w1.on || (w1.on && w0?.server && w1.server && w0.server != w1.server) ||
+                                           (w1.on && w0?.on && w1.whole_refused == 'leak' && w0.whole_refused != 'leak')))
             report('wlmode', null, w0?.on ? 'on' : 'off', w1);
         state.uplinks = next;
         state.uplinkBaseline = true;
@@ -276,9 +278,9 @@ function refreshEvents() {
                 // engine's closed lists (eventPair), never the raw detail: it can contain PII or SMS
                 // r33: the watch after a SIM change, told as it ends (never the first batch: an old change is not news);
                 // not an /events line (no title there)
-                if (name == 'sim-watch' || name == 'fastboot-exit' || name == 'ttl-foreign') {
+                if (name == 'sim-watch' || name == 'fastboot-exit' || name == 'ttl-foreign' || name == 'ttl-in-low') {
                     let sw = opaque(key, id + ':' + e.m + ':' + e.t + ':' + name);
-                    if (!state.seen[sw]) { state.seen[sw] = time(); if (!firstRead) report(name == 'sim-watch' ? 'simwatch' : name == 'fastboot-exit' ? 'fastboot' : 'ttlforeign', id, null, e.detail); }
+                    if (!state.seen[sw]) { state.seen[sw] = time(); if (!firstRead) report(name == 'sim-watch' ? 'simwatch' : name == 'fastboot-exit' ? 'fastboot' : name == 'ttl-in-low' ? 'ttlinlow' : 'ttlforeign', id, null, e.detail); }
                     continue;
                 }
                 let summary = eventPair(name, e.detail);

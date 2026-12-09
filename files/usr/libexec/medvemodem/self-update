@@ -14,6 +14,10 @@
 # SHA256SUMS before anything is installed. GitHub straight first, then each local tunnel proxy (local-proxy: podkop,
 # forkop, clash/mihomo, JustClash), as the QModem installer does. The engine and LuCI are installed as a pair, the bot and
 # its LuCI pages only when the bot is installed. Nothing else is touched; the settings stay.
+#
+# A router subscribed to the owfeed community feed (feed subscribe; the owner, 2026-12-07: «скоро GitHub скорее всего
+# запретят совсем и заблокируют в рф») is updated from it first, by name out of its signed index; GitHub is asked only
+# when the feed offers no MedveModem (not yet carried, or its lists did not read).
 
 case "$0" in
 /usr/libexec/medvemodem/*)
@@ -28,6 +32,7 @@ RELEASE_FILE=${MEDVEMODEM_OPENWRT_RELEASE:-/etc/openwrt_release}
 RUN=${MEDVEMODEM_UPDATE_RUN:-/tmp/medvemodem/update}
 PROXY=${MEDVEMODEM_LOCAL_PROXY:-/usr/libexec/medvemodem/local-proxy}
 API=${MEDVEMODEM_UPDATE_API:-https://api.github.com}
+FEED=${MEDVEMODEM_FEED:-/usr/libexec/medvemodem/feed}
 LOG="$RUN/log"
 CHECK="$RUN/latest"
 LANG_FILE="$RUN/lang"
@@ -37,6 +42,8 @@ osrel() { sed -n "s/^$1=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "$RELEASE_FI
 REL=$(osrel DISTRIB_RELEASE)
 ARCH=$(osrel DISTRIB_ARCH)
 LINE=$(printf '%s' "$REL" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\)\..*/\1/p')
+# a SNAPSHOT router takes the 25.12 APK builds, as the installer does (its ABI not guaranteed; apk checks the dependencies)
+[ "$REL" = SNAPSHOT ] && LINE=25.12
 if command -v apk >/dev/null 2>&1; then PM=apk
 elif command -v opkg >/dev/null 2>&1; then PM=opkg
 else PM=
@@ -60,16 +67,32 @@ installed_version() {
 	esac
 }
 
-# true when $1 is older than $2, field by field (0.15.0-r188 < 0.15.0-r192)
+# the version as major.minor.patch, then the pre-release (alpha < beta < rc < none), its number, the release (r48 audit:
+# the numbers alone took 0.17.0_alpha1-r48 for newer than 0.17.0_beta1-r1 and than 0.17.0-r1)
+# true when $1 is older than $2 (0.15.0-r188 < 0.15.0-r192, 0.16.0_alpha1-r48 < 0.16.0_beta1-r1)
 older() {
-	awk -v a="$1" -v b="$2" 'BEGIN {
-		na = split(a, x, /[^0-9]+/); nb = split(b, y, /[^0-9]+/)
-		for (i = 1; i <= (na > nb ? na : nb); i++) {
-			p = (i <= na && x[i] != "") ? x[i] + 0 : -1; q = (i <= nb && y[i] != "") ? y[i] + 0 : -1
-			if (p < q) exit 0
-			if (p > q) exit 1
+	awk -v a="$1" -v b="$2" '
+	function vkey(v, k,   x, n, i, j, c, r, pn, t, m) {
+		sub(/^v/, "", v); r = 4; pn = 0; t = ""
+		if (match(v, /(alpha|beta|rc)[0-9]*/)) {
+			m = substr(v, RSTART, RLENGTH); t = substr(v, RSTART + RLENGTH); v = substr(v, 1, RSTART - 1)
+			r = (m ~ /^alpha/) ? 1 : (m ~ /^beta/) ? 2 : 3; gsub(/[^0-9]/, "", m); pn = m + 0
 		}
-		exit 1 }'
+		n = split(v, x, /[^0-9]+/); c = 0
+		for (i = 1; i <= n; i++) if (x[i] != "") { c++; if (c <= 3) k[c] = x[i] + 0; else t = t "." x[i] }
+		for (j = c + 1; j <= 3; j++) k[j] = 0
+		k[4] = r; k[5] = pn; c = 5
+		n = split(t, x, /[^0-9]+/)
+		for (i = 1; i <= n; i++) if (x[i] != "") k[++c] = x[i] + 0
+		return c }
+	function vcmp(a, b,   ka, kb, na, nb, i, p, q) {
+		na = vkey(a, ka); nb = vkey(b, kb)
+		for (i = 1; i <= (na > nb ? na : nb); i++) {
+			p = i <= na ? ka[i] : -1; q = i <= nb ? kb[i] : -1
+			if (p != q) return p < q ? -1 : 1
+		}
+		return 0 }
+	BEGIN { exit vcmp(a, b) < 0 ? 0 : 1 }'
 }
 # The engine, both LuCI packages and the optional bot are separate APK/IPK
 # records. Compare each matched package family independently.
@@ -109,12 +132,14 @@ fetch() {
 	return 1
 }
 
-# GitHub's releases list: «<tag> <url>» per asset, newest release first (its JSON read as text, pretty-printed or not)
+# GitHub's releases list: «<tag> <url>» per asset, newest release first (its JSON read as text, pretty-printed or not).
+# Split into records by tr, not by a regular-expression RS: BusyBox awk (OpenWrt's) took «[,{}\[\]]» as no
+# separator at all, so r38 found no build anywhere (two field reports, 2026-12-05: aarch64_generic, mipsel_24kc lpac).
 assets() {
-	awk 'BEGIN { RS = "[,{}\\[\\]]" }
+	tr ',{}[]' '\n\n\n\n\n' < "$1" | awk '
 		/"tag_name"[ \t]*:/ { v = $0; sub(/.*"tag_name"[ \t]*:[ \t]*"/, "", v); sub(/".*/, "", v); tag = v }
 		/"browser_download_url"[ \t]*:/ { v = $0; sub(/.*"browser_download_url"[ \t]*:[ \t]*"/, "", v); sub(/".*/, "", v)
-			if (tag != "") print tag, v }' "$1"
+			if (tag != "") print tag, v }'
 }
 
 # the newest release of the channel with an archive for this router: «<version> <tag> <archive url> <sums url>»
@@ -135,12 +160,42 @@ pick() {
 check_error() {
 	printf 'error %s %s %s\n' "$CHANNEL" "$(date +%s)" "$*" > "$CHECK"
 }
+feed_on() { [ -x "$FEED" ] && "$FEED" state 2>/dev/null | grep -q '"subscribed":true'; }
+# the feed first when subscribed: «ok <channel> <time> <version> feed - -»; no highlights (they are GitHub's)
+check_feed() {
+	local v
+	feed_on || return 1
+	v=$("$FEED" latest medvemodem luci-app-medvemodem 2>/dev/null)
+	case "$v" in ''|*[!A-Za-z0-9._~+-]*)
+		echo "the owfeed feed offers no MedveModem (not carried yet, its LuCI at another version, or its lists did not read): GitHub asked" >> "$RUN/fetch.log"
+		return 1 ;;
+	esac
+	echo "the owfeed feed offers MedveModem $v" >> "$RUN/fetch.log"
+	printf 'ok %s %s %s feed - -\n' "$CHANNEL" "$(date +%s)" "$v" > "$CHECK"
+	rm -f "$RUN/highlights"
+	return 0
+}
+# GitHub not answering while the feed offers a version: the feed's stands (the owner, 2026-12-08: «брать большую из двух»)
+feed_stands() {
+	[ -n "$FEED_LINE" ] || return 1
+	echo "GitHub gave no version ($*): the owfeed feed's $FEED_V taken" >> "$RUN/fetch.log"
+	printf '%s\n' "$FEED_LINE" > "$CHECK"
+	rm -f "$RUN/highlights"
+}
 check() {
 	local json="$RUN/releases.json" line url msg
 	mkdir -p "$RUN"
 	: > "$RUN/fetch.log"
-	if [ -z "$REPO" ]; then check_error 'no update source (medvemodem.core.update_repo)'; return 1; fi
+	FEED_LINE= FEED_V=
+	# the feed and GitHub both asked, the newer version wins; GitHub's when they are the same is not needed (the feed
+	# installs by name, without the archive)
+	if [ -z "$NO_FEED" ] && check_feed; then
+		FEED_LINE=$(cat "$CHECK")
+		FEED_V=$(set -- $FEED_LINE; echo "$4")
+	fi
+	if [ -z "$REPO" ]; then feed_stands 'no repository set' && return 0; check_error 'no update source (medvemodem.core.update_repo)'; return 1; fi
 	if ! fetch "$API/repos/$REPO/releases?per_page=15" "$json"; then
+		feed_stands 'not reachable' && return 0
 		check_error 'the releases are not reachable, straight or through a local proxy'
 		return 1
 	fi
@@ -148,14 +203,23 @@ check() {
 	# missing build
 	if ! grep -q '"tag_name"' "$json"; then
 		msg=$(sed -n 's/.*"message"[ \t]*:[ \t]*"\([^"]*\)".*/\1/p' "$json" | head -n 1)
+		feed_stands "${msg:-no answer}" && return 0
 		check_error "GitHub did not list the releases of $(shown): ${msg:-no answer}"
 		return 1
 	fi
 	line=$(pick "$json")
 	if [ -z "$line" ]; then
+		feed_stands "no build for $ARCH" && return 0
 		check_error "no build for $ARCH on OpenWrt $LINE in the $CHANNEL releases"
 		return 1
 	fi
+	if [ -n "$FEED_V" ] && ! older "$FEED_V" "${line%% *}"; then
+		echo "GitHub offers ${line%% *}, the owfeed feed $FEED_V: the feed's taken" >> "$RUN/fetch.log"
+		printf '%s\n' "$FEED_LINE" > "$CHECK"
+		rm -f "$RUN/highlights"
+		return 0
+	fi
+	[ -z "$FEED_V" ] || echo "GitHub offers ${line%% *}, newer than the owfeed feed's $FEED_V: GitHub's taken" >> "$RUN/fetch.log"
 	printf 'ok %s %s %s\n' "$CHANNEL" "$(date +%s)" "$line" > "$CHECK"
 	# the release's short highlights (HIGHLIGHTS.txt, from its changelog): shown, never needed to install
 	set -- $line
@@ -223,7 +287,7 @@ jtext() { jstr "$1"; }
 
 
 status() {
-	local eng luci bot lbot state=idle result= c latest= tag= at=0 err= newer=false oldest=
+	local eng luci bot lbot state=idle result= c latest= tag= at=0 err= newer=false oldest= source=github sub=false
 	eng=$(installed_version medvemodem); luci=$(installed_version luci-app-medvemodem)
 	bot=$(installed_version medvemodem-bot); lbot=$(installed_version luci-app-medvemodem-bot)
 	if running; then state=running
@@ -244,13 +308,15 @@ status() {
 		*) [ -z "$c" ] || err="old update result; check again" ;;
 	esac
 	if [ -n "$latest" ] && needs_update "$latest"; then newer=true; fi
+	[ "$tag" = feed ] && source=feed
+	feed_on && sub=true
 	for v in "$eng" "$luci" "$bot" "$lbot"; do
 		[ -n "$v" ] || continue
 		if [ -z "$oldest" ] || older "$v" "$oldest"; then oldest=$v; fi
 	done
-	printf '{"ok":true,"installed":{"engine":"%s","luci":"%s","bot":"%s","luci_bot":"%s"},"latest":"%s","tag":"%s","checked_at":%s,"error":"%s","newer":%s,"highlights":%s,"repo":"%s","channel":"%s","arch":"%s","openwrt":"%s","pm":"%s","state":"%s","result":"%s","log":"%s"}\n' \
+	printf '{"ok":true,"installed":{"engine":"%s","luci":"%s","bot":"%s","luci_bot":"%s"},"latest":"%s","tag":"%s","checked_at":%s,"error":"%s","newer":%s,"highlights":%s,"repo":"%s","channel":"%s","source":"%s","feed":%s,"arch":"%s","openwrt":"%s","pm":"%s","state":"%s","result":"%s","log":"%s"}\n' \
 		"$(jstr "$eng")" "$(jstr "$luci")" "$(jstr "$bot")" "$(jstr "$lbot")" "$(jstr "$latest")" "$(jstr "$tag")" "${at:-0}" \
-		"$(jstr "$err")" "$newer" "$( [ "$newer" = true ] && highlights "$oldest" || printf '[]')" "$(jstr "$(shown)")" "$CHANNEL" "$(jstr "$ARCH")" "$(jstr "$REL")" "$PM" "$state" "$(jstr "$result")" "$LOG"
+		"$(jstr "$err")" "$newer" "$( [ "$newer" = true ] && highlights "$oldest" || printf '[]')" "$(jstr "$(shown)")" "$CHANNEL" "$source" "$sub" "$(jstr "$ARCH")" "$(jstr "$REL")" "$PM" "$state" "$(jstr "$result")" "$LOG"
 }
 
 finish() {
@@ -293,6 +359,26 @@ addon() {
 	RUN=$(mktemp -d "$RUN/addon.XXXXXX") || exit 1
 	CHECK="$RUN/check"
 	trap 'pm_unlock; rm -rf "$RUN"' EXIT
+	case "$kind" in
+	lpac) pkgs="medvemodem-lpac medvemodem-lpac-uqmi" ;;
+	bot) pkgs="medvemodem-bot" ;;
+	bot-luci) pkgs="medvemodem-bot luci-app-medvemodem-bot" ;;
+	esac
+	# the feed first, by name: what it carries needs no archive (the owner, 2026-12-07)
+	if feed_on && latest=$("$FEED" latest $pkgs 2>/dev/null) && [ -n "$latest" ]; then
+		say "$(T "From the owfeed repository: $pkgs $latest" "Из репозитория owfeed: $pkgs $latest")"
+		pm_lock || fail "$(T "another package installation is running" "уже выполняется другая установка пакетов")"
+		out=$("$FEED" install $pkgs); rc=$?
+		printf '%s\n' "$out" | sed 's/^/    /'
+		pm_unlock
+		[ "$rc" -eq 0 ] || { say "$(T "ERROR: the installation failed (code $rc)" "ОШИБКА: установка не прошла (код $rc)")"; exit 1; }
+		case "$kind" in
+		lpac) say "$(T "lpac is installed: the eSIM tab can read the chip." "lpac установлен: чтение чипа eSIM доступно.")" ;;
+		*) say "$(T "Installed: $kind. Configure the Telegram token separately." "Установлено: $kind. Токен Telegram настраивается отдельно.")" ;;
+		esac
+		exit 0
+	fi
+	pkgs= NO_FEED=1	# the feed has not got this one: the archive's release, never the feed's version line
 	say "$(T "Asking the releases of $(shown) for $kind" "Проверка релизов: $(shown), пакет $kind")"
 	check || fail "$(sed 's/^error //' "$CHECK")"
 	read -r _ _ _ latest tag url sums _ < "$CHECK"	# ok <channel> <time> <version> <tag> <url> <sums>; read, never globbed (the r36 audit)
@@ -341,6 +427,22 @@ addon() {
 	esac
 }
 
+# the stale families by name out of the feed's signed index (no archive, no --allow-untrusted); ends the run
+run_feed() {
+	local latest="$1" names= out rc
+	component_needs_update "$latest" medvemodem luci-app-medvemodem && names="medvemodem luci-app-medvemodem"
+	component_needs_update "$latest" medvemodem-bot luci-app-medvemodem-bot && names="$names medvemodem-bot luci-app-medvemodem-bot"
+	say "$(T "From the owfeed repository:" "Из репозитория owfeed:") $(echo $names)"
+	pm_lock || fail "$(T "another package installation is running" "уже выполняется другая установка пакетов")"
+	out=$("$FEED" install $names); rc=$?
+	printf '%s\n' "$out" | sed 's/^/    /'
+	pm_unlock
+	[ "$rc" -eq 0 ] || fail "$(T "the installation failed (code $rc)" "установка не прошла (код $rc)")"
+	say "$(T "Done: MedveModem $latest. LuCI refreshes the page in a moment." "Готово: MedveModem $latest. LuCI обновит страницу через несколько секунд.")"
+	( sleep 2; /etc/init.d/rpcd restart >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
+	finish done "$latest"
+}
+
 run() {
 	trap 'pm_unlock' EXIT
 	local c latest tag url sums f got want pkgs family out rc
@@ -354,6 +456,7 @@ run() {
 	read -r _ _ _ latest tag url sums _ < "$CHECK"	# no field is globbed (the r36 audit)
 	[ -s "$RUN/fetch.log" ] && sed 's/^/    /' "$RUN/fetch.log"
 	needs_update "$latest" || { say "$(T "All installed MedveModem packages are current: $latest" "Все установленные пакеты MedveModem актуальны: $latest")"; finish done "current"; }
+	[ "$tag" != feed ] || run_feed "$latest"
 	say "$(T "Downloading $latest ($tag)" "Загрузка $latest ($tag)")"
 	archive "$url" "$sums"
 	# Update only the stale family. The engine and its LuCI stay paired;
@@ -385,7 +488,7 @@ run() {
 	printf '%s\n' "$out" | sed 's/^/    /'
 	pm_unlock
 	[ "$rc" -eq 0 ] || fail "$(T "the installation failed (code $rc)" "установка не прошла (код $rc)")"
-	say "$(T "Done: MedveModem $latest. LuCI reloads its pages in a moment." "Готово: MedveModem $latest. LuCI перезагрузит страницы через несколько секунд.")"
+	say "$(T "Done: MedveModem $latest. LuCI refreshes the page in a moment." "Готово: MedveModem $latest. LuCI обновит страницу через несколько секунд.")"
 	# rpcd reads the new ACL and LuCI's menu: after the log is written, the page asks again
 	( sleep 2; /etc/init.d/rpcd restart >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
 	finish done "$latest"

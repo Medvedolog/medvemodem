@@ -16,7 +16,7 @@ function reloadUci() {
 }
 /* the administrator before the start: the bot does not start without one (the owner, 2026-10-26: the ID in the list is
  * enough, no confirmation by a message) */
-var STEPS = [['token', _('Bot token')], ['route', _('Telegram connection')], ['admin', _('Administrator')], ['run', _('Startup')]];
+var STEPS = [['token', _('Bot token')], ['route', _('Telegram connection')], ['admin', _('Administrator')], ['run', _('Startup', 'setup step')]];
 
 return view.extend({
 	load: function() {
@@ -189,7 +189,7 @@ return view.extend({
 	/* step 4: the bot switched on and started; only its own service, the modems untouched */
 	step4: function() {
 		var self = this, bot = this.st.bot, said = indicator(), enabled = bc.bool(bc.uciGet('main', 'enabled'));
-		said.set(bot.running ? 'ok' : 'off', bot.running ? _('the bot works') + (bot.username ? ' · @' + bot.username : '') : enabled ? _('enabled, not running') : _('disabled'));
+		said.set(bot.running ? 'ok' : 'off', bot.running ? _('the bot works') + (bot.username ? ' · @' + bot.username : '') : enabled ? _('enabled, not running') : _('disabled', 'bot state'));
 		var start = this.button(enabled ? _('Restart bot') : _('Enable and start bot'), 'cbi-button-positive', function() {
 			start.disabled = true;
 			said.set('wait', _('starting…'));

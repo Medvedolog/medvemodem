@@ -64,6 +64,10 @@
           "type": "string",
           "minLength": 1
         },
+        "mm_revision_contains": {
+          "type": "string",
+          "minLength": 1
+        },
         "mm_model_contains": {
           "oneOf": [
             {
@@ -437,6 +441,10 @@
           "type": "boolean"
         },
         "soft_reset": {
+          "type": "boolean"
+        },
+        "at_reset": {
+          "description": "false: the modem's own reset (AT+CFUN=1,1, mmcli --reset) is no cure for it, never run by symptom (a hung control channel resets any other modem whose AT answers).",
           "type": "boolean"
         },
         "driver_rebind": {

@@ -35,6 +35,12 @@
 static json_object *since;		/* key (device_id, or "network.<iface>" for a section no ledger knows) -> wall s */
 static struct uloop_timeout orphan_timer;
 static bool since_dirty;
+/* the operator's «Удалить» while another change was applied: done when it ends (a tester, 2026-12-08: removed during
+ * a connect, «busy», the row stayed and the gone modem's interface kept taking the modem now in its port) */
+#define ORPHAN_QUEUE_RETRY_MS 5000
+#define ORPHAN_QUEUE_GIVEUP_MS 900000	/* fifteen minutes of «busy»: given up, said */
+static json_object *queued;		/* interface -> monotonic ms of the press */
+static struct uloop_timeout queue_timer;
 
 static void since_path(char *buf, size_t size)
 {
@@ -306,6 +312,52 @@ const struct blobmsg_policy orphan_remove_policy[1] = {
 	{ .name = "interface", .type = BLOBMSG_TYPE_STRING },
 };
 
+static bool is_busy(json_object *r)
+{
+	return r && !strcmp(status_str(r), "busy");
+}
+
+/* one press waiting: removed when nothing else is applied; gone from the list (its modem back, removed another way):
+ * dropped from the queue */
+static void queue_fired(struct uloop_timeout *t)
+{
+	json_object *list, *done = json_object_new_array();
+	long long now = now_mono_ms();
+
+	if (!queued || !json_object_object_length(queued)) {
+		json_object_put(done);
+		return;
+	}
+	list = orphans_list(false);
+	json_object_object_foreach(queued, iface, at) {
+		json_object *r = NULL;
+		bool listed = false;
+
+		for (size_t i = 0; i < json_object_array_length(list) && !listed; i++) {
+			json_object *o = json_object_array_get_idx(list, i);
+
+			if (strcmp(jstr(o, "interface"), iface))
+				continue;
+			listed = true;
+			r = drop_one(jstr(o, "device_id"), iface, true, "removed by the operator, after the change in progress");
+		}
+		if (!listed || !is_busy(r)) {
+			json_object_array_add(done, json_object_new_string(iface));
+		} else if (now - json_object_get_int64(at) > ORPHAN_QUEUE_GIVEUP_MS) {
+			ULOG_WARN("interface %s without its modem: still busy after %d min, the operator's removal given up\n",
+				  iface, ORPHAN_QUEUE_GIVEUP_MS / 60000);
+			json_object_array_add(done, json_object_new_string(iface));
+		}
+		json_object_put(r);
+	}
+	json_object_put(list);
+	for (size_t i = 0; i < json_object_array_length(done); i++)
+		json_object_object_del(queued, json_object_get_string(json_object_array_get_idx(done, i)));
+	json_object_put(done);
+	if (json_object_object_length(queued))
+		uloop_timeout_set(t, uplink_override_ms ? 500 : ORPHAN_QUEUE_RETRY_MS);
+}
+
 int m_orphan_remove(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 		    const char *method, struct blob_attr *msg)
 {
@@ -330,6 +382,18 @@ int m_orphan_remove(struct ubus_context *ctx, struct ubus_object *obj, struct ub
 	json_object_put(list);
 	if (!r)
 		return UBUS_STATUS_NOT_FOUND;
+	/* busy: taken down now, so it stops holding the modem in its port, and removed when the change in progress ends */
+	if (is_busy(r)) {
+		if (!queued)
+			queued = json_object_new_object();
+		if (!json_object_object_get(queued, want))
+			json_object_object_add(queued, want, json_object_new_int64(now_mono_ms()));
+		netifd_do(want, "down");
+		ULOG_INFO("interface %s without its modem: taken down, removed after the change in progress\n", want);
+		json_object_object_add(r, "status", json_object_new_string("queued"));
+		queue_timer.cb = queue_fired;
+		uloop_timeout_set(&queue_timer, uplink_override_ms ? 500 : ORPHAN_QUEUE_RETRY_MS);
+	}
 	rc = reply_json(ctx, req, NULL, r);
 	json_object_put(r);
 	return rc;
@@ -352,6 +416,9 @@ void orphans_start(void)
 void orphans_stop(void)
 {
 	uloop_timeout_cancel(&orphan_timer);
+	uloop_timeout_cancel(&queue_timer);
+	json_object_put(queued);
+	queued = NULL;
 	since_save();
 	json_object_put(since);
 	since = NULL;

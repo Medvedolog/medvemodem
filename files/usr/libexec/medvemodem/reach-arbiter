@@ -1,0 +1,62 @@
+#!/bin/sh
+# Is «the whole internet» through one link the internet, or something that answers in its place:
+#   reach-arbiter <dev>
+# The engine's plain reach check (a TCP connect and a TLS hello) passes when anything takes the connection: an
+# operator's proxy on a blocked or unpaid SIM, or a modem in router mode with no network answering for itself (a
+# tester's MTS SIM, 2026-12-08: the link was taken for the whole internet beside a whitelisted MegaFon). Two kinds of
+# evidence, all asked at once through <dev> (curl --interface, whatever the default route), 5 s at most:
+#   tls: HTTPS to 1.1.1.1 and 8.8.8.8, the certificate verified (both carry their address in it, no DNS needed)
+#   http: a captive-portal probe, as phones do: http://cp.cloudflare.com/generate_204 and
+#         http://connectivitycheck.gstatic.com/generate_204 must answer 204 and nothing else
+# One line per probe:  <kind> <target> <curl exit> <http code> <remote ip|-> <redirect host|->
+# The engine judges them (src/arbiter.c). Exit: 0 done; 2 bad device; 3 no curl.
+
+case "$0" in
+/usr/libexec/medvemodem/*)
+	for _v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
+		case "$_v" in PATH|HOME|PWD|SHLVL) ;; *) unset "$_v" 2>/dev/null ;; esac
+	done
+	unset _v
+	export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root ;;
+esac
+
+dev=$1
+case "$dev" in ''|*[!A-Za-z0-9._@-]*) echo 'error bad-device'; exit 2 ;; esac
+command -v curl >/dev/null 2>&1 || { echo 'error no-curl'; exit 3; }
+
+TLS=${MEDVEMODEM_ARBITER_TLS:-https://1.1.1.1/ https://8.8.8.8/}
+HTTP=${MEDVEMODEM_ARBITER_HTTP:-http://cp.cloudflare.com/generate_204 http://connectivitycheck.gstatic.com/generate_204}
+CA=${MEDVEMODEM_ARBITER_CA:-}
+
+trap 'kill $(jobs -p) 2>/dev/null; exit 1' INT TERM HUP
+
+probe() {
+	kind=$1 url=$2
+	# the device in curl's strict form (if!), no proxy from the environment, no redirect followed
+	w=$(curl -s -o /dev/null --noproxy '*' --interface "if!$dev" --connect-timeout 3 --max-time 5 \
+		${CA:+--cacert "$CA"} -A 'Mozilla/5.0 (X11; Linux x86_64) MedveModem-arbiter' \
+		-w '%{http_code} %{remote_ip} %{redirect_url}' "$url" 2>/dev/null)
+	rc=$?
+	# split without pathname expansion: the redirect is the portal's Location, and a * in it is no file list (r48 audit)
+	set -f
+	set -- $w
+	set +f
+	code=${1:-000} ip=${2:--} loc=${3:-}
+	host=-
+	case "$loc" in
+	*://*)
+		host=${loc#*://}; host=${host%%[/?#]*}; host=${host##*@}
+		case "$host" in
+		\[*\]*) host=${host%%]*}; host=${host#[} ;;	# [v6]:port
+		*) host=${host%%:*} ;;
+		esac
+		case "$host" in ''|*[!A-Za-z0-9.:-]*) host=- ;; esac ;;
+	esac
+	target=${url#*://}; target=${target%%/*}
+	echo "$kind $target $rc $code $ip $host"
+}
+
+for u in $TLS; do probe tls "$u" & done
+for u in $HTTP; do probe http "$u" & done
+wait
+exit 0

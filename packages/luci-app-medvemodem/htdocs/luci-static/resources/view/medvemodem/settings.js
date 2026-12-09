@@ -13,6 +13,7 @@ var QMODEM = '/usr/libexec/medvemodem/qmodem-install';
 var PKG = '/usr/libexec/medvemodem/pkg-install';
 /* MedveModem's own update from its GitHub releases (the owner, 2026-11-14) */
 var SELFUP = '/usr/libexec/medvemodem/self-update';
+var FEED = '/usr/libexec/medvemodem/feed';
 var SERVICE = '/usr/libexec/medvemodem/service';
 var FORWARD = '/usr/libexec/medvemodem/sms-forward';
 /* the other modem services the switch may stop too */
@@ -63,6 +64,7 @@ function pkgState(c) {
 }
 var CLI = '/usr/sbin/medvemodem', NETCHECK = '/usr/libexec/medvemodem/netcheck';
 var getDevices = rpc.declare({ object: 'medvemodem', method: 'devices', params: ['absent'], reject: true });
+var forgetModem = rpc.declare({ object: 'medvemodem', method: 'forget', params: ['id', 'confirm'], reject: true });
 var setPriority = rpc.declare({ object: 'medvemodem', method: 'priority', params: ['order'], reject: true });
 var getUplink = rpc.declare({ object: 'medvemodem', method: 'uplink', reject: true });
 var getEvents = rpc.declare({ object: 'medvemodem', method: 'events', params: ['id', 'limit'], reject: true });
@@ -153,7 +155,7 @@ function parse(r) { try { return JSON.parse((r && r.stdout) || '{}'); } catch (e
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r38';
+var VIEW_VERSION = '0.16.0-alpha1-r50';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -182,7 +184,8 @@ return view.extend({
 			getDevices(true).then(function(r) { return r && Array.isArray(r.devices) ? r.devices.filter(Boolean) : []; }, function() { return []; }),
 			uciGet('medvemodem', 'core').then(function(r) { return (r && r.values) || {}; }, function() { return {}; }),
 			uciGet('medvemodem', 'modem').then(function(r) { return (r && r.values) || {}; }, function() { return {}; }),
-			getUplink().then(function(r) { return r || {}; }, function() { return {}; })
+			getUplink().then(function(r) { return r || {}; }, function() { return {}; }),
+			uciGet('medvemodem', 'device').then(function(r) { return (r && r.values) || {}; }, function() { return {}; })
 		]);
 	},
 
@@ -198,6 +201,7 @@ return view.extend({
 		this.wired = list((data[4] || {}).wired).filter(function(w) { return w && words(w.interface); });
 		this.services = list((data[4] || {}).services).filter(function(v) { return v && words(v.name); });
 		this.uplinkData = data[4] || {};
+		this.devSecs = data[5] || {};
 		this.message = E('div', { 'class': 'mm-callout is-info mm-message', role: 'status', hidden: true });
 		this.save = E('button', { type: 'button', 'class': 'mm-btn is-primary mm-save', disabled: true, click: mm.busy(function() { return self.store(); }) }, _('Save'));
 		this.undo = E('button', { type: 'button', 'class': 'mm-btn mm-undo', disabled: true, click: mm.busy(function() { return self.reset(); }) }, _('Revert the changes'));
@@ -205,7 +209,7 @@ return view.extend({
 		var c = {};
 		c.service = this.serviceCard(); c.rec = this.recoveryCard(); c.names = this.namesCard();
 		c.priority = this.priorityCard(); c.fo = this.failoverCard(); c.wl = this.wlCard(); c.reach = this.reachNode = this.reachCard(); c.svc = this.servicesCard();
-		c.orphans = this.orphansCard(); c.check = this.movedNote(_('Channel check')); c.radio = this.radioCard(); c.forward = this.forwardCard(); c.alerts = this.alertsCard(); c.archive = this.archiveCard(); c.bot = this.botCard();
+		c.orphans = this.orphansCard(); c.saved = this.savedCard(); c.check = this.movedNote(_('Channel check')); c.radio = this.radioCard(); c.forward = this.forwardCard(); c.alerts = this.alertsCard(); c.archive = this.archiveCard(); c.bot = this.botCard();
 		c.apn = this.apnNode = this.apnCard(); c.qm = this.qmodemCard(); c.up = this.updateCard(); c.pkgs = this.pkgsCard(); c.mmr = this.mmrCard();
 		if (this.wlPage) return this.renderWl(c);
 		/* moved to «Белые списки»: a pointer in their place */
@@ -224,7 +228,7 @@ return view.extend({
 			/* one card a row: the reachability card lost the whitelist addresses to their own page, and side by side it left
 			   the backup channel and its scripts squeezed into half the width (the owner, 2026-11-20: «скукожился») */
 			['net', _('Internet and backup'), [c.priority, c.fo, c.reach, c.wl, c.svc, this.chansPref()]],
-			['rec', _('Modems'), [c.rec, c.radio, c.names, c.orphans]],
+			['rec', _('Modems'), [c.rec, c.radio, c.names, c.saved, c.orphans]],
 			['notify', _('Notifications'), [c.alerts, c.forward, c.archive, c.bot]],
 			/* the emergency ModemManager restart and browser presentation preference belong at the very bottom */
 			['diag', _('Diagnostics and components'), [c.check, c.up, E('div', { 'class': 'mm-grid2' }, [c.apn, c.qm]), c.pkgs, c.mmr, this.ownerBadgePref()]]
@@ -255,12 +259,15 @@ return view.extend({
 	renderWl: function(c) {
 		var self = this;
 		this.tabs = {};
+		/* two readings kept apart on top (the external UX review of r43): what the channels show and what MedveModem does */
+		this.wlHead = E('p', { 'class': 'mm-wl-head', role: 'status', hidden: true });
 		this.root = E('div', { 'class': 'mm-root mm-settings mm-whitelist' }, [
 			E('link', { rel: 'stylesheet', href: L.resource('medvemodem/dashboard.css') + '?v=' + CSS_VERSION }),
 			this.head = pageHead(_('Whitelists'), E('p', {}, _('When the operator lets only its list of sites through: what each channel has now, which services open, and what MedveModem does then')),
 				function() { self.applyLevel(); }, 'settings'),
-			this.wlNowCard(), this.wlCheckCard(), this.wlEmuCard(), this.wlHistoryCard(), this.wlAlertsCard(),
-			this.wlAdvanced([this.wlProxyCard(), c.wl, this.sec('set-wl-reach', _('How a whitelist is told'), this.reachWl), c.svc, this.wlTipsCard()]),
+			/* the mode first (the owner, 2026-12-07: «вынеси режим наверх»): the page's main control, not a tool */
+			this.wlHead, this.wlNowCard(), c.wl, this.wlCheckCard(), this.wlEmuCard(), this.wlHistoryCard(), this.wlAlertsCard(),
+			this.wlAdvanced([this.wlProxyCard(), this.sec('set-wl-reach', _('How a whitelist is told'), this.reachWl), c.svc, this.wlTipsCard()]),
 			this.message,
 			this.saveBar = E('div', { 'class': 'mm-actions mm-savebar' }, [this.save, this.undo])]);
 		this.reset();
@@ -434,6 +441,8 @@ return view.extend({
 			values.push({ title: title, operator: op, status: status, main: main(p), checked: r.at,
 				role: main(p) ? _('primary') : _('backup') });
 		});
+		this.wlChan = { checked: checked, limited: values.filter(function(v) { return v.status[1] === 'warn'; }).map(function(v) { return v.title; }) };
+		this.wlHeadFill();
 		var total = E('strong', {}, String(checked) + ' / ' + paths.length);
 		var limitedCount = E('strong', {}, String(restricted));
 		var counter = E('div', { 'class': 'mm-wl-summary' }, [
@@ -812,7 +821,8 @@ return view.extend({
 			/* who gets it, chosen here too (the owner, 2026-11-27: «продублировать выбор получателя белых списков прямо в
 			 * закладке»): the same address book picks as on «Настройки», saved there by the same button */
 			this.group(_('Recipients')), a.book,
-			E('p', { 'class': 'mm-faint' }, _('The numbers come from the address book, one for all modems: add them on any modem\'s SMS tab.')),
+			E('div', { 'class': 'mm-actions mm-al-cform' }, [a.cName, a.cNumber, a.cAdd]),
+			E('p', { 'class': 'mm-faint' }, _('One address book for all modems: the numbers added here show on every modem\'s SMS tab too.')),
 			E('div', { 'class': 'mm-actions' }, [save, a.test]), a.out, a.state, off,
 			this.group(_('Telegram bot')),
 			E('p', { 'class': 'mm-faint' }, _('Telegram alerts are configured separately on the bot page. Enabling an event does not guarantee delivery if Telegram is unreachable.')),
@@ -905,8 +915,8 @@ return view.extend({
 		function set(key, line) { if (secs[key] && secs[key].mmGist) secs[key].mmGist(line); }
 		set('set-rec', [on(b.auto_connect) ? _('auto-connect') : '', on(b.auto_recovery) ? _('recovery') : '', on(b.host_fixes) ? _('port fixes') : '']
 			.filter(Boolean).join(' · ') || _('all off'));
-		set('set-fo', on(b.failover) ? _('enabled') + (this.selects.failback.value === 'demote' ? ' · ' + _('no return') : '') : _('disabled'));
-		set('set-sms-archive', on(b.sms_keep_all) ? _('all kept in the router') : on(b.sms_archive) ? _('moves to the router') : _('disabled'));
+		set('set-fo', on(b.failover) ? _('enabled', 'setting') + (this.selects.failback.value === 'demote' ? ' · ' + _('no return') : '') : _('disabled', 'setting'));
+		set('set-sms-archive', on(b.sms_keep_all) ? _('all kept in the router') : on(b.sms_archive) ? _('moves to the router') : _('disabled', 'setting'));
 		set('set-radio', [on(b.antennas) ? _('antennas') : '', on(b.cell_info) ? _('cells') : ''].filter(Boolean).join(' · ') || _('nothing on'));
 		var reach = list((this.areas.reach_target || {}).value ? this.areas.reach_target.value.split(/\s+/).filter(Boolean) : []);
 		set('set-reach', reach.length ? _('addresses: %d').format(reach.length) : _('by default'));
@@ -1079,6 +1089,74 @@ return view.extend({
 			N_(ids.length, '%d modem', '%d modems').format(ids.length));
 	},
 
+	/* saved modems that are not plugged in (Alpha 2, forget/replace): what the router keeps of each, and «Забыть» with a
+	   preview of what goes. A modem known by its USB port forgets with it the modems that stood in that port before */
+	savedCard: function() {
+		var self = this, ul = E('ul', { 'class': 'mm-thrs mm-saved' }), say = E('p', { 'class': 'mm-faint mm-saved-say', role: 'status' });
+		var known = {}, here = {};
+		this.devices.forEach(function(d) { if (typeof d.device_id === 'string') (d.present === false ? known : here)[d.device_id] = d; });
+		function keep(id, what) {
+			if (!id || here[id]) return;
+			var k = known[id] = known[id] || { device_id: id };
+			(k.mmKept = k.mmKept || []).indexOf(what) < 0 && k.mmKept.push(what);
+		}
+		Object.keys(this.names || {}).forEach(function(s) { var n = self.names[s]; if (n) keep(n.device_id, words(n.name) ? 'name' : 'settings'); });
+		Object.keys(this.devSecs || {}).forEach(function(s) { var n = self.devSecs[s]; if (n) keep(n.id, 'settings'); });
+		var ids = Object.keys(known);
+		ids.forEach(function(id) {
+			var d = known[id], n = self.nameSection(id), name = n ? words(self.names[n].name) : '';
+			var model = words((d.modemmanager || {}).model) || words(d.model) || words(d.product) || _('USB modem');
+			var iface = words((d.connection || {}).interface);
+			var goes = [];
+			if (name) goes.push(_('the name «%s»').format(name));
+			if (list(d.mmKept).indexOf('settings') >= 0 || (n && !name)) goes.push(_('its settings'));
+			if (iface) goes.push(_('the interface %s').format(iface));
+			if (d.frozen) goes.push(_('the pause'));
+			var port = /^usb-(port|path):/.test(id), w = mm.forgetWords(port);
+			var btn = E('button', { type: 'button', 'class': 'mm-btn mm-saved-forget', click: mm.busy(function() {
+				say.textContent = '';
+				if (!window.confirm(_('Forget «%s»?').format(name || model) + '\n' + (goes.length ? _('Deleted: %s.').format(goes.join(', ')) : _('Only what the router remembers of it is deleted.')) +
+					(port ? '\n' + _('It is known by its USB port: the modems that stood in this port before are forgotten too.') : '') + '\n' + _('Plugged in again, it starts afresh, as if for the first time.')))
+					return Promise.resolve();
+				return forgetModem(id, true).then(function(r) {
+					r = r || {};
+					/* its interface went with it: «Interfaces without a modem» read again (a tester, 2026-12-07: the row stayed, and
+					 * «Удалить» on it answered «RPC … ubus code 4: Ресурс не найден») */
+					if (r.result === 'done') { say.textContent = w.done; li.remove(); self.forgotten(id); card.mmGist(N_(ul.children.length, '%d modem', '%d modems').format(ul.children.length)); if (self.orphansFill) self.orphansFill(); }
+					else say.textContent = r.result === 'partial' ? _('The modem is not forgotten completely: the interface and the pause are removed, the name and settings are not (%s). Press again.').format(r.settings_error || '') :
+						_('Not forgotten: %s').format(words(r.reason) || r.result || '');
+					card.hidden = !ul.children.length && !say.textContent;
+				}, function(e) { say.textContent = _('Not forgotten: %s').format(e.message); });
+			}) }, _('Forget'));
+			var li = E('li', { 'class': 'mm-contact' }, [E('div', { 'class': 'mm-row mm-saved-row' }, [
+				E('span', { style: 'flex: 1 1 16em; min-width: 0' }, [E('b', {}, name || model), ' ', E('span', { 'class': 'mm-faint mm-mono' }, id),
+					goes.length ? E('span', { 'class': 'mm-faint' }, ' · ' + _('kept: %s').format(goes.join(', '))) : '']), btn])]);
+			ul.appendChild(li);
+		});
+		var card = this.sec('set-saved', _('Saved modems not plugged in'), [ul, say,
+			E('p', { 'class': 'mm-faint' }, _('A modem you will not plug in again, or one replaced by another: forget it, and its name and settings do not pass to the next one.'))],
+			N_(ids.length, '%d modem', '%d modems').format(ids.length), true);
+		card.hidden = !ids.length;
+		return card;
+	},
+
+	/* a modem forgotten on this page: its name's section is gone from UCI, so «Modem names» drops its row and the page's
+	 * «Save» no longer touches that section; what was unsaved elsewhere stays unsaved (audit r39) */
+	forgotten: function(id) {
+		var self = this, input = (this.nameInputs || {})[id], was;
+		Object.keys(this.names || {}).forEach(function(s) { if (self.names[s] && self.names[s].device_id === id) delete self.names[s]; });
+		Object.keys(this.devSecs || {}).forEach(function(s) { if (self.devSecs[s] && self.devSecs[s].id === id) delete self.devSecs[s]; });
+		if (input) {
+			var row = input.closest('li'), names = row && row.parentNode;
+			if (row) row.remove();
+			delete this.nameInputs[id];
+			var sec = names && names.closest('section.mm-block'), n = Object.keys(this.nameInputs).length;
+			if (sec && sec.mmGist) sec.mmGist(N_(n, '%d modem', '%d modems').format(n));
+		}
+		try { was = JSON.parse(this.saved); delete was.names[id]; this.saved = JSON.stringify(was); } catch (e) {}
+		this.dirty();
+	},
+
 	/* interfaces whose modem is gone (the owner, 2026-11-20: «mm плодятся уже аж до mm10» — «Список с кнопками сразу,
 	   автоматическая уборка через 10 дней»): shown only while there is one */
 	orphansCard: function() {
@@ -1101,10 +1179,16 @@ return view.extend({
 					var btn = E('button', { type: 'button', 'class': 'mm-btn mm-orphan-rm', click: mm.busy(function() {
 						say.textContent = '';
 						return orphanRemove(o.interface).then(function(x) {
-							if (x && x.status === 'busy') say.textContent = _('Another change is being applied: try again in a moment.');
+							if (x && x.status === 'queued') say.textContent = _('The interface is taken down and will be removed once the change in progress ends.');
+							else if (x && x.status === 'busy') say.textContent = _('Another change is being applied: try again in a moment.');
 							else if (x && x.status !== 'committed' && x.status !== 'unchanged') say.textContent = _('Not removed: %s').format(words(x.reason || x.error) || x.status);
 							return fill();
-						}, function(e) { say.textContent = _('Not removed: %s').format(e.message); });
+						}, function(e) {
+							/* not in the engine's list any more (removed another way, its modem forgotten): the list read again */
+							say.textContent = /ubus code 4\b/.test(String(e && e.message)) ? _('This interface is gone already: the list is refreshed.')
+								: _('Not removed: %s').format(e.message);
+							return fill();
+						});
 					}) }, _('Delete'));
 					/* a row, the button its own width (the owner, 2026-11-30: «что за красота» — a column stretched it across the card) */
 					ul.appendChild(E('li', { 'class': 'mm-contact' }, [E('div', { 'class': 'mm-row mm-orphan' }, [
@@ -1117,6 +1201,7 @@ return view.extend({
 			}, function() { card.hidden = true; });
 		}
 		fill();
+		this.orphansFill = fill;
 		return card;
 	},
 
@@ -1260,6 +1345,11 @@ return view.extend({
 			return E('label', { 'class': 'mm-field', 'for': 'mm-al-' + id }, [E('span', { 'class': 'mm-dim' }, label), i]);
 		}
 		a.book = E('ul', { 'class': 'mm-thrs mm-al-book' });
+		/* the recipients added right here, into the same address book the SMS tab keeps (the owner, 2026-12-09: «тут бы
+		 * редактор адресатов») */
+		a.cName = E('input', { type: 'text', 'class': 'mm-input', id: 'mm-al-cname', placeholder: _('Name'), maxlength: '40', autocomplete: 'off', 'aria-label': _('Name') });
+		a.cNumber = E('input', { type: 'tel', 'class': 'mm-input mm-mono', id: 'mm-al-cnumber', placeholder: '+7…', maxlength: '21', autocomplete: 'off', 'aria-label': _('Number') });
+		a.cAdd = E('button', { type: 'button', 'class': 'mm-btn mm-al-cadd', click: mm.busy(function() { return self.alertsContactAdd(); }) }, _('Add'));
 		a.modem = E('select', { 'class': 'mm-select', id: 'mm-al-modem' });
 		a.rate = E('input', { type: 'number', 'class': 'mm-input mm-num', id: 'mm-al-rate', min: '1', max: '60', step: '1' });
 		a.out = E('p', { 'class': 'mm-faint mm-al-out', role: 'status' });
@@ -1269,7 +1359,8 @@ return view.extend({
 		var card = this.sec('set-alerts', _('SMS alerts'), [
 			box('on', _('Send SMS alerts')),
 			this.group(_('Recipients')), a.book,
-			E('p', { 'class': 'mm-faint' }, _('The numbers come from the address book, one for all modems: add them on any modem\'s SMS tab.')),
+			E('div', { 'class': 'mm-actions mm-al-cform' }, [a.cName, a.cNumber, a.cAdd]),
+			E('p', { 'class': 'mm-faint' }, _('One address book for all modems: the numbers added here show on every modem\'s SMS tab too.')),
 			this.group(_('Events')),
 			(a.wlRows = [box('whitelist', _('Only the operator\'s whitelist answers')), minutes('whitelist_min', _('Whitelist for, min'))])[0], a.wlRows[1],
 			box('down', _('No internet through any channel')), minutes('down_min', _('No internet for, min')),
@@ -1287,6 +1378,28 @@ return view.extend({
 		return card;
 	},
 
+	alertsContactAdd: function() {
+		var self = this, a = this.al, name = String(a.cName.value || '').trim(), number = String(a.cNumber.value || '').replace(/[\s()\-]/g, '');
+		if (!name || /[\x00-\x1f]/.test(name)) { text(a.out, _('Name: without control characters.')); return Promise.resolve(); }
+		if (!/^\+?\d{3,20}$/.test(number)) { text(a.out, _('Number: digits and “+” at the start, for example +79161234567.')); return Promise.resolve(); }
+		/* the limit and the duplicate by the book as it is now: another tab may have written since */
+		return uciGet('medvemodem', 'contact').then(function(r) {
+			var book = (r && r.values) || {}, keys = Object.keys(book);
+			if (keys.length >= 20) { text(a.out, _('The book holds up to %d numbers.').format(20)); return; }
+			if (keys.some(function(k) { return words(book[k].number) === number; })) { text(a.out, _('This number is already in the book.')); return; }
+			return uciAdd('medvemodem', 'contact', null, { name: name.slice(0, 40), number: number }).then(function() { return uciCommit('medvemodem'); })
+				.then(function() { a.cName.value = ''; a.cNumber.value = ''; text(a.out, ''); return self.alertsLoad(); });
+		}).catch(function(e) { text(a.out, _('Saving error: %s').format(failText(e))); });
+	},
+
+	alertsContactDelete: function(section) {
+		var self = this, a = this.al;
+		if (!window.confirm(_('Delete the contact?'))) return Promise.resolve();
+		return uciDelete('medvemodem', section).then(function() { return uciCommit('medvemodem'); })
+			.then(function() { if (a.picks) delete a.picks[section]; return self.alertsLoad(); })
+			.catch(function(e) { text(a.out, _('Deleting error: %s').format(failText(e))); });
+	},
+
 	alertsLoad: function() {
 		var self = this, a = this.al;
 		return Promise.all([uciGet('medvemodem', 'alerts'), uciGet('medvemodem', 'contact'), getAlerts().catch(function() { return {}; })]).then(function(rr) {
@@ -1300,6 +1413,10 @@ return view.extend({
 			a.switch_min.value = v.switch_min || '2';
 			a.clear_min.value = v.clear_min || '3';
 			a.rate.value = v.max_per_hour || '6';
+			/* a reload after adding or deleting a number keeps the ticks not saved yet */
+			var kept = a.picks ? Object.keys(a.picks).filter(function(k) { return a.picks[k].checked; }) : null;
+			if (kept) chosen = kept;
+			a.bookAll = book;
 			a.picks = {};
 			var names = Object.keys(book).filter(function(k) { return /^\+?\d{3,20}$/.test(words(book[k].number)); });
 			a.book.replaceChildren.apply(a.book, names.length ? names.map(function(k) {
@@ -1307,7 +1424,9 @@ return view.extend({
 				c.checked = chosen.indexOf(k) >= 0;
 				a.picks[k] = c;
 				return E('li', { 'class': 'mm-contact' }, [E('label', { 'class': 'mm-check', 'for': 'mm-al-c-' + k }, [c, ' ',
-					E('b', {}, words(book[k].name) || '—'), ' ', E('span', { 'class': 'mm-mono mm-faint' }, words(book[k].number))])]);
+					E('b', {}, words(book[k].name) || '—'), ' ', E('span', { 'class': 'mm-mono mm-faint' }, words(book[k].number))]),
+					E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-al-cdel', title: _('Delete'), 'aria-label': _('Delete'),
+						click: mm.busy(function() { return self.alertsContactDelete(k); }) }, '×')]);
 			}) : [E('li', { 'class': 'mm-faint' }, _('The address book is empty.'))]);
 			var opts = [E('option', { value: '' }, _('Any modem that can'))];
 			self.devices.forEach(function(d) {
@@ -1518,8 +1637,35 @@ return view.extend({
 		w.live = E('p', { 'class': 'mm-faint mm-wl-live', hidden: true });
 		w.srcNote = E('p', { 'class': 'mm-faint mm-wl-src', hidden: true });
 		w.found = E('p', { 'class': 'mm-faint mm-wl-found' }, _('Looking for podkop and forkop…'));
-		w.mgr = E('select', { 'class': 'mm-input', id: 'mm-wl-mgr', change: function() { self.wlSections(); } });
-		w.sec = E('select', { 'class': 'mm-input', id: 'mm-wl-sec', change: function() { w.list.replaceChildren(); w.boxes = []; w.live.hidden = w.srcNote.hidden = true; } });
+		w.mgr = E('select', { 'class': 'mm-input', id: 'mm-wl-mgr', change: function() { self.wlSections(); self.wlGuard(); } });
+		w.sec = E('select', { 'class': 'mm-input', id: 'mm-wl-sec', change: function() { w.list.replaceChildren(); w.boxes = []; w.live.hidden = w.srcNote.hidden = true; self.wlGuard(); } });
+		/* the section the manager sends past the tunnel (forkop's Bypass, podkop's rule of «direct» rows): the LAN goes in
+		 * whole only behind it (the owner, 2026-12-06: «не пускать КиноПоиск, Яндекс, Госуслуги, MAX … через прокси») */
+		w.direct = E('select', { 'class': 'mm-input', id: 'mm-wl-direct', change: function() { self.wlGuard(); } });
+		w.guardText = E('span');
+		/* «Переместить секцию выше» (the owner, 2026-12-07, after a tester's word): the direct section moved above in the
+		 * manager's own settings, for good, behind a confirmation; the manager reloads once */
+		w.raise = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-wl-raise', hidden: '', click: mm.busy(function() {
+			var mgr = w.mgr.value, sec = w.sec.value, d = w.direct.value;
+			if (!window.confirm(mgr === 'podkop' ?
+				_('Put the «direct» rule above the rules with servers in podkop\'s settings? The new order is kept, podkop restarts its routing: connections through it break for a few seconds. The previous order can be put back in its settings.') :
+				_('Put the «direct» section above the tunnel\'s section in %s\'s settings? The new order is kept, %s restarts its routing: connections through it break for a few seconds. The previous order can be put back in its settings.').format(mgr, mgr)))
+				return Promise.resolve();
+			return fs.exec(WLMODE, ['raise', mgr, sec, d]).then(function(r) {
+				var j = parse(r);
+				if (!j.ok) text(w.guardText, _('Not moved: %s.').format(j.error || _('no answer')));
+				else return self.wlGuard();
+			}, function(e) { text(w.guardText, _('Not moved: %s.').format(failText(e))); });
+		}) }, _('Put «direct» above the tunnel'));
+		/* what the button does and what else there is (the owner, 2026-12-08): by hand in the manager, or the whole LAN
+		 * with no «direct» section at all */
+		w.raiseNote = E('div', { 'class': 'mm-faint mm-wl-raise-note' });
+		w.guard = E('div', { 'class': 'mm-callout is-warn mm-wl-guard', hidden: '' }, [E('p', {}, [w.guardText, ' ', w.raise]), w.raiseNote]);
+		/* the sites whose connections must leave past the tunnel (FR-1.0d): with the whole LAN on, one seen in the tunnel
+		 * takes the LAN out of it until the mode turns off; «Проверить» says how each one leaves now */
+		w.probe = E('input', { type: 'text', 'class': 'mm-input mm-mono', id: 'mm-wl-probe', spellcheck: 'false', placeholder: 'gosuslugi.ru ya.ru max.ru' });
+		w.probeSaid = E('p', { 'class': 'mm-faint mm-wl-probe-said', role: 'status' });
+		var probeBtn = E('button', { type: 'button', 'class': 'mm-btn mm-wl-probe-btn', click: mm.busy(function() { return self.wlProbe(); }) }, _('Check'));
 		w.mode = E('select', { 'class': 'mm-input', id: 'mm-wl-mode' }, [
 			E('option', { value: 'pool' }, _('the first that answers, in this order')), E('option', { value: 'one' }, _('only the first ticked'))]);
 		w.pattern = E('input', { type: 'text', 'class': 'mm-input mm-mono', id: 'mm-wl-pattern', placeholder: _('for example WL|whitelist'), spellcheck: 'false',
@@ -1533,12 +1679,14 @@ return view.extend({
 		var save = E('button', { type: 'button', 'class': 'mm-btn is-primary mm-wl-save', click: mm.busy(function() { return self.wlSave(); }) }, _('Save the whitelist mode'));
 		w.onBtn = E('button', { type: 'button', 'class': 'mm-btn mm-wl-on', click: mm.busy(function() { return self.wlAct('on'); }) }, _('Turn on now'));
 		w.offBtn = E('button', { type: 'button', 'class': 'mm-btn mm-wl-off', click: mm.busy(function() { return self.wlAct('off'); }) }, _('Turn off now'));
+		/* the admin's word given back at once (a tester, 2026-12-06): not waiting for the whitelist to end */
+		w.autoBtn = E('button', { type: 'button', 'class': 'mm-btn mm-wl-auto', hidden: '', click: mm.busy(function() { return self.wlAct('auto'); }) }, _('Back to automatic control'));
 		w.form = E('div', { 'class': 'mm-wl-form', hidden: true }, [
 			this.group(_('Switching on')),
 			box('enabled', _('Use the whitelist mode')),
 			box('auto', _('Automatically enable when a carrier whitelist is detected and disable once lifted')),
 			this.group(_('The tunnel\'s servers')),
-			E('label', { 'class': 'mm-field', 'for': 'mm-wl-mgr' }, [E('span', { 'class': 'mm-dim' }, _('Manager')), w.mgr]),
+			E('label', { 'class': 'mm-field', 'for': 'mm-wl-mgr' }, [E('span', { 'class': 'mm-dim' }, _('Routing app')), w.mgr]),
 			E('label', { 'class': 'mm-field', 'for': 'mm-wl-sec' }, [E('span', { 'class': 'mm-dim' }, _('Section')), w.sec]),
 			E('div', { 'class': 'mm-actions' }, [show, hint]),
 			E('label', { 'class': 'mm-field', 'for': 'mm-wl-pattern' }, [E('span', { 'class': 'mm-dim' }, _('Tick the servers whose names match')), w.pattern]),
@@ -1547,10 +1695,18 @@ return view.extend({
 			this.group(_('What goes through the tunnel')),
 			box('lan', _('The whole LAN through the tunnel')),
 			box('router', _('The router itself through the tunnel (apk, opkg, curl)')),
+			E('label', { 'class': 'mm-field', 'for': 'mm-wl-direct' }, [E('span', { 'class': 'mm-dim' }, _('Section «direct»')), w.direct]),
+			w.directHint = E('p', { 'class': 'mm-faint' }),
+			w.guard,
+			box('unguarded', _('Without a «direct» section, route the whole LAN all the same (Russian sites go through the tunnel too)')),
+			E('label', { 'class': 'mm-field', 'for': 'mm-wl-probe' }, [E('span', { 'class': 'mm-dim' }, _('Sites whose connections are checked')), w.probe]),
+			w.probeHint = E('p', { 'class': 'mm-faint' }),
+			E('div', { 'class': 'mm-actions' }, [probeBtn]), w.probeSaid,
 			w.warn = E('p', { 'class': 'mm-callout is-err mm-wl-warn', hidden: true },
 				_('While whitelist mode is active, MedveModem updates fully_routed_ips in this section and reloads the proxy manager; manual edits made during this time may be overwritten. Original settings are restored when disabled.')),
-			E('div', { 'class': 'mm-actions' }, [save, w.onBtn, w.offBtn]), w.out]);
-		[w.lan, w.router].forEach(function(b) { b.addEventListener('change', function() { w.warn.hidden = !(w.lan.checked || w.router.checked); }); });
+			E('div', { 'class': 'mm-actions' }, [save, w.onBtn, w.offBtn, w.autoBtn]), w.out]);
+		[w.lan, w.router].forEach(function(b) { b.addEventListener('change', function() { w.warn.hidden = !(w.lan.checked || w.router.checked); self.wlGuard(); }); });
+		w.unguarded.addEventListener('change', function() { self.wlGuard(); });
 		var node = this.sec('set-wl', _('Whitelist mode'), [
 			E('p', { 'class': 'mm-faint' }, _('Under a carrier whitelist, selects a reachable tunnel server in podkop 0.8 or forkop 2 and optionally routes all traffic through it.')),
 			w.state, w.live, w.found, w.form]);
@@ -1581,6 +1737,9 @@ return view.extend({
 			if (v.manager) w.mgr.value = v.manager;
 			self.wlSections();
 			if (v.section) w.sec.value = v.section;
+			w.direct.value = v.direct || '';
+			w.unguarded.checked = v.unguarded === '1';
+			w.probe.value = list(v.probe).join(' ');
 			w.enabled.checked = v.enabled === '1';
 			w.auto.checked = v.auto !== '0';
 			w.lan.checked = v.lan === '1';
@@ -1591,23 +1750,120 @@ return view.extend({
 			w.chosen = list(v.server);
 			if (w.chosen.length) self.wlList(w.chosen, w.chosen);
 			self.wlState((rr[2] || {}).wlmode || {});
+			self.wlGuard();
 			if (ok.length && w.sec.value) return self.wlServers(true);
 		});
 	},
 
 	wlSections: function() {
+		this.wlNames();
 		var w = this.wl, m = (w.managers || []).filter(function(x) { return x.name === w.mgr.value; })[0] || {};
-		w.sec.replaceChildren.apply(w.sec, list(m.sections).map(function(s) { return E('option', { value: s }, s); }));
+		var names = {}, was = w.direct.value;
+		list(m.sections).forEach(function(s, i) { names[s] = list(m.labels)[i]; });
+		w.direct.replaceChildren.apply(w.direct, [E('option', { value: '' }, _('not chosen'))].concat(list(m.direct).map(function(s) {
+			var l = names[s];
+			return E('option', { value: s }, !l || l === s ? s : /^cfg[0-9a-f]{6}$/.test(s) ? l : l + ' (' + s + ')');
+		})));
+		w.direct.value = list(m.direct).indexOf(was) >= 0 ? was : '';
+		/* the name the manager's own page shows (forkop 2: «Обход», not its cfg id); a named section's id after it */
+		var labels = list(m.labels);
+		w.sec.replaceChildren.apply(w.sec, list(m.sections).map(function(s, i) {
+			var l = labels[i];
+			return E('option', { value: s }, !l || l === s ? s : /^cfg[0-9a-f]{6}$/.test(s) ? l : l + ' (' + s + ')');
+		}));
+	},
+
+	/* what the direct section's check says, in the page's words; '' when it guards */
+	wlGuardWords: function(why, mgr) {
+		var name = mgr || 'podkop/forkop';
+		return {
+			none: _('No «direct» section is chosen: the whole LAN and the router are not routed through the tunnel, so that Russian sites stay off it.'),
+			missing: _('The chosen «direct» section is no longer in %s\'s settings.').format(name),
+			off: _('The «direct» section is switched off in %s\'s settings: switch it on.').format(name),
+			not_direct: _('The chosen section does not send its sites past the tunnel: in forkop it needs the action Bypass, in podkop every server row «direct».'),
+			below: mgr === 'podkop' ? _('The «direct» rule stands below the rules with servers, so the whole LAN and the router are not routed through the tunnel: otherwise the sites of its list would go through it too.') :
+				_('The «direct» section stands below the tunnel\'s section, so the whole LAN and the router are not routed through the tunnel: otherwise the sites of its list would go through it too.')
+		}[why] || '';
+	},
+
+	/* under the button: what it does, by hand instead, or the whole LAN without a «direct» section */
+	wlRaiseNote: function(mgr) {
+		var n = this.wl.raiseNote;
+		if (!mgr) { n.replaceChildren(); return; }
+		n.replaceChildren(
+			E('p', {}, mgr === 'podkop' ?
+				_('The button moves the «direct» rule in podkop\'s settings right above the first rule with servers. The other rules and the site lists stay as they are; podkop restarts its routing, and connections through it break for a few seconds. The new order stays after the mode turns off too: that is safe, the sites of «direct» are meant to go past the tunnel anyway.') :
+				_('The button moves the «direct» section in %s\'s settings right above the tunnel\'s section. The other sections and the site lists stay as they are; %s restarts its routing, and connections through it break for a few seconds. The new order stays after the mode turns off too: that is safe, the sites of «direct» are meant to go past the tunnel anyway.').format(mgr, mgr)),
+			E('p', {}, _('The order can be changed by hand too, in %s\'s settings.').format(mgr)),
+			E('p', {}, _('To route the whole LAN through the tunnel together with the Russian sites, choose «not chosen» in the field «Section „direct“» and tick «Without a „direct“ section, route the whole LAN all the same».')));
+	},
+
+	/* the hints that name the manager: the one chosen, else both */
+	wlNames: function() {
+		var w = this.wl, name = w.mgr.value || 'podkop/forkop';
+		text(w.directHint, _('The section with the sites that must never go through the tunnel (Yandex, Gosuslugi, banks, MAX): in forkop a section with the action Bypass, in podkop a rule whose servers are all «direct». Its list of sites is kept in %s\'s settings. It must stand above the tunnel\'s section, or the whole LAN is not routed through the tunnel.').format(name));
+		text(w.probeHint, _('Names or addresses, separated by spaces. While the whole LAN goes through the tunnel, MedveModem looks at the open connections of %s every 5 minutes: if one of these sites went through the tunnel, the LAN and the router are taken out of it until the mode turns off.').format(name));
+	},
+
+	/* the check run when anything it depends on changes; the LAN and the router unticked: nothing to guard */
+	wlGuard: function() {
+		var self = this, w = this.wl, mgr = w.mgr.value, sec = w.sec.value, d = w.direct.value;
+		if (!(w.lan.checked || w.router.checked) || !mgr || !sec || (!d && w.unguarded.checked)) {
+			w.guard.hidden = true;
+			return Promise.resolve();
+		}
+		var ask = w.guardAsk = [mgr, sec, d].join('|');
+		return fs.exec(WLMODE, ['guard', mgr, sec, d]).then(function(r) {
+			if (w.guardAsk !== ask) return;
+			var why = parse(r).why, t = self.wlGuardWords(why, mgr);
+			text(w.guardText, t);
+			w.raise.hidden = why !== 'below';
+			self.wlRaiseNote(why === 'below' ? mgr : null);
+			w.guard.hidden = !t;
+		}, function() { w.guard.hidden = true; });
+	},
+
+	/* how each site of the saved list leaves now, by the manager's open connections; the saved list, not the field */
+	wlProbe: function() {
+		var w = this.wl, WORD = { direct: _('past the tunnel'), tunnel: _('through the tunnel'), unseen: _('no connection now') };
+		return fs.exec(WLMODE, ['probe', w.mgr.value]).then(function(r) {
+			var j = parse(r), h = j.hosts || {};
+			text(w.probeSaid, j.ok ? Object.keys(h).map(function(k) { return k + ': ' + (WORD[h[k]] || h[k]); }).join('; ') + '.' :
+				_('Not checked: %s.').format(j.error || _('no answer')));
+		}, function(e) { text(w.probeSaid, _('Not checked: %s.').format(failText(e))); });
+	},
+
+	/* «EP06: только сайты из белого списка оператора · режим белых списков выключен» */
+	wlHeadFill: function() {
+		if (!this.wlHead) return;
+		var c = this.wlChan, st = this.wlMode;
+		var chan = !c ? '' : c.limited.length ? _('%s: only the sites of the operator\'s whitelist').format(c.limited.join(', ')) :
+			c.checked ? _('No operator restriction seen') : _('The channels are not checked yet');
+		var mode = !st ? '' : st.on ? _('whitelist mode on') : st.enabled ? _('whitelist mode off') : _('whitelist mode switched off in the settings');
+		text(this.wlHead, [chan, mode].filter(Boolean).join(' · '));
+		this.wlHead.hidden = !chan && !mode;
 	},
 
 	wlState: function(st) {
 		var w = this.wl;
+		this.wlMode = st;
+		this.wlHeadFill();
 		text(w.state, st.on ? _('On since %s: server “%s”%s.').format(st.since ? new Date(st.since * 1000).toLocaleTimeString(mm.LANG) : '—', st.label || st.server || '—',
 			typeof st.delay_ms === 'number' ? ', ' + _('%d ms').format(st.delay_ms) : '') + (st.manual ? ' ' + _('Turned on by hand.') : '') :
-			st.enabled ? _('Off: waits for the operator\'s whitelist.') : '');
+			st.enabled && st.held_off ? _('Off by hand until the current whitelist ends: it does not turn on by itself before that.') :
+			st.enabled ? (st.auto === false ? _('Off: turns on only by hand.') : st.limited ? _('The operator limits: turning on…') : _('Off: waits for the operator\'s whitelist.')) +
+				// why the engine last turned it off (a field report, 2026-12-06: «самопроизвольное отключение»)
+				({ 'the carrier is whole again': ' ' + _('Turned off by itself: the whitelist ended.'),
+				   'asked by the operator': ' ' + _('Turned off by hand.'),
+				   'the mode was switched off in the settings': '' }[st.off_why] || '') : '');
+		if (st.on && st.whole_refused)
+			w.state.appendChild(E('span', { 'class': 'mm-wl-whole' }, ' ' + _('The LAN and the router are not routed whole: %s').format(st.whole_refused === 'leak' ?
+				_('%s went through the tunnel; until the mode turns off, only the sites of the section\'s lists go through it.').format(st.leak || '—') :
+				this.wlGuardWords(st.whole_refused, st.manager))));
 		if (st.error) text(w.out, _('The last attempt failed: %s.').format(st.error));
 		w.offBtn.hidden = !st.on;
 		w.onBtn.hidden = !!st.on || !st.enabled;
+		w.autoBtn.hidden = !st.enabled || st.auto === false || !(st.held_off || (st.on && st.manual));	/* no automation to give it back to at auto=0 */
 	},
 
 	wlList: function(tags, chosen, names) {
@@ -1691,12 +1947,18 @@ return view.extend({
 		var servers = (w.boxes || []).filter(function(x) { return x[0].checked; }).map(function(x) { return x[0].value; });
 		if (!servers.length) servers = w.chosen || [];
 		var values = { enabled: w.enabled.checked ? '1' : '0', auto: w.auto.checked ? '1' : '0', manager: w.mgr.value || '', section: w.sec.value || '',
-			mode: w.mode.value, lan: w.lan.checked ? '1' : '0', router: w.router.checked ? '1' : '0', pattern: w.pattern.value || '' };
+			mode: w.mode.value, lan: w.lan.checked ? '1' : '0', router: w.router.checked ? '1' : '0', pattern: w.pattern.value || '',
+			direct: w.direct.value || '', unguarded: w.unguarded.checked ? '1' : '0' };
+		var probe = (w.probe.value || '').toLowerCase().split(/[\s,]+/).filter(function(h) { return h; });
+		var bad = probe.filter(function(h) { return !/^[a-z0-9.:-]{1,253}$/.test(h); });
+		if (bad.length) { text(w.out, _('Not a site name or address: %s.').format(bad.join(', '))); return Promise.resolve(); }
 		if (values.enabled === '1' && !servers.length) { text(w.out, _('Tick at least one server.')); return Promise.resolve(); }
 		return (w.exists ? uciSet('medvemodem', 'wlmode', values) : uciAdd('medvemodem', 'wlmode', 'wlmode', values)).then(function() {
-			return uciDelete('medvemodem', 'wlmode', ['server']).catch(function() {});
+			return uciDelete('medvemodem', 'wlmode', ['server', 'probe']).catch(function() {});
 		}).then(function() {
 			return servers.length ? uciSet('medvemodem', 'wlmode', { server: servers }) : null;
+		}).then(function() {
+			return probe.length ? uciSet('medvemodem', 'wlmode', { probe: probe }) : null;
 		}).then(function() { return uciCommit('medvemodem'); }).then(function() {
 			w.exists = true;
 			w.chosen = servers;
@@ -1709,7 +1971,7 @@ return view.extend({
 		var self = this, w = this.wl;
 		return wlmodeCall(action).then(function(r) {
 			r = r || {};
-			text(w.out, r.result === 'started' ? (action === 'on' ? _('Enabling…') : _('Turning off: the manager\'s settings are given back…')) :
+			text(w.out, r.result === 'started' ? (action === 'on' ? _('Enabling…') : action === 'auto' ? _('Automatic control is back.') : _('Turning off: the manager\'s settings are given back…')) :
 				r.result === 'busy' ? _('Busy: try again in a minute.') : _('Not done: %s.').format(r.reason || r.result || _('no answer')));
 			if (r.result !== 'started') return;
 			/* the helper tries the servers one by one (3 s each) and the manager reloads: watched until the engine is done
@@ -1720,6 +1982,8 @@ return view.extend({
 					var st = (s || {}).wlmode || {};
 					self.wlState(st);
 					if (st.busy && ++tries < 40) return look();
+					/* «auto» runs no helper: its answer stays, not replaced by «Off: …» (audit r39) */
+					if (action === 'auto' && !st.busy) return self.wlServers(true);
 					text(w.out, st.busy ? _('Still working: the state above refreshes when the page is opened again.') :
 						st.error ? _('Not done: %s.').format(st.error) :
 						st.on ? _('On: server “%s”.').format(st.label || st.server || '—') : _('Off: the manager\'s settings are given back.'));
@@ -1830,9 +2094,27 @@ return view.extend({
 				return self.updateRefresh();
 			});
 		}) }, _('Update'));
+		/* the owfeed community feed (the owner, 2026-12-07: GitHub may be blocked in Russia): subscribed once, the
+		 * packages come by name out of its signed index; the newer of it and GitHub Releases is installed (the owner, 2026-12-08) */
+		u.feed = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-up-feed', click: mm.busy(function() {
+			var on = !!u.subscribed;
+			if (!window.confirm(on ? _('Remove the owfeed repository? Its key and address are removed; installed packages stay, updates come from GitHub again.') :
+				_('Add the owfeed community repository? Its key is installed on the router and the package manager trusts any package signed with it, not only MedveModem: every third-party repository works this way. MedveModem updates then come from owfeed or GitHub Releases, whichever has the newer version; with GitHub unreachable, from owfeed.')))
+				return;
+			u.feed.disabled = true; text(u.out, on ? _('Removing…') : _('Adding…'));
+			return mm.execLong(fs, 'feed', FEED, [on ? 'unsubscribe' : 'subscribe', mm.langArg()], 180000).then(function(r) {
+				var said = r && r.code === 0 ? (on ? _('Repository removed.') : _('Repository added.')) : _('Could not be done: details in the log.');
+				u.log.hidden = false; u.log.open = true; u.pre.textContent = (r && r.stdout) || '';
+				return fs.exec(SELFUP, ['check']).then(parse, function() { return {}; }).then(function(j) {
+					if (j.ok) self.updateDraw(j);
+					text(u.out, said);	/* after the redraw, which says the check's own result */
+				});
+			}).finally(function() { u.feed.disabled = false; });
+		}) }, _('Add the owfeed repository'));
 		var card = this.sec('set-update', _('MedveModem update'), [
-			u.kv, u.news, E('div', { 'class': 'mm-actions' }, [u.btn, u.check]), u.out, u.log,
-			E('p', { 'class': 'mm-faint' }, _('Updates are downloaded from GitHub Releases, or via a local proxy on the router if direct access is blocked (Whitelists → Local proxies). The archive is verified against SHA256SUMS before installation.'))]);
+			u.kv, u.news, E('div', { 'class': 'mm-actions' }, [u.btn, u.check, u.feed]), u.out, u.log,
+			E('p', { 'class': 'mm-faint' }, _('Updates are downloaded from GitHub Releases, or via a local proxy on the router if direct access is blocked (Whitelists → Local proxies). The archive is verified against SHA256SUMS before installation.')),
+			E('p', { 'class': 'mm-faint' }, _('With the owfeed community repository added, the router compares it with GitHub Releases and installs the newer version: from owfeed by package name out of its signed index; with GitHub unreachable, from owfeed alone.'))]);
 		card.id = 'update';
 		this.upGist = card.querySelector('.mm-sec-gist');
 		this.updateRefresh(true);
@@ -1849,7 +2131,11 @@ return view.extend({
 			row(_('Telegram bot'), ins.bot),
 			row(_('LuCI Telegram bot'), ins.luci_bot),
 			row(_('Available'), j.latest ? j.latest + (j.newer ? ' · ' + _('update available') : ' · ' + _('up to date')) : j.error ? _('unknown: %s').format(updateWhy(j.error)) : _('not tested yet')),
-			row(_('Checked'), j.checked_at ? new Date(j.checked_at * 1000).toLocaleString(mm.LANG) : '—')));
+			row(_('Checked'), j.checked_at ? new Date(j.checked_at * 1000).toLocaleString(mm.LANG) : '—'),
+			row(_('Update source'), j.source === 'feed' ? _('owfeed repository') : j.feed ? _('GitHub Releases (the repository has no MedveModem yet)') : _('GitHub Releases'))));
+		u.subscribed = !!j.feed;
+		text(u.feed, j.feed ? _('Remove the repository') : _('Add the owfeed repository'));
+		u.feed.disabled = running;
 		/* what is new since the installed version: the release's short highlights, by version (the owner, 2026-11-14) */
 		var news = list(j.highlights).filter(function(h) { return h && h.t; }), by = [], cur = null;
 		news.forEach(function(h) { if (!cur || cur.v !== h.v) by.push(cur = { v: h.v, t: [] }); cur.t.push(h.t); });

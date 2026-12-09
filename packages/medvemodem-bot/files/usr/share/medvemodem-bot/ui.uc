@@ -15,7 +15,7 @@ const BUTTONS = [['Status', 'Статус', '/status'], ['Modems', 'Модемы
 const COMMANDS = [['menu', 'Summary & controls', 'Сводка и кнопки'], ['status', 'Router & modem status', 'Состояние роутера и модемов'],
                   ['modems', 'Modem list', 'Список модемов'], ['channels', 'Internet uplinks', 'Каналы доступа в интернет'],
                   ['sms', 'Incoming SMS', 'Входящие SMS'], ['send', 'Send an SMS', 'Отправить SMS'], ['ussd', 'A USSD request', 'USSD-запрос'],
-                  ['network', 'IPs & diagnostics', 'Адреса и проверки'],
+                  ['network', 'IPs & diagnostics', 'Адреса и проверки'], ['whitelists', 'Carrier whitelists', 'Белые списки'],
                   ['quota', 'Data caps', 'Лимиты трафика'], ['events', 'Latest events', 'Последние события'],
                   ['log', 'Download modem log', 'Скачать журнал модемов'],
                   ['logall', 'Download full router log', 'Скачать полный журнал роутера'], ['settings', 'Notifications and proxies', 'Уведомления и прокси'],
@@ -90,7 +90,7 @@ function parseCallback(data) {
     // the blocking test over every modem: wb asks first (what it does), wby runs it
     if (data == 'wb') return {kind:'net_blocks_ask'};
     if (data == 'wby') return {kind:'net_blocks'};
-    if (data == 'wwo' || data == 'wwf') return {kind:'net_wl', action:data == 'wwo' ? 'on' : 'off'};
+    if (data == 'wwo' || data == 'wwf' || data == 'wwa') return {kind:'net_wl', action:data == 'wwo' ? 'on' : data == 'wwf' ? 'off' : 'auto'};
     m = match(data, /^ws:([a-f0-9]{16}|main|d:[A-Za-z0-9._@-]{1,15})$/);
     if (m) return {kind:'net_svc', link:m[1]};
     // sending an SMS (smssend.uc): ss start, sm:<key> the modem, sc:<i> a contact, sy:<nonce> send, sx cancel,
@@ -145,7 +145,7 @@ function I(v) { return '⟦i⟧' + esc(v) + '⟦/i⟧'; }
 
 // a modem's button key: its opaque key, cut (the device_id never leaves the router)
 function shortKey(d) {
-    return substr(substr(d.key, 8), 0, 16);
+    return substr(substr(d?.key || '', 8), 0, 16);
 }
 
 function plural(n, one, few, many) {
@@ -588,10 +588,9 @@ function journalKeys() {
     return k;
 }
 // the channels page: the failover exclusions live here, not on the top menu (the audit: they need the routing policy)
+// (2026-12-08: the exclusion is a switch on each channel's screen now; the old screen still answers its buttons)
 function uplinkKeys() {
-    let k = back('v:u');
-    push(k.inline_keyboard, [{text:T('🚫 Failover exclusions', '🚫 Исключения автопереключения'), callback_data:'x:0'}]);
-    return k;
+    return back('v:u');
 }
 
 // the SIM in words: «Работа» +79161234567
@@ -689,7 +688,7 @@ function downtimeWords(t) {
 function card(d, ctx) {
     ctx = ctx || {};
     let key = shortKey(d), st = stamp(ctx.now), rows = [];
-    let lines = ['📶 ' + B(d.name) + (d.model && d.model != d.name ? ' (' + esc(d.model) + ')' : '') + (ctx.main ? ' ➡️' : '')];
+    let lines = ['📶 ' + B(d.name) + (d.model && d.model != d.name ? ' (' + esc(d.model) + ')' : '') + (ctx.main ? ' ➡️' : '') + (ctx.pinned ? ' 📌' : '')];
     if (!d.present) push(lines, T('⚫ Modem unplugged from USB', '⚫ Модем отключён от USB'));
     else {
         // last known values are shown grey, not as a current green (audit R07)
@@ -730,11 +729,16 @@ function card(d, ctx) {
     push(lines, ctx.stale ? staleWords(ctx.readAt) : freshWords(ctx.now));
     if (ctx.control && d.present && !ctx.stale) {
         let row = [];
-        if (!ctx.main && !d.frozen) push(row, {text:T('➡️ Set as primary', '➡️ Сделать основным'), callback_data:'a:mn:' + key + ':' + st});
+        if (!ctx.main && !d.frozen && !ctx.pinnedOther) push(row, {text:T('➡️ Set as primary', '➡️ Сделать основным'), callback_data:'a:mn:' + key + ':' + st});
         if (!d.frozen) push(row, d.session.state == 'connected' || d.session.state == 'connecting' ?
             {text:T('⏹ Disconnect', '⏹ Отключить'), callback_data:'a:dn:' + key + ':' + st} :
             {text:T('▶️ Connect', '▶️ Подключить'), callback_data:'a:up:' + key + ':' + st});
         if (length(row)) push(rows, row);
+        // 📌 «Закрепить единственным каналом» as on the channels page (its confirmation and answer are the channels'); a
+        // pinned modem can always be unpinned (the owner, 2026-12-07)
+        if (ctx.pinned) push(rows, [{text:T('📍 Unpin', '📍 Открепить'), callback_data:'cx:' + key + ':' + st}]);
+        else if (!d.frozen && !ctx.pinnedOther && d.session?.interface)
+            push(rows, [{text:T('📌 Pin as the only channel', '📌 Закрепить единственным каналом'), callback_data:'cp:' + key + ':' + st}]);
         row = [];
         if (!d.frozen) push(row, {text:T('🔁 Reconnect', '🔁 Переподключить'), callback_data:'a:rc:' + key + ':' + st});
         // the steps of LuCI's «Диагностика» a phone needs (the owner, 2026-11-15: the bot brought up to LuCI): re-register
@@ -985,15 +989,32 @@ function restartText(info) {
 // the main link moved: from whom to whom, by the names the engine gives
 // spec §44: the whitelist mode on (its server, what goes through it) or off (the manager's settings back)
 function wlmodeText(w) {
+    // the manager by its name (the owner, 2026-12-08: «менеджер» says nothing to a user); both when unknown
+    const app = w?.manager || 'podkop/forkop';
     if (!w?.on)
-        return '🛡 ' + T('Whitelist mode disabled; proxy manager settings restored', 'Режим белых списков выключен: исходные настройки менеджера восстановлены');
+        return '🛡 ' + T('Whitelist mode disabled; ' + app + ' settings restored', 'Режим белых списков выключен: исходные настройки ' + app + ' восстановлены') +
+               (w?.held_off ? '\n' + T('Turned off by hand until the current whitelist ends: it does not turn on by itself before that.',
+                                        'Выключен вручную до окончания текущих БС: сам не включится раньше.') : '');
     let what = [];
-    if (w.lan) push(what, T('the whole LAN', 'вся сеть'));
-    if (w.router) push(what, T('the router', 'роутер'));
+    if (w.lan && !w.whole_refused) push(what, T('the whole LAN', 'вся сеть'));
+    if (w.router && !w.whole_refused) push(what, T('the router', 'роутер'));
+    // the LAN not routed whole: the «direct» section does not guard it (the owner, 2026-12-06: Russian services never
+    // through the tunnel); what to fix, as LuCI says it
+    const GUARD = {none: T('no «direct» section is chosen', 'секция «Напрямую» не выбрана'),
+                   missing: T('the «direct» section is gone from ' + app, 'секции «Напрямую» нет в ' + app),
+                   off: T('the «direct» section is off in ' + app, 'секция «Напрямую» выключена в ' + app),
+                   not_direct: T('the chosen section does not go past the tunnel', 'выбранная секция не настроена на обход туннеля'),
+                   // podkop has rules, not sections (the external audit of a7e08d2b: as LuCI says it)
+                   below: app == 'podkop' ? T('the «direct» rule stands below the rules with servers', 'правило «Напрямую» стоит ниже правил с серверами') :
+                          T('the «direct» section stands below the tunnel\'s one', 'секция «Напрямую» стоит ниже секции туннеля'),
+                   leak: w.leak ? T(w.leak + ' went through the tunnel; until the mode turns off, only the section\'s lists go through it',
+                                    w.leak + ' пошёл через туннель — до отключения режима через него идут только сайты из списков секции') : null};
     return '🛡 ' + T('Whitelist mode enabled: server "', 'Режим белых списков включён: сервер «') + label(w.server || '—') + '»' +
            (type(w.delay_ms) == 'int' ? ' (' + w.delay_ms + T(' ms)', ' мс)') : '') +
            (length(what) ? T(', through it: ', ', через него: ') + join(T(' and ', ' и '), what) : '') +
-           (w.manual ? T(' · turned on by hand', ' · включён вручную') : '');
+           (w.manual ? T(' · turned on by hand', ' · включён вручную') : '') +
+           (GUARD[w.whole_refused] ? '\n' + T('The whole LAN is not routed: ', 'Весь LAN не направляется через туннель: ') + GUARD[w.whole_refused] +
+            T(' (LuCI → Whitelists).', ' (LuCI → Белые списки).') : '');
 }
 
 // why: 'whitelist' or 'down' (the channel left, as the engine's paths said it), else nothing; the name first, in the
@@ -1249,17 +1270,26 @@ function wlPage(info) {
         push(lines, B(esc(p.name || p.device)) + ' · ' + st);
     }
     if (!length(info.paths || [])) push(lines, T('No channel is checked yet.', 'Каналы ещё не проверялись.'));
-    let wl = info.wlmode, wlRow = [];
-    push(lines, '', wl?.on ? wlmodeText(wl) : wl?.enabled ? '🛡 ' + T('Whitelist mode: standby (waiting for carrier whitelist)', 'Режим белых списков: ожидание ограничений оператора') :
+    let wl = info.wlmode, wlRow = [], wlAuto = [];
+    // three states apart (a tester, 2026-12-06: «ожидание ограничений» was said while they held and the bypass was off by
+    // hand): allowed in LuCI, the bypass active, the bypass off by hand until the current whitelist ends
+    push(lines, '', wl?.on ? wlmodeText(wl) :
+                    wl?.enabled && wl.held_off ? '🛡 ' + T('Whitelist mode: off by hand until the current whitelist ends', 'Режим белых списков: выключен вручную до окончания текущих БС') :
+                    wl?.enabled && wl.limited && wl.auto === false ? '🛡 ' + T('Whitelist mode: the carrier limits, the mode turns on by hand only', 'Режим белых списков: оператор ограничивает, включение только вручную') :
+                    wl?.enabled && wl.limited ? '🛡 ' + T('Whitelist mode: the carrier limits, turning on…', 'Режим белых списков: оператор ограничивает, включение…') :
+                    wl?.enabled ? '🛡 ' + T('Whitelist mode: standby (waiting for carrier whitelist)', 'Режим белых списков: ожидание ограничений оператора') :
                     '🛡 ' + T('Whitelist mode is not set up: LuCI → Modem → MedveModem → Whitelists', 'Режим белых списков не настроен: LuCI → Модем → MedveModem → Белые списки'));
+    if (wl?.enabled) push(lines, I(T('Allowed in LuCI; the buttons here do not change the settings.', 'Разрешён в LuCI; кнопки здесь настроек не меняют.')));
     if (info.control && (wl?.enabled || wl?.on))
         push(wlRow, wl.on ? {text:T('🛡 Disable mode', '🛡 Выключить режим'), callback_data:'wwf'} :
                             {text:T('🛡 Enable mode', '🛡 Включить режим'), callback_data:'wwo'});
+    if (info.control && wl?.enabled && wl.auto !== false && (wl.held_off || (wl.on && wl.manual)))
+        push(wlAuto, {text:T('🔄 Back to automatic control', '🔄 Вернуть автоматическое управление'), callback_data:'wwa'});
     if (c.blocks) for (let x in blocksLines(c.blocks)) push(lines, x);
     if (info.busy) push(lines, '', '⏳ ' + T('Testing…', 'Идёт проверка…'));
     push(lines, '', freshWords(info.now));
     return {text:join('\n', lines), markup:{inline_keyboard:[
-        [{text:T('🧪 Check the services', '🧪 Проверить сервисы'), callback_data:'wpb'}], ...(length(wlRow) ? [wlRow] : []),
+        [{text:T('🧪 Check the services', '🧪 Проверить сервисы'), callback_data:'wpb'}], ...(length(wlRow) ? [wlRow] : []), ...(length(wlAuto) ? [wlAuto] : []),
         [{text:T('🔄 Refresh', '🔄 Обновить'), callback_data:'bl'}, {text:T('🏠 Menu', '🏠 Меню'), callback_data:'v:m'}]]}};
 }
 

@@ -90,9 +90,23 @@ static bool fastboot_signature(json_object *interfaces)
  */
 bool mm_huawei_storage(const char *vid, json_object *interfaces)
 {
-	size_t i, n = interfaces ? json_object_array_length(interfaces) : 0;
+	return vid && !strcasecmp(vid, "12d1") && mm_vendor_storage(vid, interfaces);
+}
 
-	if (!vid || strcasecmp(vid, "12d1") || !n)
+/*
+ * A stick of a maker whose sticks start as a CD-ROM, with mass storage only: a modem before its mode switch, whatever
+ * else is known of it (a tester's ZTE MF79U, 19d2:1225, 2026-12-05: «1 interface, none with a driver bound», a modem
+ * candidate with the generic profile, while what it needed was usb-modeswitch). Huawei 12d1, ZTE 19d2, Longcheer 1c9e.
+ */
+bool mm_vendor_storage(const char *vid, json_object *interfaces)
+{
+	static const char *const makers[] = { "12d1", "19d2", "1c9e", NULL };
+	size_t i, n = interfaces ? json_object_array_length(interfaces) : 0;
+	bool maker = false;
+
+	for (i = 0; vid && makers[i]; i++)
+		maker = maker || !strcasecmp(vid, makers[i]);
+	if (!maker || !n)
 		return false;
 	for (i = 0; i < n; i++) {
 		const char *c = iface_field(json_object_array_get_idx(interfaces, i), "class");
@@ -231,6 +245,13 @@ enum mm_detect mm_classify(const struct mm_facts *f, json_object **configuration
 					 unconfigured ? "device is unconfigured: no interface drivers bound" : NULL);
 		return MM_DETECT_CANDIDATE;
 	}
+	/* storage only: the switch is what it waits for, said with what is missing for it */
+	if (mm_vendor_storage(f->vid, f->interfaces) && !f->mm_held) {
+		*configuration = finding("service-mode", "storage mode (CD-ROM): usb-modeswitch switches it to a modem",
+					 f->modeswitch ? NULL : f->modeswitch_rules ? "usb-mode.json has no rule for this ID" :
+					 "usb-modeswitch is not installed (no /etc/usb-mode.json)");
+		return MM_DETECT_MODESWITCH_PENDING;
+	}
 	if (likely) {
 		*configuration = structural_health(f);
 		if (!*configuration)
@@ -240,11 +261,6 @@ enum mm_detect mm_classify(const struct mm_facts *f, json_object **configuration
 	if (f->modeswitch) {
 		*configuration = finding("service-mode", "installer or storage mode; usb_modeswitch switches it",
 					 NULL);
-		return MM_DETECT_MODESWITCH_PENDING;
-	}
-	if (mm_huawei_storage(f->vid, f->interfaces)) {
-		*configuration = finding("service-mode", "Huawei storage mode (CD-ROM); usb_modeswitch switches it",
-					 "usb-mode.json has no rule for this ID");
 		return MM_DETECT_MODESWITCH_PENDING;
 	}
 	return MM_DETECT_DROP;

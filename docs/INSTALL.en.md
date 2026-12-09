@@ -39,7 +39,7 @@ The pinned QModem Makefile even declares `kmod-usb3` on devices with no USB 3.0 
 
 
 
-Open **[GitHub Releases](https://github.com/Medvedolog/medvemodem/releases)** rather than Source code ZIPs or temporary GitHub Actions artifacts. Choose **one** MedveModem archive matching the router's `DISTRIB_ARCH` and OpenWrt version: `medvemodem-<version>-<architecture>-<24.10.8|25.12.6>.tar.gz`. The archive includes required and optional packages; **do not install all of them by default**.
+Open **[GitHub Releases](https://github.com/Medvedolog/medvemodem/releases)** rather than Source code ZIPs or temporary GitHub Actions artifacts. Choose **one** MedveModem archive matching the router's `DISTRIB_ARCH` and OpenWrt version: `medvemodem-<version>-<architecture>-<24.10.8|25.12.6>.tar.gz`. On OpenWrt SNAPSHOT take the 25.12.6 archive: the installer and self-update do the same, but ABI compatibility with SNAPSHOT is not guaranteed; `apk` checks the dependencies. The archive includes required and optional packages; **do not install all of them by default**.
 
 | Package | Purpose | Requirement |
 | --- | --- | --- |

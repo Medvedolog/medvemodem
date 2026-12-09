@@ -1,0 +1,108 @@
+:root {
+  --background-color-high: #ffffff; --background-color-medium: #fafbfc; --background-color-low: #f6f8fa; --fx-page-bg: #f6f8fa;
+  --border-color-high: #98a0a9; --border-color-medium: #d0d7de; --border-color-low: #e4e6e9;
+  --text-color-highest: #1f2328; --text-color-high: #1f2328; --text-color-medium: #33383d; --text-color-low: #3d4348;
+  --primary-color-high: #0969da; --primary-color-medium: #2b6abb; --primary-color-low: #506d92; --on-primary-color: #ffffff;
+  --success-color-high: #197c36; --success-color-medium: #337a44; --success-color-low: #52775b; --on-success-color: #ffffff;
+  --warn-color-high: #946300; --warn-color-medium: #856927; --warn-color-low: #7b6c42; --on-warn-color: #ffffff;
+  --error-color-high: #cf222e; --error-color-medium: #b84953; --error-color-low: #91636a; --on-error-color: #ffffff;
+  --mm-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mm-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+:root[data-darkmode="true"] {
+  /* Footstrap's default GitHub Primer dark palette (NOT its separate "2020" cyan/navy palette). */
+  --background-color-high: #22272e; --background-color-medium: #292f37; --background-color-low: #2d333b; --fx-page-bg: #1c2128;
+  --border-color-high: #777f89; --border-color-medium: #444c56; --border-color-low: #383f48;
+  --text-color-highest: #adbac7; --text-color-high: #adbac7; --text-color-medium: #8f9cab; --text-color-low: #959ca5;
+  --primary-color-high: #569df5; --primary-color-medium: #6296d7; --primary-color-low: #788da9; --on-primary-color: #10151c;
+  --success-color-high: #5aad5d; --success-color-medium: #67a06b; --success-color-low: #798e7b; --on-success-color: #10151c;
+  --warn-color-high: #c79128; --warn-color-medium: #b59855; --warn-color-low: #a29679; --on-warn-color: #10151c;
+  --error-color-high: #ea7a74; --error-color-medium: #d18583; --error-color-low: #ac8f8e; --on-error-color: #10151c;
+  color-scheme: dark;
+}
+
+html, body { min-height: 100%; }
+body {
+  margin: 0; background: var(--fx-page-bg, var(--background-color-low)); color: var(--text-color-high);
+  font: 600 13px/1.5 var(--mm-font-sans); -webkit-font-smoothing: antialiased;
+}
+
+/* ---- Mock chrome (stands in for the theme's header; not part of the package) ---- */
+.fx-bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 10; background: var(--background-color-high); border-bottom: 1px solid var(--border-color-medium); }
+.fx-bar-in, .fx-sub-in { max-width: 1280px; margin: 0 auto; padding-inline: 16px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.fx-bar-in { min-height: 46px; }
+.fx-brand { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; color: var(--text-color-highest); }
+.fx-logo { width: 26px; height: 26px; border-radius: 8px; background: linear-gradient(135deg, var(--primary-color-medium), var(--primary-color-high)); display: grid; place-items: center; color: var(--on-primary-color); }
+.fx-host { font: 500 11px var(--mm-font-mono); color: var(--text-color-low); }
+.fx-nav { display: flex; gap: 2px; flex-wrap: wrap; }
+.fx-nav span { padding: 5px 10px; border-radius: 10px; color: var(--text-color-medium); }
+.fx-nav span.on { color: var(--primary-color-medium); background: var(--background-color-medium); }
+.fx-mock { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 11px; color: var(--text-color-low); }
+.fx-mock select, .fx-mock button { font: 600 11px var(--mm-font-sans); color: var(--text-color-high); background: var(--background-color-medium); border: 1px solid var(--border-color-high); border-radius: 8px; padding: 4px 8px; cursor: pointer; }
+.fx-sub { background: var(--background-color-high); border-bottom: 1px solid var(--border-color-low); }
+.fx-sub-in { min-height: 36px; gap: 4px; font-size: 12px; }
+.fx-sub-in span { padding: 4px 10px; border-radius: 8px; color: var(--text-color-medium); }
+.fx-sub-in span.on { color: var(--text-color-highest); box-shadow: inset 0 -2px 0 var(--primary-color-medium); border-radius: 0; }
+.fx-main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 48px; box-sizing: border-box; }
+.fx-note { max-width: 1280px; margin: 0 auto; padding: 0 16px 32px; box-sizing: border-box; font-size: 11px; color: var(--text-color-low); }
+
+/* Demo chrome is not part of .mm-root: never borrow the LuCI buttons' enlarged ::after hitbox.
+ * Otherwise the last absolute-positioned ::after covers the whole top bar, swallowing theme clicks. */
+.fx-bar .fx-theme, .fx-bar .fx-lang {
+  position: relative; z-index: 1; cursor: pointer; min-height: 34px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border-color-high); border-radius: 8px;
+  padding: 5px 11px; font: 600 12px/1.3 var(--mm-font-sans);
+  color: var(--text-color-highest); background: var(--background-color-medium);
+  white-space: nowrap; flex-shrink: 0;
+}
+.fx-bar .fx-theme:hover, .fx-bar .fx-lang:hover {
+  border-color: var(--primary-color-medium); color: var(--primary-color-medium);
+}
+.fx-bar .fx-theme:focus-visible, .fx-bar .fx-lang:focus-visible {
+  outline: 2px solid var(--primary-color-medium); outline-offset: 2px;
+}
+.fx-bar .fx-lang { margin-left: 0; }
+@media (max-width: 600px) {
+  .fx-bar .fx-theme, .fx-bar .fx-lang { min-height: 36px; padding: 5px 9px; font-size: 12px; }
+}
+
+/* Standalone Footstrap chrome approximation: sidebar layout at desktop, bar on narrow screens.
+ * These selectors affect only the demonstration shell, not the actual LuCI view styles. */
+.fx-brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.fx-brand .fx-host { margin-top: 5px; }
+.fx-bar .fx-theme, .fx-bar .fx-lang { background: var(--background-color-high); }
+.fx-nav span { cursor: default; }
+.fx-nav span.on { font-weight: 700; }
+.fx-sub-in span[data-p]:focus-visible { outline: 2px solid var(--primary-color-medium); outline-offset: 3px; }
+@media (min-width: 980px) {
+  .fx-bar { position: fixed; top: 0; bottom: 0; left: 0; width: 224px; height: 100dvh;
+    border-right: 1px solid var(--border-color-medium); border-bottom: none; overflow-y: auto; }
+  .fx-bar-in { display: flex; flex-direction: column; align-items: stretch; gap: 14px;
+    box-sizing: border-box; padding: 18px 12px; min-height: 100%; }
+  .fx-brand { margin: 0 0 12px; padding: 5px 8px; font-size: 15px; }
+  .fx-nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .fx-nav span { padding: 10px 12px; border-radius: 9px; font-size: 13px; }
+  .fx-nav span.on { background: color-mix(in srgb, var(--primary-color-high) 11%, var(--background-color-high));
+    box-shadow: inset 3px 0 var(--primary-color-high); color: var(--primary-color-high); }
+  .fx-ver { margin-top: auto; overflow-wrap: anywhere; padding-inline: 8px; }
+  .fx-bar .fx-theme, .fx-bar .fx-lang { margin-left: 0; width: 100%; }
+  .fx-sub, .fx-main, .fx-note, .demo-shell { margin-left: 224px; margin-right: 0; box-sizing: border-box; max-width: calc(100% - 224px); }
+  .fx-sub-in { min-height: 48px; }
+  .demo-shell { padding-inline: 24px; }
+  .fx-main { padding-inline: 24px; }
+}
+@media (max-width: 979px) {
+  .fx-bar-in { gap: 8px; padding-block: 8px; }
+  .fx-nav { flex: 1 1 100%; order: 2; }
+  .fx-bar .fx-theme { margin-left: auto; }
+  .fx-sub-in { overflow-x: auto; flex-wrap: nowrap; }
+  .fx-sub-in span { white-space: nowrap; }
+}
+@media (max-width: 480px) {
+  .fx-brand { font-size: 13px; }
+  .fx-logo { width: 24px; height: 24px; }
+  .fx-host { font-size: 9px; }
+  .fx-nav span:not(.on) { display: none; }
+}

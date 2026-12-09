@@ -1,0 +1,203 @@
+#!/bin/sh
+# MedveModem from the owfeed community feed (owfeed/owfeed-packages, https://repo.owfeed.org; the owner, 2026-12-07:
+# «скоро GitHub скорее всего запретят совсем и заблокируют в рф»): the router subscribed once, the packages come by name
+# out of the feed's signed index, no GitHub and no --allow-untrusted. GitHub Releases stay the fallback (self-update).
+#
+#   feed state                   one line of JSON: subscribed, the package manager, the feed, the key's SHA256
+#   feed subscribe [--lang=ru]   the feed's key, its repository, kept across a firmware upgrade; then the lists read
+#   feed unsubscribe [--lang=ru] the key, the repository and the keep file removed; no package touched
+#   feed latest <package...>     the lists read again, then the newest version the feed offers for all of them alike
+#   feed install <package...>    installed or upgraded by name (dependencies from the official feeds)
+#
+# The same files and lines as the feed's own subscribe.sh and its README («By hand on 25.12 / 24.10»), so a router
+# subscribed either way is one subscription. The feed's key is published only at the feed's root: its SHA256 is said,
+# to be compared with a copy fetched another way (the feed's README, «Check the key you installed»).
+case "$0" in
+/usr/libexec/medvemodem/*)
+	for _v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
+		case "$_v" in PATH|HOME|PWD|SHLVL) ;; *) unset "$_v" 2>/dev/null ;; esac
+	done
+	unset _v
+	export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root ;;
+esac
+
+NAME=owfeed-packages
+URL=${MEDVEMODEM_FEED_URL:-https://repo.owfeed.org}
+USIGN_ID=${MEDVEMODEM_FEED_USIGN_ID:-9040356b214084da}
+R=${MEDVEMODEM_FEED_ROOT:-}
+RELEASE_FILE=${MEDVEMODEM_OPENWRT_RELEASE:-$R/etc/openwrt_release}
+APK_KEY="$R/etc/apk/keys/$NAME.pem"
+APK_LIST="$R/etc/apk/repositories.d/$NAME.list"
+OPKG_KEY="$R/etc/opkg/keys/$USIGN_ID"
+OPKG_CONF="$R/etc/opkg/customfeeds.conf"
+KEEP="$R/lib/upgrade/keep.d/$NAME"
+umask 022
+
+if command -v apk >/dev/null 2>&1; then PM=apk
+elif command -v opkg >/dev/null 2>&1; then PM=opkg
+else PM=
+fi
+LANG_RU=
+case "$2" in --lang=ru) LANG_RU=1 ;; esac
+T() { if [ -n "$LANG_RU" ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+say() { printf '%s\n' "$*"; }
+osrel() { sed -n "s/^$1=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "$RELEASE_FILE" 2>/dev/null | head -n 1; }
+jstr() { printf '%s' "$1" | LC_ALL=C tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+arch() {
+	if [ "$PM" = apk ] && [ -s "$R/etc/apk/arch" ]; then head -n 1 "$R/etc/apk/arch"; else osrel DISTRIB_ARCH; fi
+}
+# the feed's directory for this router: one line per package manager, as the feed lays it out
+repo_url() {
+	case "$PM" in
+	apk) printf '%s/releases/25.12/%s/packages.adb' "$URL" "$(arch)" ;;
+	opkg) printf '%s/releases/24.10/%s' "$URL" "$(arch)" ;;
+	esac
+}
+key_file() { case "$PM" in apk) printf '%s' "$APK_KEY" ;; opkg) printf '%s' "$OPKG_KEY" ;; esac; }
+subscribed() {
+	case "$PM" in
+	apk) [ -s "$APK_KEY" ] && grep -q "^$URL/" "$APK_LIST" 2>/dev/null ;;
+	opkg) [ -s "$OPKG_KEY" ] && grep -q "^src/gz $NAME $URL/" "$OPKG_CONF" 2>/dev/null ;;
+	*) return 1 ;;
+	esac
+}
+key_sum() { [ -s "$(key_file)" ] && sha256sum "$(key_file)" | awk '{ print $1 }'; }
+
+# straight (curl, then uclient-fetch); a local tunnel proxy when both fail, as self-update fetches
+fetch() {
+	rm -f "$2"
+	if command -v curl >/dev/null 2>&1 && curl -fsSL --max-time 60 -o "$2" "$1" >/dev/null 2>&1; then return 0; fi
+	rm -f "$2"
+	if command -v uclient-fetch >/dev/null 2>&1 && uclient-fetch -q -T 30 -O "$2" "$1" >/dev/null 2>&1; then return 0; fi
+	rm -f "$2"
+	_proxy=${MEDVEMODEM_LOCAL_PROXY:-/usr/libexec/medvemodem/local-proxy}
+	[ -x "$_proxy" ] && "$_proxy" fetch "$1" "$2" 2>/dev/null && return 0
+	rm -f "$2"
+	return 1
+}
+
+# the lists read again, bounded: on a whitelisted default route apk's fetch never gave up (a field report, 2026-11-28)
+lists() {
+	if command -v timeout >/dev/null 2>&1; then timeout 120 "$PM" update; else "$PM" update; fi
+}
+
+state() {
+	local s=false
+	subscribed && s=true
+	printf '{"ok":true,"subscribed":%s,"pm":"%s","feed":"%s","name":"%s","repo":"%s","key":"%s","key_sha256":"%s"}\n' \
+		"$s" "$PM" "$(jstr "$URL")" "$NAME" "$(jstr "$(repo_url)")" "$(jstr "$(key_file)")" "$(key_sum)"
+}
+
+subscribe() {
+	local tmp a out rc
+	[ -n "$PM" ] || { say "$(T 'ERROR: the router has no package manager (apk or opkg)' 'ОШИБКА: на роутере нет менеджера пакетов (apk или opkg)')"; return 1; }
+	a=$(arch)
+	case "$a" in ''|*[!A-Za-z0-9_-]*) say "$(T 'ERROR: the package architecture is unknown' 'ОШИБКА: архитектура пакетов неизвестна')"; return 1 ;; esac
+	tmp=$(mktemp) || return 1
+	trap 'rm -f "$tmp"' EXIT
+	case "$PM" in
+	apk)
+		say "$(T "Downloading the repository's key: $URL/$NAME.pem" "Загрузка ключа репозитория: $URL/$NAME.pem")"
+		fetch "$URL/$NAME.pem" "$tmp" || { say "$(T "ERROR: $URL is not reachable, straight or through a local proxy" "ОШИБКА: $URL недоступен ни напрямую, ни через локальный прокси")"; return 1; }
+		head -n 1 "$tmp" | grep -q '^-----BEGIN PUBLIC KEY-----' && [ "$(wc -c < "$tmp")" -lt 4096 ] ||
+			{ say "$(T 'ERROR: the downloaded file is not a public key' 'ОШИБКА: загруженный файл не является открытым ключом')"; return 1; }
+		mkdir -p "${APK_KEY%/*}" "${APK_LIST%/*}" && cp "$tmp" "$APK_KEY" && chmod 0644 "$APK_KEY" || return 1
+		repo_url > "$APK_LIST" && echo >> "$APK_LIST" || return 1
+		mkdir -p "${KEEP%/*}" && printf '%s\n' "${APK_KEY#$R}" "${APK_LIST#$R}" > "$KEEP" ;;
+	opkg)
+		say "$(T "Downloading the repository's key: $URL/$USIGN_ID" "Загрузка ключа репозитория: $URL/$USIGN_ID")"
+		fetch "$URL/$USIGN_ID" "$tmp" || { say "$(T "ERROR: $URL is not reachable, straight or through a local proxy" "ОШИБКА: $URL недоступен ни напрямую, ни через локальный прокси")"; return 1; }
+		head -n 1 "$tmp" | grep -q '^untrusted comment:' && [ "$(wc -c < "$tmp")" -lt 1024 ] ||
+			{ say "$(T 'ERROR: the downloaded file is not a usign key' 'ОШИБКА: загруженный файл не является ключом usign')"; return 1; }
+		mkdir -p "${OPKG_KEY%/*}" && cp "$tmp" "$OPKG_KEY" && chmod 0644 "$OPKG_KEY" || return 1
+		# its own line replaced, the rest of the file the admin's (the feed's subscribe.sh does the same)
+		touch "$OPKG_CONF" && sed -i "/^src\/gz $NAME /d" "$OPKG_CONF" && echo "src/gz $NAME $(repo_url)" >> "$OPKG_CONF" || return 1
+		mkdir -p "${KEEP%/*}" && printf '%s\n' "${OPKG_KEY#$R}" "${OPKG_CONF#$R}" > "$KEEP" ;;
+	esac
+	say "$(T "Key installed: $(key_file), SHA256 $(key_sum)" "Ключ установлен: $(key_file), SHA256 $(key_sum)")"
+	say "$(T "Compare the hash through another channel (the owfeed README, «Check the key you installed»)." "Сверьте хеш через другой канал (README owfeed, раздел «Check the key you installed»).")"
+	say "$(T "Repository: $(repo_url)" "Репозиторий: $(repo_url)")"
+	say "$(T 'Updating the package lists' 'Обновление списков пакетов')"
+	out=$(lists 2>&1); rc=$?
+	printf '%s\n' "$out" | tail -n 8 | sed 's/^/    /'
+	[ "$rc" -eq 0 ] || { say "$(T "The repository is added, but the package lists could not be updated (code $rc): updates come from GitHub for now." "Репозиторий добавлен, но обновить списки пакетов не удалось (код $rc) — пока обновления идут с GitHub.")"; return 0; }
+	say "$(T 'Repository added: MedveModem updates come from it as soon as they appear there.' 'Репозиторий подключён: обновления MedveModem будут приходить из него, как только появятся.')"
+}
+
+unsubscribe() {
+	rm -f "$APK_KEY" "$APK_LIST" "$OPKG_KEY" "$KEEP"
+	[ -f "$OPKG_CONF" ] && sed -i "/^src\/gz $NAME /d" "$OPKG_CONF"
+	say "$(T 'Repository removed: its key and address are deleted, the installed packages stay.' 'Репозиторий отключён: его ключ и адрес удалены, установленные пакеты остались.')"
+}
+
+# the newest version of $1 in the feed: apk names each version's repository (policy), opkg lists what its feeds offer
+offered() {
+	case "$PM" in
+	apk)
+		apk policy "$1" 2>/dev/null | awk -v u="$URL/" '
+			/^  [^ ].*:$/ { v = $1; sub(/:$/, "", v); next }
+			/^    / && index($1, u) == 1 && v != "" { print v }' ;;
+	opkg)
+		opkg list "$1" 2>/dev/null | awk -v n="$1" '$1 == n && $2 == "-" { print $3 }' ;;
+	esac | awk '
+		function vkey(v, k,   x, n, i, j, c, r, pn, t, m) {
+			sub(/^v/, "", v); r = 4; pn = 0; t = ""
+			if (match(v, /(alpha|beta|rc)[0-9]*/)) {
+				m = substr(v, RSTART, RLENGTH); t = substr(v, RSTART + RLENGTH); v = substr(v, 1, RSTART - 1)
+				r = (m ~ /^alpha/) ? 1 : (m ~ /^beta/) ? 2 : 3; gsub(/[^0-9]/, "", m); pn = m + 0
+			}
+			n = split(v, x, /[^0-9]+/); c = 0
+			for (i = 1; i <= n; i++) if (x[i] != "") { c++; if (c <= 3) k[c] = x[i] + 0; else t = t "." x[i] }
+			for (j = c + 1; j <= 3; j++) k[j] = 0
+			k[4] = r; k[5] = pn; c = 5
+			n = split(t, x, /[^0-9]+/)
+			for (i = 1; i <= n; i++) if (x[i] != "") k[++c] = x[i] + 0
+			return c }
+		function vcmp(a, b,   ka, kb, na, nb, i, p, q) {
+			na = vkey(a, ka); nb = vkey(b, kb)
+			for (i = 1; i <= (na > nb ? na : nb); i++) {
+				p = i <= na ? ka[i] : -1; q = i <= nb ? kb[i] : -1
+				if (p != q) return p < q ? -1 : 1
+			}
+			return 0 }
+		function newer(a, b) { return vcmp(a, b) > 0 }
+		NF && (best == "" || newer($1, best)) { best = $1 }
+		END { if (best != "") print best }'
+}
+
+# one version for every package named, or none: the engine and its LuCI, an add-on and its pair depend on each other's
+# exact version, so a feed carrying one of them newer than the other is not used (an external audit of r43)
+latest() {
+	local p v one=
+	[ $# -gt 0 ] || { echo "feed: no package" >&2; return 2; }
+	for p in "$@"; do case "$p" in ''|-*|*[!a-z0-9-]*) echo "feed: bad package name" >&2; return 2 ;; esac; done
+	subscribed || return 1
+	lists >/dev/null 2>&1 || return 1
+	for p in "$@"; do
+		v=$(offered "$p")
+		[ -n "$v" ] && { [ -z "$one" ] || [ "$v" = "$one" ]; } || return 1
+		one=$v
+	done
+	printf '%s\n' "$one"
+}
+
+install() {
+	local p
+	[ $# -gt 0 ] || { echo "feed: no package" >&2; return 2; }
+	for p in "$@"; do case "$p" in ''|-*|*[!a-z0-9-]*) echo "feed: bad package name" >&2; return 2 ;; esac; done
+	subscribed || { echo "feed: not subscribed" >&2; return 1; }
+	case "$PM" in
+	apk) apk add --upgrade "$@" 2>&1 ;;
+	opkg) opkg install "$@" 2>&1 ;;
+	esac
+}
+
+case "$1" in
+state) state ;;
+subscribe) subscribe ;;
+unsubscribe) unsubscribe ;;
+latest) shift; latest "$@" ;;
+install) shift; install "$@" ;;
+*) echo "usage: feed state|subscribe|unsubscribe|latest <package...>|install <package...>" >&2; exit 2 ;;
+esac

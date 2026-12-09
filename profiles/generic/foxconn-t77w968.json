@@ -28,11 +28,11 @@
   "recovery": {
     "status": "field-reported",
     "radio_cycle": true,
-    "soft_reset": false,
+    "soft_reset": true,
     "driver_rebind": false,
     "usb_reauthorize": true,
     "settle_ms": 90000,
-    "source": "another modem manager 3.2.2: MM-only in QMI and MBIM (umbim/uqmi: address without traffic); AT beside MM drops the session (issue #13); field: AT^RESET left no netdev (tg 2026-07-20)"
+    "source": "another modem manager 3.2.2: MM-only in QMI and MBIM (umbim/uqmi: address without traffic); AT beside MM drops the session (issue #13); field: AT^RESET left no netdev (tg 2026-07-20); reset kept for a hung QMI/MBIM (2026-12-09)"
   },
   "radio": {
     "dialect": "foxconn-t77",

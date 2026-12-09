@@ -54,6 +54,7 @@ struct web {
 	bool zte_known;
 	int code;		/* the last HTTP status */
 	char vhost[64];		/* the name the web answers to (an MF150-4 redirects its address to status.megafon.ru) */
+	char why[96];		/* the login's step that failed, said without a secret (a ZTE MF79U, 2026-12-06) */
 	char body[HTTP_MAX];
 };
 
@@ -865,6 +866,28 @@ static int hw_post(struct web *w, const char *path, const char *request)
 	return 0;
 }
 
+/*
+ * A POST whose token the web refused (125002/125003), asked once more with a new one. Some firmwares take each token
+ * once and name no next one in their answer: the second sms-list of a reading (the sent box, the SIM card's boxes) was
+ * refused and read as empty (the owner's E3372-325, 2026-12-07: Yota's SMS in the stick's web, none in the list).
+ * The new token only: the session's cookie (a logged-in one) is kept
+ */
+static int hw_post_again(struct web *w, const char *path, const char *request)
+{
+	char tok[160];
+	int code = hw_post(w, path, request);
+
+	if (code != 125002 && code != 125003)
+		return code;
+	if (http(w, "GET", "/api/webserver/SesTokInfo", XHR, NULL) == 200 && mm_web_xml_tag(w->body, "TokInfo", tok, sizeof(tok)) > 0)
+		snprintf(w->token, sizeof(w->token), "%s", tok);
+	else if (http(w, "GET", "/api/webserver/token", XHR, NULL) == 200 && mm_web_xml_tag(w->body, "token", tok, sizeof(tok)) > 0)
+		snprintf(w->token, sizeof(w->token), "%s", strlen(tok) > 32 ? tok + strlen(tok) - 32 : tok);
+	else
+		return code;
+	return hw_post(w, path, request);
+}
+
 /* ---- Huawei HiLink SMS (r94): /api/sms/sms-list, send-sms, delete-sms ---- */
 
 /* XML text of the modem back to UTF-8 in place: the five entities and numeric ones */
@@ -949,7 +972,8 @@ static size_t utf8_chars(const char *s)
 /*
  * The messages of one box and page: BoxType 1 the modem's inbox, 2 its sent ones, 5 and 6 the same on the SIM card
  * (one record per </Message>, the text across lines; the firmware joins the parts of a
- * long message itself). A message already listed (its Index) is not listed twice. Returns how many the page had.
+ * long message itself). A message already listed (its Index) is not listed twice. Returns how many the page had, -1
+ * when the web did not give the page.
  */
 static int hw_sms_box(struct web *w, int box, int page, json_object *msgs)
 {
@@ -958,8 +982,8 @@ static int hw_sms_box(struct web *w, int box, int page, json_object *msgs)
 
 	snprintf(req, sizeof(req), "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><PageIndex>%d</PageIndex><ReadCount>50</ReadCount>"
 		 "<BoxType>%d</BoxType><SortType>0</SortType><Ascending>0</Ascending><UnreadPreferred>0</UnreadPreferred></request>", page, box);
-	if (hw_post(w, "/api/sms/sms-list", req))
-		return 0;
+	if (hw_post_again(w, "/api/sms/sms-list", req))
+		return -1;
 	for (p = strstr(w->body, "<Message>"); p && (end = strstr(p, "</Message>")); p = strstr(end, "<Message>")) {
 		char idx[16] = "", phone[64] = "", date[32] = "", stat[8] = "", *text;
 		size_t len = (size_t)(end - p);
@@ -1092,21 +1116,36 @@ static const char *zte_login(struct web *w, const char *password, bool chosen, i
 	const char *ld, *res;
 	int lock;
 
-	if (!s)
+	w->why[0] = 0;	/* the step of this try, not of the one before (audit r39) */
+	if (!s) {
+		snprintf(w->why, sizeof(w->why), "the login state not read (HTTP %d)", w->code);
 		return "failed";
+	}
 	if (zs(s, "loginfo") && !strcmp(zs(s, "loginfo"), "ok")) {
 		json_object_put(s);
 		return NULL;
 	}
 	if (zs(s, "check_web_conflict") && !strcmp(zs(s, "check_web_conflict"), "1")) {
 		json_object_put(s);
+		snprintf(w->why, sizeof(w->why), "another browser is logged in to the modem");
 		return "busy";
 	}
 	lock = zs(s, "login_lock_time") ? atoi(zs(s, "login_lock_time")) : 0;
 	if (zs(s, "psw_fail_num_str") && !strcmp(zs(s, "psw_fail_num_str"), "0") && lock > 0) {
 		*wait_s = lock;
 		json_object_put(s);
+		snprintf(w->why, sizeof(w->why), "locked after wrong passwords for %d s", lock);
 		return "locked";
+	}
+	/* a default password (none saved) is never tried on the last attempts before ZTE's lock: they stay the admin's, whose
+	 * right password a locked modem would refuse too (a tester, 2026-12-06: «неверный пароль» on a password another
+	 * router takes) */
+	if (!chosen && zs(s, "psw_fail_num_str") && *zs(s, "psw_fail_num_str") &&
+	    strspn(zs(s, "psw_fail_num_str"), "0123456789") == strlen(zs(s, "psw_fail_num_str")) && atoi(zs(s, "psw_fail_num_str")) < 3) {
+		snprintf(w->why, sizeof(w->why), "%d attempts left before the lock: kept for the admin's password",
+			 atoi(zs(s, "psw_fail_num_str")));
+		json_object_put(s);
+		return "needed";
 	}
 	json_object_put(s);
 	s = zte_get(w, "LD", false);
@@ -1114,12 +1153,18 @@ static const char *zte_login(struct web *w, const char *password, bool chosen, i
 	/* no answer to the challenge, or one that is not hex: the password is never sent (another modem manager 4.0.23's ZTE
 	 * login cases, 2026-11-29); an answer without LD is an older firmware's, which takes base64 */
 	if (!s || (ld && *ld && (strlen(ld) >= 128 || strspn(ld, "0123456789abcdefABCDEF") != strlen(ld)))) {
+		/* the challenge's length only, never its value */
+		if (!s)
+			snprintf(w->why, sizeof(w->why), "the challenge (LD) not read (HTTP %d)", w->code);
+		else
+			snprintf(w->why, sizeof(w->why), "the challenge (LD) is not hex: %zu characters", strlen(ld));
 		json_object_put(s);
 		return "failed";
 	}
 	if (ld && *ld) {
 		/* upper-case hex: sha256(sha256(password) + LD) */
 		mm_sha256_hex(password, strlen(password), true, h1);
+		snprintf(w->why, sizeof(w->why), "sha256 with a challenge of %zu hex", strlen(ld));
 		if (asprintf(&mix, "%s%s", h1, ld) < 0) {
 			json_object_put(s);
 			return "failed";
@@ -1132,6 +1177,7 @@ static const char *zte_login(struct web *w, const char *password, bool chosen, i
 		explicit_bzero(h2, sizeof(h2));
 	} else {
 		/* older firmwares: the password in base64 */
+		snprintf(w->why, sizeof(w->why), "base64 (no challenge)");
 		base64(password, strlen(password), b64, sizeof(b64));
 		snprintf(body, sizeof(body), "isTest=false&goformId=LOGIN&password=");
 		for (char *p = b64; *p && strlen(body) + 4 < sizeof(body); p++)	/* form-encoded */
@@ -1143,6 +1189,7 @@ static const char *zte_login(struct web *w, const char *password, bool chosen, i
 		 XHR, w->a->host);
 	if (http(w, "POST", zte_paths[w->zte_kind][1], hdr, body) != 200) {
 		explicit_bzero(body, sizeof(body));
+		snprintf(w->why + strlen(w->why), sizeof(w->why) - strlen(w->why), ": the login answered HTTP %d", w->code);
 		return "failed";
 	}
 	explicit_bzero(body, sizeof(body));
@@ -1150,8 +1197,13 @@ static const char *zte_login(struct web *w, const char *password, bool chosen, i
 	res = zs(r, "result");
 	if (res && (!strcmp(res, "0") || !strcmp(res, "4"))) {
 		json_object_put(r);
+		w->why[0] = 0;
 		return NULL;
 	}
+	/* ZTE's own code (3 on a wrong password on the firmwares seen), a short number or word */
+	snprintf(w->why + strlen(w->why), sizeof(w->why) - strlen(w->why), ": the modem answered result %.8s%s",
+		 res && *res && strspn(res, "0123456789abcdefghijklmnopqrstuvwxyz_") == strlen(res) ? res : "?",
+		 json_object_is_type(r, json_type_object) ? "" : " (not JSON)");
 	json_object_put(r);
 	return chosen ? "wrong" : "needed";
 }
@@ -1615,6 +1667,8 @@ json_object *mm_web_signal(const struct mm_web_args *a)
 
 done:
 	json_object_object_add(o, "auth", json_object_new_string(auth));
+	if (w.why[0] && strcmp(auth, "ok"))
+		json_object_object_add(o, "login_step", json_object_new_string(w.why));
 	if (wait_s > 0)
 		json_object_object_add(o, "wait_s", json_object_new_int(wait_s));
 	if (m)
@@ -2008,16 +2062,25 @@ json_object *mm_web_sms(const struct mm_web_args *a, const char *op, const char 
 		/* the counts of the sms-count asked above: the SIM card's boxes too (the owner's E3372, 2026-11-06: Yota's SMS
 		 * of 3 November in the stick's web, none in the list: it sat on the SIM), and the inbox past its first 50 */
 		int local_in = hw_count(&w, "LocalInbox"), sim_in = hw_count(&w, "SimInbox"), sim_out = hw_count(&w, "SimOutbox");
-		int page;
+		int page, n;
+		json_object *failed = json_object_new_array();
 
-		for (page = 1; page <= 4 && hw_sms_box(&w, 1, page, msgs) == 50 && page * 50 < local_in; page++)
+		for (page = 1; page <= 4 && (n = hw_sms_box(&w, 1, page, msgs)) == 50 && page * 50 < local_in; page++)
 			;
-		hw_sms_box(&w, 2, 1, msgs);
-		if (sim_in > 0)
-			hw_sms_box(&w, 5, 1, msgs);
-		if (sim_out > 0)
-			hw_sms_box(&w, 6, 1, msgs);
+		if (n < 0)
+			json_object_array_add(failed, json_object_new_int(1));
+		if (hw_sms_box(&w, 2, 1, msgs) < 0)
+			json_object_array_add(failed, json_object_new_int(2));
+		if (sim_in > 0 && hw_sms_box(&w, 5, 1, msgs) < 0)
+			json_object_array_add(failed, json_object_new_int(5));
+		if (sim_out > 0 && hw_sms_box(&w, 6, 1, msgs) < 0)
+			json_object_array_add(failed, json_object_new_int(6));
 		json_object_object_add(o, "messages", msgs);
+		/* a box the web did not give: the list is not the whole of it (1 inbox, 2 sent, 5 and 6 the SIM card's) */
+		if (json_object_array_length(failed))
+			json_object_object_add(o, "boxes_unread", failed);
+		else
+			json_object_put(failed);
 	} else if (!strcmp(op, "send") && number && text) {
 		char num[96], *body, *esc;
 		size_t need = strlen(text) * 6 + 1;
@@ -2066,6 +2129,8 @@ json_object *mm_web_sms(const struct mm_web_args *a, const char *op, const char 
 		st.last_login = 0;
 done:
 	json_object_object_add(o, "auth", json_object_new_string(auth));
+	if (w.why[0] && strcmp(auth, "ok"))
+		json_object_object_add(o, "login_step", json_object_new_string(w.why));
 	if (wait_s > 0)
 		json_object_object_add(o, "wait_s", json_object_new_int(wait_s));
 	snprintf(st.cookie, sizeof(st.cookie), "%s", w.cookie);
@@ -3195,6 +3260,8 @@ json_object *mm_web_act(const struct mm_web_args *a, const char *op, const char 
 		st.last_login = 0;
 done:
 	json_object_object_add(o, "auth", json_object_new_string(auth));
+	if (w.why[0] && strcmp(auth, "ok"))
+		json_object_object_add(o, "login_step", json_object_new_string(w.why));
 	if (wait_s > 0)
 		json_object_object_add(o, "wait_s", json_object_new_int(wait_s));
 	snprintf(st.cookie, sizeof(st.cookie), "%s", w.cookie);

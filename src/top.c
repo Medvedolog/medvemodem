@@ -266,11 +266,26 @@ static const char *clock_of(long long t, char *buf, size_t len)
 	return buf;
 }
 
+/* the modem's id, its USB serial cut to the last four under the same rule as the IMEI (an external audit of r43, as
+ * the plain console: on some modems that serial is the IMEI) */
+static const char *id_of(json_object *d)
+{
+	static char buf[48];
+	const char *id = str(d, "device_id");
+	size_t n;
+
+	if (!id || !redact || strncmp(id, "usb-serial:", 11))
+		return id;
+	n = strlen(id + 11);
+	snprintf(buf, sizeof(buf), "usb-serial:…%s", n > 4 ? id + 11 + n - 4 : id + 11);
+	return buf;
+}
+
 /* "Стенд (T99W175)", else the model, else the USB product */
 static void name_of(json_object *d, char *buf, size_t len)
 {
 	json_object *mm = get(d, "modemmanager");
-	const char *model = str(mm, "model") ? str(mm, "model") : str(d, "product") ? str(d, "product") : str(d, "device_id");
+	const char *model = str(mm, "model") ? str(mm, "model") : str(d, "product") ? str(d, "product") : id_of(d);
 
 	if (str(d, "name"))
 		snprintf(buf, len, "%s (%s)", str(d, "name"), model ? model : "?");
@@ -811,7 +826,7 @@ static void render_detail(json_object *d, json_object *events)
 	state_of(d, st, sizeof(st));
 	tech_of(mm, tech, sizeof(tech));
 	out("%s%s%s — %s %s · %s", C_BOLD, name, C_OFF, str(mm, "manufacturer") ? str(mm, "manufacturer") : "",
-	    str(mm, "model") ? str(mm, "model") : str(d, "product") ? str(d, "product") : "", str(d, "device_id") ? str(d, "device_id") : "");
+	    str(mm, "model") ? str(mm, "model") : str(d, "product") ? str(d, "product") : "", id_of(d) ? id_of(d) : "");
 	if (g_tab >= 0)
 		out(" %s %s %s  %s %s %s  %s %s %s", g_tab == 0 ? C_INV : "", TAB_NAMES[0][ru], g_tab == 0 ? C_OFF : "",
 		    g_tab == 1 ? C_INV : "", TAB_NAMES[1][ru], g_tab == 1 ? C_OFF : "", g_tab == 2 ? C_INV : "", TAB_NAMES[2][ru], g_tab == 2 ? C_OFF : "");

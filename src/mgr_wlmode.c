@@ -33,8 +33,8 @@
 
 static struct uloop_process proc;
 static struct uloop_timeout kill_timer;
-static bool running, on, manual, known, held_off;	/* held_off: the admin's «off» lasts until the carrier is whole */
-static char doing[8], out_path[PATH_MAX];
+static bool running, on, manual, known, held_off, held_read, limited_now;	/* held_off: the admin's «off» lasts until the carrier is whole */
+static char doing[8], out_path[PATH_MAX], off_why[48];
 static long long lim_since, ok_since, next_check, next_try, since;
 static json_object *last;	/* the helper's last answer */
 
@@ -53,6 +53,59 @@ static const char *opt(const char *k, const char *def)
 static bool enabled(void)
 {
 	return !strcmp(opt("enabled", "0"), "1") && strcmp(opt("manager", ""), "") && strcmp(opt("section", ""), "");
+}
+
+/*
+ * The admin's «on» kept on flash (state/wlmode.manual), only when it is said: a restart of the engine in the mode
+ * read it back as the mode's own, and 180 s of a whole carrier turned it off although auto was off (field report,
+ * 2026-12-06: «wlmode: off» six minutes after the engine started, nobody had asked).
+ */
+static void flag_keep(const char *name, bool v)
+{
+	char path[PATH_MAX];
+	FILE *f;
+
+	if (!state_dir || snprintf(path, sizeof(path), "%s/%s", state_dir, name) >= (int)sizeof(path))
+		return;
+	if (!v) {
+		unlink(path);
+		return;
+	}
+	if ((f = fopen(path, "w"))) {
+		fputs("on\n", f);
+		fclose(f);
+	}
+}
+
+static bool flag_kept(const char *name)
+{
+	char path[PATH_MAX];
+
+	return state_dir && snprintf(path, sizeof(path), "%s/%s", state_dir, name) < (int)sizeof(path) &&
+	       !access(path, F_OK);
+}
+
+static void manual_keep(bool v) { flag_keep("wlmode.manual", v); }
+static bool manual_kept(void) { return flag_kept("wlmode.manual"); }
+
+/*
+ * The admin's «off» lasts until the carrier is whole again (state/wlmode.held, a tester, 2026-12-06): kept on flash, so
+ * an engine restart while the whitelist still holds does not turn the mode back on by itself; «auto» gives it back to
+ * the automation at once.
+ */
+static void held_set(bool v)
+{
+	if (held_off != v || flag_kept("wlmode.held") != v)
+		flag_keep("wlmode.held", v);
+	held_off = v;
+}
+
+static void held_load(void)
+{
+	if (!held_read) {
+		held_off = flag_kept("wlmode.held");
+		held_read = true;
+	}
 }
 
 static void notify(const char *what)
@@ -84,8 +137,13 @@ static void exited(struct uloop_process *p, int ret)
 		on = r && jstr(r, "manager");
 		if (on) {
 			since = json_object_get_int64(json_object_object_get(r, "since"));
-			ULOG_INFO("wlmode: the mode was on before this engine (%s): kept until the whitelist ends\n", jstr(r, "server"));
+			manual = manual_kept();
 			next_check = now + WL_CHECK_MS;
+			ULOG_INFO("wlmode: the mode was on before this engine (%s): %s\n", jstr(r, "server"),
+				  manual ? "turned on by the admin, kept until the admin turns it off" :
+				  "kept until the whitelist ends");
+		} else if (manual_kept()) {
+			manual_keep(false);	/* the mode is off: an admin's «on» kept from before has nothing to hold */
 		}
 	} else if (!strcmp(doing, "on")) {
 		if (ok && r) {
@@ -96,17 +154,25 @@ static void exited(struct uloop_process *p, int ret)
 				since = (long long)time(NULL);
 			next_check = now + WL_CHECK_MS;
 			ULOG_WARN("wlmode: on, server %s%s\n", jstr(r, "server") ? jstr(r, "server") : "?", manual ? " (by the admin)" : "");
+			/* the LAN asked whole and refused: the direct section does not guard it (docs/WL-ROUTING-AND-SERVER-CHECKS-TZ.md §3.0) */
+			if (jstr(r, "whole") && *jstr(r, "whole"))
+				ULOG_WARN("wlmode: the LAN and the router not routed whole: the direct section %s\n", jstr(r, "whole"));
 			if (!was)
 				notify("on");
 		} else {
 			ULOG_WARN("wlmode: could not turn on: %s\n", r && jstr(r, "error") ? jstr(r, "error") : "the helper failed");
 			next_try = now + WL_RETRY_MS;
+			/* the admin's «on» failed: not kept, or it would block the automation with the mode off (audit r39) */
+			if (!on && manual) {
+				manual = false;
+				manual_keep(false);
+			}
 		}
 	} else if (!strcmp(doing, "off")) {
 		if (ok) {
 			on = false;
 			since = 0;
-			ULOG_WARN("wlmode: off, the manager's settings given back\n");
+			ULOG_WARN("wlmode: off (%s), the manager's settings given back\n", off_why[0] ? off_why : "?");
 			notify("off");
 		} else {
 			ULOG_WARN("wlmode: could not turn off: %s\n", r && jstr(r, "error") ? jstr(r, "error") : "the helper failed");
@@ -114,6 +180,12 @@ static void exited(struct uloop_process *p, int ret)
 		}
 	} else if (!strcmp(doing, "check")) {
 		next_check = now + WL_CHECK_MS;
+		/* a site of the probe list left through the tunnel: the helper took the LAN and the router out of it (FR-1.0d) */
+		if (r && json_object_get_boolean(json_object_object_get(r, "dropped"))) {
+			ULOG_WARN("wlmode: %s went through the tunnel: the LAN and the router taken out of it until the mode turns off\n",
+				  jstr(r, "leak") ? jstr(r, "leak") : "a site of the probe list");
+			notify("leak");
+		}
 		if (r && json_object_get_boolean(json_object_object_get(r, "moved"))) {
 			ULOG_WARN("wlmode: the pinned server stopped answering: moved to %s\n", jstr(r, "server"));
 			notify("server");
@@ -209,10 +281,12 @@ static void turn_on(void)
 	run("on", args);
 }
 
-static void turn_off(void)
+/* why: said in the log with the result (the field report asked who turned it off) */
+static void turn_off(const char *why)
 {
 	static const char *const args[] = { "wlmode", "off", NULL };
 
+	snprintf(off_why, sizeof(off_why), "%s", why);
 	run("off", args);
 }
 
@@ -221,6 +295,8 @@ void wlmode_tick(const char *level)
 	long long now = now_mono_ms();
 	bool limited = level && !strcmp(level, "limited"), whole = level && !strcmp(level, "ok");
 
+	/* the admin's «off» read before anything, so the view says it from the engine's first second (audit r39) */
+	held_load();
 	if (running)
 		return;
 	if (!known) {
@@ -229,16 +305,26 @@ void wlmode_tick(const char *level)
 		run("status", args);
 		return;
 	}
+	limited_now = limited;
 	lim_since = limited ? (lim_since ? lim_since : now) : 0;
 	ok_since = whole ? (ok_since ? ok_since : now) : 0;
-	if (whole)
-		held_off = false;
+	/* ends after clear_s of a whole carrier, as the mode's own «off»: one good check is not the end of the whitelist */
+	if (held_off && ok_since && now - ok_since >= atoll(opt("clear_s", "180")) * 1000) {
+		held_set(false);
+		ULOG_INFO("wlmode: the carrier is whole again, the admin's «off» ends: the automation is back\n");
+	}
 	if (now < next_try)
 		return;
 	if (!enabled()) {
+		if (held_off)
+			held_set(false);	/* the permission taken away: the admin's «off» has nothing left to hold */
+		if (manual && !on) {
+			manual = false;
+			manual_keep(false);
+		}
 		/* switched off with the mode on: the manager's settings back */
 		if (on)
-			turn_off();
+			turn_off("the mode was switched off in the settings");
 		return;
 	}
 	if (!on && !manual && !held_off && !strcmp(opt("auto", "1"), "1") && lim_since &&
@@ -246,8 +332,10 @@ void wlmode_tick(const char *level)
 		turn_on();
 		return;
 	}
-	if (on && !manual && ok_since && now - ok_since >= atoll(opt("clear_s", "180")) * 1000) {
-		turn_off();
+	/* the carrier whole again: off, but only what the whitelist itself turned on (auto on, no admin's «on») */
+	if (on && !manual && !strcmp(opt("auto", "1"), "1") && ok_since &&
+	    now - ok_since >= atoll(opt("clear_s", "180")) * 1000) {
+		turn_off("the carrier is whole again");
 		return;
 	}
 	if (on && now >= next_check) {
@@ -263,11 +351,18 @@ json_object *wlmode_view(void)
 
 	if (!enabled() && !on)
 		return NULL;
+	held_load();
 	o = json_object_new_object();
 	json_object_object_add(o, "enabled", json_object_new_boolean(enabled()));
 	json_object_object_add(o, "auto", json_object_new_boolean(!strcmp(opt("auto", "1"), "1")));
 	json_object_object_add(o, "on", json_object_new_boolean(on));
 	json_object_object_add(o, "manual", json_object_new_boolean(manual));
+	/* three states for the pages (a tester, 2026-12-06): allowed (enabled), active (on), off by hand until the
+	 * whitelist ends (held_off); and whether the carrier limits now */
+	json_object_object_add(o, "held_off", json_object_new_boolean(held_off && !on));
+	json_object_object_add(o, "limited", json_object_new_boolean(limited_now));
+	if (!on && off_why[0])
+		json_object_object_add(o, "off_why", json_object_new_string(off_why));
 	if (since)
 		json_object_object_add(o, "since", json_object_new_int64(since));
 	json_object_object_add(o, "manager", json_object_new_string(opt("manager", "")));
@@ -286,6 +381,13 @@ json_object *wlmode_view(void)
 			json_object_object_add(o, "delay_ms", json_object_get(json_object_object_get(last, "delay_ms")));
 		if (jstr(last, "error"))
 			json_object_object_add(o, "error", json_object_new_string(jstr(last, "error")));
+		/* why the LAN was not routed whole (none, missing, off, not_direct, below): the pages say what to fix */
+		if (on && jstr(last, "whole") && *jstr(last, "whole")) {
+			json_object_object_add(o, "whole_refused", json_object_new_string(jstr(last, "whole")));
+			/* «leak»: the site of the probe list seen going through the tunnel */
+			if (jstr(last, "leak") && *jstr(last, "leak"))
+				json_object_object_add(o, "leak", json_object_new_string(jstr(last, "leak")));
+		}
 	}
 	return o;
 }
@@ -317,14 +419,16 @@ int m_wlmode(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_requ
 			json_object_object_add(o, "result", json_object_new_string("busy"));
 		} else {
 			manual = !strcmp(a, "on");
-			held_off = !strcmp(a, "off");
+			held_set(!strcmp(a, "off"));
+			held_read = true;
 			next_try = 0;
 			if (!strcmp(a, "on"))
 				turn_on();
 			else if (!strcmp(a, "off") && on)
-				turn_off();
+				turn_off("asked by the operator");
 			if (strcmp(a, "on"))
 				manual = false;
+			manual_keep(manual);
 			ULOG_INFO("wlmode: %s asked by the operator\n", a);
 			json_object_object_add(o, "result", json_object_new_string("started"));
 		}

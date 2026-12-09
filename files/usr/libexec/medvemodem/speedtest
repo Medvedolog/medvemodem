@@ -34,8 +34,8 @@ UP_URLS=${MEDVEMODEM_SPEED_UP:-https://speedtest.mysputnik.ru/backend/empty.php 
 # its probe list, asked through the same device, names the nearest CDN's 50 MB file and its upload address; on the
 # owner's bench both answered 200 through a modem. Without an answer (or jsonfilter) the servers above are the only ones
 YANDEX=${MEDVEMODEM_SPEED_YANDEX-https://yandex.ru/internet/api/v0/get-probes}
-BLOB=
-trap 'rm -f "$BLOB"' EXIT
+BLOB= GOT=
+trap 'rm -f "$BLOB" "$GOT"' EXIT
 SLEEP=${MEDVEMODEM_SPEED_TICK:-1}
 
 printf '%s' "$DEV" | grep -Eqx '[A-Za-z0-9_.@-]{1,15}' || { echo '{"error":"bad device"}'; exit 2; }
@@ -44,6 +44,8 @@ case "$DOWN_S$UP_S" in *[!0-9]*) echo '{"error":"bad duration"}'; exit 2 ;; esac
 [ "$DOWN_S" -ge 1 ] && [ "$DOWN_S" -le 60 ] && [ "$UP_S" -ge 1 ] && [ "$UP_S" -le 60 ] || { echo '{"error":"bad duration"}'; exit 2; }
 # the upload's blob in a file of its own, not a name another process can guess
 BLOB=$(mktemp /tmp/medvemodem-speed.XXXXXX) || { echo "{\"device\":\"$DEV\",\"error\":\"no temporary file\"}"; exit 1; }
+# what curl itself says it took (-w): the device's counter has every other client's traffic too
+GOT=$(mktemp /tmp/medvemodem-speed.XXXXXX) || { echo "{\"device\":\"$DEV\",\"error\":\"no temporary file\"}"; exit 1; }
 [ -r "$SYS/$DEV/statistics/rx_bytes" ] || { echo "{\"device\":\"$DEV\",\"error\":\"no such network device\"}"; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "{\"device\":\"$DEV\",\"error\":\"curl is not installed\"}"; exit 1; }
 
@@ -66,13 +68,18 @@ curl_error() {
 # with its length (a field report, r183: one endless chunked stream of zeros got an HTTP error from the server, and the
 # card said «скорость не измерена»). An HTTP error after a post went through is the server's limit, not a failure
 upload() {	# <secs> <url>
+	_cpid=''
+	trap '[ -z "$_cpid" ] || { kill "$_cpid" 2>/dev/null; wait "$_cpid" 2>/dev/null; }; exit 143' TERM
 	_end=$(( $(date +%s) + $1 )) _ok='' _rc=0
 	[ -s "$BLOB" ] || dd if=/dev/zero of="$BLOB" bs=65536 count=16 2>/dev/null || return 23
 	while :; do
 		_left=$(( _end - $(date +%s) ))
 		[ "$_left" -gt 0 ] || break
+		# in the background and waited for: measure's kill at the time's end stops the post too, not this shell alone
 		curl -s -f -m "$_left" --interface "if!$DEV" -X POST -H 'Content-Type: application/octet-stream' \
-			--data-binary @"$BLOB" -o /dev/null "$2"
+			--data-binary @"$BLOB" -o /dev/null "$2" &
+		_cpid=$!
+		wait "$_cpid"
 		_rc=$?
 		case "$_rc" in
 		0) _ok=1; continue ;;
@@ -88,25 +95,39 @@ upload() {	# <secs> <url>
 measure() {	# <rx_bytes|tx_bytes> <secs> <command...>
 	_c=$1 _s=$2
 	shift 2
-	_first=$(counter "$_c") _prev=$_first _rates='' _done=''
-	"$@" </dev/null >/dev/null 2>&1 &
+	_first=$(counter "$_c") _prev=$_first _rates='' _done='' _gone='' _reset=''
+	_ix=$(cat "$SYS/$DEV/ifindex" 2>/dev/null)
+	: > "$GOT"
+	"$@" </dev/null >"$GOT" 2>/dev/null &
 	_pid=$!
 	_i=0
 	while [ "$_i" -lt "$_s" ]; do
 		sleep "$SLEEP"
-		_now=$(counter "$_c")
+		# the device gone in the middle (the modem fell off USB: a 7 Dec 2026 tester's EP06-E under the upload): its
+		# counter is no more, a zero read would be a negative speed
+		_now=$(cat "$SYS/$DEV/statistics/$_c" 2>/dev/null) || { kill "$_pid" 2>/dev/null; wait "$_pid" 2>/dev/null; _gone=$_i; break; }
+		# a device made anew under the same name (a USB rebind between two ticks): another ifindex, or its counter
+		# started again from zero; not a speed, and not a measurement of this link any more (the external audit of
+		# fb354160, ST-02: a negative speed with exit 0)
+		if [ "$_now" -lt "$_prev" ] || [ "$(cat "$SYS/$DEV/ifindex" 2>/dev/null)" != "$_ix" ]; then
+			kill "$_pid" 2>/dev/null; wait "$_pid" 2>/dev/null; _reset=$_i; break
+		fi
 		_rates="$_rates${_rates:+,}$(( (_now - _prev) * 8 / 1000 / SLEEP ))"
 		_prev=$_now
 		_i=$((_i + 1))
 		kill -0 "$_pid" 2>/dev/null || { _done=1; break; }
 	done
-	if [ -n "$_done" ]; then
+	if [ -n "$_gone" ]; then
+		_err="the network device went away after $_gone s"
+	elif [ -n "$_reset" ]; then
+		_err="the network device was made anew after $_reset s"
+	elif [ -n "$_done" ]; then
 		# curl ended by itself: its exit says whether that was the file's end or a failure
 		wait "$_pid" 2>/dev/null; _rc=$?
 	else
 		kill "$_pid" 2>/dev/null; wait "$_pid" 2>/dev/null; _rc=28	# our time ran out: a measurement
 	fi
-	_err=$(curl_error "$_rc")
+	[ -n "$_gone$_reset" ] || _err=$(curl_error "$_rc")
 	printf '{"kbps":[%s],"bytes":%s%s}' "$_rates" "$(( _prev - _first ))" "${_err:+,\"error\":\"$_err\"}"
 }
 
@@ -115,26 +136,57 @@ if [ -n "$YANDEX" ] && command -v jsonfilter >/dev/null 2>&1; then
 	_yd=$(printf '%s' "$_probes" | jsonfilter -e '@.download.probes[0].url' 2>/dev/null)
 	_yu=$(printf '%s' "$_probes" | jsonfilter -e '@.upload.probes[0].postUrl' 2>/dev/null)
 	[ -n "$_yu" ] || _yu=$(printf '%s' "$_probes" | jsonfilter -e '@.upload.probes[0].url' 2>/dev/null)
-	case "$_yd" in https://*) DOWN_URLS="$_yd $DOWN_URLS" ;; esac
-	case "$_yu" in https://*) UP_URLS="$_yu $UP_URLS" ;; esac
+	# an address only of a URL's own characters: no space to split the list, no quote to break the JSON line
+	case "$_yd" in *[!A-Za-z0-9._~:/?=\&%+,@-]*) ;; https://?*) DOWN_URLS="$_yd $DOWN_URLS" ;; esac
+	case "$_yu" in *[!A-Za-z0-9._~:/?=\&%+,@-]*) ;; https://?*) UP_URLS="$_yu $UP_URLS" ;; esac
 fi
 
-# a failure before a byte went: the next server; a failure later is the link's, measured as it is
+# the system log, at the start and with the result (the owner, 2026-12-07: «в журнал замер надо показывать и средние
+# параметры»): a modem that falls off USB during the test then shows beside the kernel's «USB disconnect»
+say() { logger -t medvemodem "speedtest $DEV: $*" 2>/dev/null; }
+# one direction in words: the average over the seconds measured, the peak second, the volume and the server
+summary() {	# <json> <host>
+	_r=$(printf '%s' "$1" | sed -n 's/.*"kbps":\[\([^]]*\)\].*/\1/p' | tr ',' ' ')
+	_b=$(printf '%s' "$1" | sed -n 's/.*"bytes":\([0-9-]*\).*/\1/p')
+	_e=$(printf '%s' "$1" | sed -n 's/.*"error":"\([^"]*\)".*/\1/p')
+	_n=0 _pk=0
+	for _x in $_r; do _n=$((_n + 1)); [ "$_x" -gt "$_pk" ] && _pk=$_x; done
+	_avg=0
+	[ "$_n" -gt 0 ] && [ "${_b:-0}" -gt 0 ] && _avg=$(( _b * 8 / 1000 / _n ))
+	printf 'avg %d.%d Mbit/s, peak %d.%d Mbit/s, %d MB in %d s (%s)%s' $((_avg / 1000)) $((_avg % 1000 / 100)) \
+		$((_pk / 1000)) $((_pk % 1000 / 100)) $(( ${_b:-0} / 1000000 )) "$_n" "$2" "${_e:+: $_e}"
+}
+say "started (download up to $DOWN_S s, then upload up to $UP_S s)"
+
+# a failure before a byte went: the next server; a failure later is the link's, measured as it is. The bytes are curl's
+# own (-w size_download), not the device's counter: other clients' traffic on it made a server that never answered look
+# like a measured one (the external audit of fb354160, ST-01)
 failed_early() {
 	case "$1" in *'"error"'*) ;; *) return 1 ;; esac
-	_b=$(printf '%s' "$1" | sed 's/.*"bytes":\([0-9]*\).*/\1/')
-	[ "${_b:-0}" -lt 200000 ]
+	_b=$(cat "$GOT" 2>/dev/null)
+	_b=${_b%%.*}
+	case "$_b" in ''|*[!0-9]*) _b=0 ;; esac
+	[ "$_b" -lt 200000 ]
 }
 for url in $DOWN_URLS; do
-	down=$(measure rx_bytes "$DOWN_S" curl -s -f -m "$DOWN_S" --interface "if!$DEV" -o /dev/null "$url")
+	down=$(measure rx_bytes "$DOWN_S" curl -s -f -m "$DOWN_S" --interface "if!$DEV" -o /dev/null -w '%{size_download}' "$url")
 	DOWN_URL=$url
+	case "$down" in *'went away'*|*'made anew'*) break ;; esac
 	failed_early "$down" || break
 done
 # an upload error means no post went through (upload() forgives one after a success): the server refused, whatever the
 # counter says (rt.ru took 1 MB before its 403), so the next one is tried
+# the modem gone during the download, or its device made anew (maybe another modem's now, another SIM's traffic): no
+# upload to measure, and no server to blame
+case "$down" in *'made anew'*) UP_SKIP='the network device was made anew during the download' ;; *) UP_SKIP='' ;; esac
 for url in $UP_URLS; do
+	[ -r "$SYS/$DEV/statistics/tx_bytes" ] || UP_SKIP=${UP_SKIP:-no such network device}
+	[ -z "$UP_SKIP" ] || { up="{\"kbps\":[],\"bytes\":0,\"error\":\"$UP_SKIP\"}" UP_URL=$url; break; }
 	up=$(measure tx_bytes "$UP_S" upload "$UP_S" "$url")
 	UP_URL=$url
+	# the modem gone mid-upload: its measure and its reason stand, no next server to overwrite them (the audit's second
+	# report: the next one's «no such network device» took the place of both)
+	case "$up" in *'went away'*|*'made anew'*) break ;; esac
 	case "$up" in *'"error"'*) ;; *) break ;; esac
 done
 host=$(printf '%s' "$DOWN_URL" | sed -e 's#^[a-z]*://##' -e 's#/.*##')
@@ -142,5 +194,6 @@ uphost=$(printf '%s' "$UP_URL" | sed -e 's#^[a-z]*://##' -e 's#/.*##')
 err=''
 case "$down" in *'"error"'*) err="the download failed: $(printf '%s' "$down" | sed 's/.*"error":"\([^"]*\)".*/\1/')" ;; esac
 case "$up" in *'"error"'*) err="${err:+$err; }the upload failed: $(printf '%s' "$up" | sed 's/.*"error":"\([^"]*\)".*/\1/')" ;; esac
+say "download $(summary "$down" "$host"); upload $(summary "$up" "$uphost")"
 printf '{"device":"%s","server":"%s","up_server":"%s","down":%s,"up":%s%s}\n' "$DEV" "$host" "$uphost" "$down" "$up" "${err:+,\"error\":\"$err\"}"
 [ -z "$err" ]

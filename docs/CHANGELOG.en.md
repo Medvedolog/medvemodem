@@ -2,6 +2,242 @@
 
 Newest changes first. For acceptance checks specific to a build, see its release description in [GitHub Releases](https://github.com/Medvedolog/medvemodem/releases). This English history follows the [Russian changelog](CHANGELOG.md); earlier pre-release and source-only notes below are retained as historical snapshots.
 
+## 0.16.0-alpha1-r50 — 2026-12-09
+Bench build: `bench-v0.16.0_alpha1-r50-a332898`.
+
+- **A hung control channel is cured by the modem's own restart**: when the modem answers ModemManager neither over QMI
+  nor MBIM, QMI runs out of clients, or ModemManager fails the modem («unknown capabilities»), MedveModem restarts the
+  modem with `AT+CFUN=1,1` — any model whose AT answers (except the Fibocom FM350 and Huawei sticks, which it harms).
+  If that fails, a USB reset; then the card advises unplugging the router's power.
+- **A fragile modem (DW5821e/T77W968) is not read over AT while ModemManager probes it** (5 minutes at most). The
+  «ModemManager holds no modem» recovery no longer repeats for hours: a control restart, a USB reset, then advice on
+  the card — ModemManager's log or the «QMI» USB composition.
+- **Modem settings, «Who drives the modem»**: a box of its own with a prominent heading; it shows which service drives
+  the modem now and which the model's or family's profile advises. The interface line says «The interface is set up by
+  MedveModem» instead of the misleading «driven by MedveModem».
+- **Carrier aggregation**: a blue frame around every active carrier; RSRP and RSRQ for the secondary bands where the
+  modem reports them (Qualcomm: in its neighbour cell table).
+- **Dashboard**: a frozen modem has no «Look into it» and no repeated events; a refused «Connect» gives its reason in the
+  page's language; the advice after a failed USB reset shows only while the trouble lasts.
+- **SMS alert recipients** are added and deleted right in «Settings → Notifications» and on the «Whitelists» page:
+  into the shared address book, no modem's SMS tab needed.
+- **External audit fixes**: the reset over AT never fires on a modem ModemManager holds; a reset after which the modem
+  did not leave USB counts as failed and does not loop; an AT port held by another program or ModemManager, or moved
+  to another modem, is left alone; a stopped ModemManager no longer blocks a fragile modem's reads; «Restart the
+  modem» is not offered when nothing can restart it; a frozen modem has no «Speed» or «Services» in the bot.
+
+- **An interface written for the other USB composition is rewritten by itself**: after the modem's composition changed
+  (MBIM to QMI or back) its interface kept the old protocol; OpenWrt's helper held the control port, no session came up
+  and ModemManager could not take the modem. The dashboard and the modem page say so alike, with no advice to stop
+  smstools; «Restored automatically» is not shown while there is no connection.
+- **The APN is not lost when the interface is set up again**: a SIM that does not answer at that moment leaves the
+  interface with the APN it was made with.
+- **A frozen modem** no longer shows «Reading the modem's data…» for good.
+
+## 0.16.0-alpha1-r49 — 2026-12-09
+Bench build: `bench-v0.16.0_alpha1-r49-b57fb19`.
+
+- **A link no strict check answers through is taken down**: when the plain check passes but every check through the
+  modem itself stays silent twice in a row (3 minutes apart), the link counts as no internet. A taken link comes back
+  on proof of the internet only (a verified certificate or a 204), not on a check that merely failed: no more flapping.
+- **A frozen modem is really touched by no one**: no background web SMS reading, SMS/USSD, applying or rolling back its
+  connection settings, reach or DNS checks (when its interface stayed up), pinning, FCC unlock or reordering (the bot
+  shows no arrows for it or its neighbour). The bot leaves it out of public IPs and the services check.
+- **A proxy password with a space or a `*`** is no longer cut or mangled when the proxy is checked or its login carried over.
+- **Restart services when the internet is back** never restarts the router's own services (network, firewall, dnsmasq,
+  rpcd, uhttpd and others), ModemManager or MedveModem itself, even if listed by mistake.
+- **Updates** order pre-releases correctly (alpha < beta < rc < release): an older alpha is never taken for newer than a release.
+- Smaller robustness fixes: parsing the arbitration's answer, a portal's redirect address (IPv6, `*`), at most 24
+  requests at once to a modem's web through the router, stopping the whitelist emulation timer.
+
+## 0.16.0-alpha1-r48 — 2026-12-08
+Bench build: `bench-v0.16.0_alpha1-r48-c3fbe84`.
+
+- **A link with no internet is no longer taken for the whole internet**: after the plain check passes, MedveModem asks
+  again through the modem as phones do (HTTPS to 1.1.1.1 and 8.8.8.8 with the certificate verified, `generate_204`). A
+  certificate that does not verify or a page instead of 204 is a carrier proxy or the modem itself: the link counts as
+  no internet and takes no traffic. The plain checks stay; silence leaves their verdict. Off: `core.reach_arbiter '0'`.
+- **Bot: a channel's screen has its buttons again** (main, up, down, pin): a pin left in the settings for a modem that is
+  not in the router hid them; it is now shown in «Channels» with «Clear the pin».
+- **A modem behind another manager's `xmm` interface is left alone**: its AT port could be handed to ModemManager. The
+  neighbour check also finds that manager's build without scripts, by its files.
+- **Bot: easier «Channels»**: two lines a channel (state; operator, latency, signal) and ⬆️⬇️ right in the list, so the
+  order changes without opening a channel. The failover exclusion is a «Manual only» switch on the channel's screen,
+  beside «Speed» and «Services». Whitelists have their own command, /whitelists.
+
+## 0.16.0-alpha1-r47 — 2026-12-08
+Bench build: `bench-v0.16.0_alpha1-r47-9c30505`.
+
+- **QModem core updated to 3.3.0_p20261117** (stable, f9dd0af1): atomic, serialized modem cache (a timed-out AT command
+  no longer leaves a torn cache), SIM slot query bounded to 3 s with fixed `GTDUALSIM` parsing, Fibocom `GTACT` read-back
+  and a network code in place of a «Generic»/«Unknown» carrier. Our stop/dial fixes (0001–0003) are kept.
+- **FM350 no longer shows the operator «Generic»**: that name (or «Unknown», or blank) keeps the network code.
+- **The uplink-switch SMS alert names a wired WAN plainly**: «WAN (PPPoE)», «WAN (L2TP)», «WAN (cable, eth1)».
+- **Interactive LuCI demo** (`docs/mockups/luci-app-medvemodem-live.html`, `docs/LUCI-DEMO.md`); a failed channel's
+  reason now shows as text there.
+
+## 0.16.0-alpha1-r46 — 2026-12-08
+
+- **A backup is called ready only after a recent check**, and the time of that check is shown. A check older than
+  11 minutes makes it neither ready nor failed: the time of its last check is said instead (overview, card, channels
+  table, modem page).
+- **A modem card's button says what it does:** «Reconnect internet», «Restart the network search» and the other steps by
+  name (with how long the link breaks), «Enter the PIN», «Start QModem's connection»; with nothing to do in place,
+  «Look into it» opens every problem, the last check and a link to the diagnostics under the card.
+- **A press's progress and outcome stay in the card:** «Connecting…» → «The connection is up, checking the internet…» →
+  «The internet through … works» or why not. A failure stays in the card, not in a corner toast that fades.
+- **«Check the connection» on the card** when the link is up without internet, or a backup was not checked lately.
+- **Whitelists: two readings on top**, what the channels show and what MedveModem does.
+- **podkop named as it is:** its «direct» rule, not a section, in LuCI and in the bot; the «Put «direct» above the
+  tunnel» button explains what it does. The access history no longer collapses into a column on a narrow screen.
+- **An operator's SMS are marked by a grey «operator» word** beside the name, not by a blue bar taken for «unread».
+  A sender written «MTC» in Latin letters is an operator too.
+- **A wired channel in `ubus call medvemodem uplink` says where its traffic is counted:** `counter` is `hardware` (the
+  port's counters) or `netdev` (the kernel's), `counter_dev` the device.
+- Audit fixes: a memory leak on an invalid «forget» call; one interface that cannot be removed no longer holds back the
+  others in a busy USB port.
+
+## 0.16.0-alpha1-r45 — 2026-12-08
+
+- **The wired WAN's traffic is counted in full:** with hardware flow offload (MT7981 and the like) the bytes come from the
+  port itself, not from the kernel the offloaded traffic passes by. A 60 MB download used to show as 1.5 MB.
+- **«Forget» takes a disconnected modem off the list:** its «disconnected from USB» card and the modem count no longer
+  keep it until the service restarts.
+- **Installing the LuCI package no longer cuts off whoever installs it:** rpcd restarts a few seconds after the install,
+  not in the middle of it (an install from LuCI's package page could lose its result).
+
+## 0.16.0-alpha1-r44 — 2026-12-08
+
+No bench build: the CI package install check failed (as r43's did); the changes went into r45.
+
+- **A gone modem's interface is removed**, not only taken down, when another modem works in its USB port: two interfaces
+  on one device no longer take the connection from each other (ModemManager gives one per modem).
+- **An «unavailable» interface of a modem ModemManager holds is available again:** after «no SIM» (SIM inserted,
+  «Connect» pressed) netifd no longer answers `NO_DEVICE` forever, and the interface comes up.
+- **Another interface of the same modem holds the connection:** that reason is shown and no modem reset is made — it
+  would not help.
+- **Removing an interface during a reload or another operation** no longer refuses: the interface is taken down at once
+  and removed once the operation ends.
+
+## 0.16.0-alpha1-r43 — 2026-12-08
+
+No bench build: the CI package install check failed twice on different OpenWrt releases; the changes went into r44.
+
+- **Updates come from wherever the version is newer:** with the owfeed repository added, the router compares it with
+  GitHub Releases and installs the newer version; with GitHub unreachable, from owfeed. The self-update, the add-ons and
+  the installer no longer stick to an older owfeed version once GitHub has a newer one.
+- **OpenWrt SNAPSHOT:** the installer and the self-update install the 25.12.6 packages (warning that compatibility is not
+  guaranteed); an early installer exit no longer skips restoring the services.
+- **Whitelist mode:** «Move the section up» puts the «direct» section above the tunnel's in the manager's settings (behind
+  a confirmation; the manager reloads its routing once); with unsaved UCI changes the button refuses rather than saving
+  them along.
+- **ModemManager is restarted only** when it really sees no modem at all (a garbled `mmcli` reply could restart it).
+- **TTL fix:** the incoming TTL is raised after port forwarding (DNAT), so a reply on a forwarded port gets it too; a table
+  left behind is an error, and the engine retries a failed attempt after a minute.
+- **Failover:** a pin taken off while no link answers sends the traffic back where it was before the pin; the service's
+  stop mark is written even when its directory is missing.
+- **Console:** the plain view masks an id made of the USB serial and lists a present modem by its port; `top` with masking
+  hides the serial.
+- The supported modems list proofread, its test dates in words; bear humour in the README.
+
+## 0.16.0-alpha1-r42 — 2026-12-07
+
+**New**
+- **Updates through the owfeed community repository** (in case GitHub is blocked): «Settings → Update» has «Add the
+  owfeed repository» and an «Update source» row. With it added, the self-update, the add-ons (lpac, the bot) and the SSH
+  installer install MedveModem by name from its signed index, without GitHub; while the repository carries no MedveModem,
+  updates still come from GitHub Releases.
+- **Incoming TTL:** every 10 minutes the service checks the TTL arriving through each modem; an operator sending TTL 1
+  (the router online, the LAN not) is shown on the card, in the journal and in the bot. The modem page has a box raising
+  the incoming TTL for the LAN to 64 (off by default).
+- **Bot, «Channels»:** two levels — a button per channel, each channel with its own screen of worded actions (make main,
+  up/down, pin/unpin, speed test); the channels come in priority order, as their buttons.
+- **Pinning a channel:** unpinned on the pinned modem's card only; while a pin holds, other modems offer neither «make
+  main» nor «pin»; the bot's modem card has «📌 Pin as the only channel» / «📍 Unpin», the channels table 📌 and the SIM's
+  operator.
+- **CLI:** on a terminal `medvemodem list`, `status`, `uplink`, `show` print a short table instead of JSON; JSON with `-e`
+  or `--json` (scripts and pipes as before).
+- **Speed test** writes its start and each direction's averages to the system log.
+- **LuCI, whitelists:** the mode card moved under the status; the site list is «Sites whose connections are checked», «Routing
+  package» is «Manager».
+
+**Fixes**
+- **Another modem's ModemManager interface:** a gone modem's interface no longer comes up on the modem now in its port
+  (one carrier's APN on another's SIM, the second modem lost its route, the speed test and recovery failed).
+- **ModemManager did not take a modem** after all the reports (drivers after it, `mmcli -L` empty): the service restarts
+  ModemManager once itself — only while it holds no other modem and not during a recovery; after a USB composition switch
+  the reports start again.
+- **A protocol netifd has not loaded** (ModemManager installed after the boot): instead of endless recovery the service
+  says at once that the router needs a restart; the installer says the same.
+- **Packages:** the service requires curl and ca-bundle (the speed test and checks failed without them), LuCI
+  luci-proto-modemmanager, luci-proto-qmi and luci-proto-mbim (without them mm* interfaces were an unknown protocol on
+  the Interfaces page).
+- **A stop right after the start** is no longer lost (procd no longer kills the service 5 s later).
+- **HiLink SMS (E3372):** firmwares taking each token once no longer give empty boxes — a new token is asked; a box not
+  read is said, not passed off as empty.
+- **LuCI:** the blue frame of read SMS fades after a few seconds; the dashboard says «Diagnostics» instead of «Fix» when
+  there is nothing to run; «Interfaces without a modem» is read again after «Forget», and one already gone is said; words
+  LuCI's base catalog translates otherwise are fixed.
+- **AT history:** a refused IMEI write is kept without the number; the CLI hides the EID and PIN/PUK.
+- **CLI:** a uqmi stuck on an old cdc-wdm is no longer named the holder of a new port with the same name.
+- **Whitelist mode:** the server hints work again under podkop-exp (its running configuration is read) and no longer time
+  out on a large subscription; podkop-exp 0.8's mixed proxy login is honoured for the router's proxy, package downloads
+  and the bot; unnamed podkop rules and sources are no longer missed; forkop's automatic server choice after an unpin is
+  shown right; a blocked connection is no longer taken for a leak; a server the manager refused no longer leaves the mode
+  «on» after a service restart.
+- **Speed test:** a dead server is no longer taken as measured because of other traffic; a modem gone or made anew
+  mid-test is said instead of a negative speed; a stopped test waits for its upload.
+- **Bot:** a speed test's confirmation belongs to the modem it asked about (after a replug another modem with that name is
+  not measured) and is not started on stale data when the service did not answer; a pinned channel has no ⬆️/⬇️.
+- **Service** (external audit): a ModemManager restart held back by its guard is no longer lost; a frozen modem takes no
+  part in parking one port's interfaces and gets no TTL probe; a pinned modem gone since the boot is unpinned; the network
+  config is no longer re-read from flash every 15 s.
+
+## 0.16.0-alpha1-r41 — 2026-12-06
+
+- **Whitelist mode, the «direct» section:** the settings choose the podkop/forkop section of the sites that must never go
+  through the tunnel (Yandex, Gosuslugi, banks, MAX): in forkop one with the action Bypass, in podkop a rule whose servers
+  are all «direct»; its list is kept in the manager's own settings. **Behaviour change:** with «the whole LAN» or «the
+  router» already on, and no such section (or one switched off, not direct, or below the tunnel's section), the LAN and
+  the router are no longer routed whole; the page says what to fix. The old behaviour: the box «Route the whole LAN even
+  without a direct section».
+- **Connection check:** a list of sites in the settings (e.g. gosuslugi.ru); while the whole LAN goes through the tunnel,
+  MedveModem looks at the manager's open connections every 5 minutes, and a listed site leaving through the tunnel takes
+  the LAN and the router out of it until the mode turns off (the server stays). «Check» shows how the sites go now.
+- The LAN subnet and the hints no longer fail on BusyBox awk without math support.
+
+## 0.16.0-alpha1-r40 — 2026-12-06
+
+- **Whitelist mode:** an admin's «on» that failed is no longer kept as manual and no longer blocks the automation; «off by
+  hand» ends only after several minutes without a whitelist, not on one good check; after a service restart the mode
+  found on is checked on schedule; «back to automatic» is not shown with the automation off and keeps its answer.
+- **«Connect»** is not offered for a frozen modem or one in storage or service mode.
+- **Bot, «Channels»:** no ⭐ or 📌 for a frozen modem; a pinned modem that is gone can be unpinned. «Maintenance»: reboot
+  and restart timed by the monotonic clock, the refusal's reason shown.
+- **«Forget»** also drops the remembered model; the saved modems list in the settings updates at once.
+- **Classic usb_modeswitch** on the router: the modem page says it serves Huawei only and suggests usb-modeswitch.
+- **Whitelist mode, the podkop/forkop section list:** the section's name as the manager's own page shows it, not its
+  internal id; forkop 2's unnamed sections are offered too.
+- ZTE web login: an empty reply is not taken for a result; the profile log without stray refusals.
+
+## 0.16.0-alpha1-r39 — 2026-12-06
+
+- **Telegram bot, «Channels» and `/channels`:** in r38 the bot died on this screen and sent its start summary instead
+  when a modem was known by its serial number. Fixed; ⭐ «Make main» and 📌/📍 pin/unpin added (after a confirmation).
+- **The bot's «Settings → Maintenance»:** restart MedveModem; restart it together with the ModemManager and QModem that
+  run (warned: the internet through the modems goes for 1–3 minutes); reboot the router — never within 10 minutes of a
+  boot, and never twice after the start.
+- **Update from LuCI and lpac on MIPS:** a false «no build for this router» on BusyBox awk.
+- **T99W175** is told by its firmware, not by the maker's name, and gets its own profile.
+- **A modem's profile by hand:** the modem's page → «Settings» → «Modem profile», only profiles that fit its USB ID.
+- **A ZTE named as another model** («DW5821e»): a remembered model no longer passes to another modem in the same port.
+- **The whitelist mode turned itself off** after a service restart; a manual «off» is kept and shown in LuCI and the
+  bot, with «Back to automatic control».
+- **«Connect» and the «⋯» menu** are the same on the dashboard and the modem's page.
+- **«Forget»** for any modem; «Settings → Modems» lists the saved modems not plugged in.
+- **ZTE/Longcheer in storage mode:** the page says what is missing and offers no Huawei command; the ZTE web login logs
+  the step it failed at (no password) and spares the last attempts before the lock.
+
 ## 0.16.0-alpha1-r38 — 2026-12-03
 
 - **Telegram bot, the «Channels» screen:** each channel with its delay, operator and signal; ⬆️/⬇️ with a number change

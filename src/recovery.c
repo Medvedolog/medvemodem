@@ -25,7 +25,7 @@ static const char *const capability[MM_REC_LEVELS] = {
 static const char *const reasons[] = {
 	"registration_stuck", "session_stuck", "control_port_unresponsive", "mm_object_churn", "owner_conflict",
 	"tty_missing", "wdm_missing", "netdev_missing", "modem_firmware_hang", "usb_link_unstable", "user_requested",
-	"mm_not_holding", "no_internet", "no_data_2g", "registration_denied", "usb_power", "mm_bearer_stuck", "ussd_cs_fallback",
+	"mm_not_holding", "control_hung", "no_internet", "no_data_2g", "registration_denied", "usb_power", "mm_bearer_stuck", "ussd_cs_fallback",
 	NULL
 };
 
@@ -120,7 +120,9 @@ const char *mm_recovery_support(json_object *profile, const char *owner, int lev
 	if (automatic && strcmp(status, "bench-validated") && level != MM_REC_RADIO && level != MM_REC_SOFT_RESET &&
 	    level != MM_REC_USB_RESET)
 		return "only bench-validated capabilities run without an operator";
-	if ((level == MM_REC_RADIO || level == MM_REC_SOFT_RESET) && (!owner || strcmp(owner, "modemmanager")))
+	/* the modem's reset goes through ModemManager, or over the engine's AT port where ModemManager holds no modem
+	 * (its control channel hung, the owner 2026-12-09): the executor says which, or that neither is there */
+	if (level == MM_REC_RADIO && (!owner || strcmp(owner, "modemmanager")))
 		return "this level is carried out through ModemManager, which does not own the modem";
 	return NULL;
 }

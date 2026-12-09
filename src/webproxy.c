@@ -331,6 +331,22 @@ static void serve(int client, const struct site *s)
 	close(up);
 }
 
+/* at most this many requests served at once (r48 audit: a hung modem web and a browser's many requests made a process
+ * each, without end); the next one is answered 503 */
+#define WEBPROXY_CHILDREN 24
+static volatile sig_atomic_t children;
+
+static void reaped(int sig)
+{
+	int saved = errno;
+
+	(void)sig;
+	while (waitpid(-1, NULL, WNOHANG) > 0)
+		if (children > 0)
+			children--;
+	errno = saved;
+}
+
 int main(int argc, char **argv)
 {
 	struct site sites[MAX_SITES];
@@ -341,7 +357,15 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: medvemodem-webproxy <listen-address> <port> <host> <netdev|-> ...\n");
 		return 2;
 	}
-	signal(SIGCHLD, SIG_IGN);	/* the children are not waited for */
+	{
+		struct sigaction sa;
+
+		memset(&sa, 0, sizeof(sa));
+		sa.sa_handler = reaped;
+		sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
+		sigemptyset(&sa.sa_mask);
+		sigaction(SIGCHLD, &sa, NULL);	/* the children are counted as they end */
+	}
 	signal(SIGPIPE, SIG_IGN);
 	for (i = 2; i + 2 < argc && n < MAX_SITES; i += 3) {
 		struct site *s = &sites[n];
@@ -374,7 +398,27 @@ int main(int argc, char **argv)
 
 			if (!(p[i].revents & POLLIN) || (c = accept4(p[i].fd, NULL, NULL, SOCK_CLOEXEC)) < 0)
 				continue;
-			pid = fork();
+			if (children >= WEBPROXY_CHILDREN) {
+				static const char busy[] = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+				if (write(c, busy, sizeof(busy) - 1) < 0) {
+					/* the browser gone already: nothing to tell */
+				}
+				close(c);
+				continue;
+			}
+			{
+				sigset_t chld, was;
+
+				/* counted before its end can be: SIGCHLD held over the fork and the count */
+				sigemptyset(&chld);
+				sigaddset(&chld, SIGCHLD);
+				sigprocmask(SIG_BLOCK, &chld, &was);
+				pid = fork();
+				if (pid > 0)
+					children++;
+				sigprocmask(SIG_SETMASK, &was, NULL);
+			}
 			if (pid == 0) {
 				int k;
 

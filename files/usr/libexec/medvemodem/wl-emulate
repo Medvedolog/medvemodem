@@ -103,7 +103,11 @@ status() {
 stop() {
 	pid=$(field timer)
 	dev=$(field dev)
-	case "$pid" in ''|*[!0-9]*) ;; *) kill "$pid" 2>/dev/null ;; esac
+	# only while it is still our timer (r48 audit: a pid reused after the timer died went to another process); the timer
+	# is a subshell of this script, its command line this script's
+	case "$pid" in ''|*[!0-9]*) ;; *)
+		tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q 'wl-emulate' && kill "$pid" 2>/dev/null ;;
+	esac
 	if nft list table inet "$TABLE" >/dev/null 2>&1; then
 		nft delete table inet "$TABLE" || fail "nft did not remove the table"
 		say "ended on ${dev:-?} (stopped manually)"

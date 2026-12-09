@@ -40,7 +40,11 @@ json_object *mm_alert_step(json_object *state, json_object *obs, const struct mm
  * or NULL; ru the language. Short: Cyrillic is 70 characters per SMS segment. */
 void mm_alert_text(json_object *notice, json_object *names, const char *host, bool ru, char *out, size_t size);
 
-/* the words for a link that is not a modem, by its netdev: "tunnel", "wifi" or "adapter" */
+/* the words for a link that is not a modem, by its netdev: "pppoe", "l2tp", "pptp" (the provider's WAN over its own
+ * tunnel), "tunnel", "wifi", "cable" (the router's wired WAN port) or "adapter" */
 const char *mm_alert_dev_kind(const char *dev);
+
+/* what a person reads for such a link: «WAN (PPPoE)», «WAN (кабель, eth1)», «туннель wg0», «адаптер usb0» */
+void mm_alert_dev_name(const char *dev, bool ru, char *out, size_t size);
 
 #endif

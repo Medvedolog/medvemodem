@@ -150,7 +150,7 @@ async function run() {
       const ownerStatus = document.createElement('p');
       view.conn = {
         apn: {value: ''}, auto: {checked: true}, ip: {value: ''},
-        backend: {value: 'native'}, ttl: {checked: false},
+        backend: {value: 'native'}, ttl: {checked: false}, ttlIn: {checked: false},
         autoc: {checked: true}, dns: {value: ''},
         dnsMode: {value: 'add'}, save: {disabled: false},
         ownerStatus
@@ -201,7 +201,7 @@ async function run() {
       String.prototype.format = function (...a) { let i = 0; return this.replace(/%[sd]/g, () => String(a[i++] ?? '')); };
       const _ = value => value;
       const mm = {
-        VERSION: '0.16.0-alpha1-r38', LANG: 'en',
+        VERSION: '0.16.0-alpha1-r48', LANG: 'en',
         text: (node, value) => { node.textContent = value == null ? '' : String(value); }
       };
       let view;
@@ -218,7 +218,7 @@ async function run() {
       const c = view.conn = {
         routerNote: field(), cellOnly: [field()], who: field(),
         apn: field(), ip: field(), nativeOpt: field(), backend: field(), dirty: false,
-        ttl: field(), dns: field(), dnsMode: field(), dnsBypassed: field(), dnsField: field(),
+        ttl: field(), ttlIn: field(), ttlInSay: document.createElement('p'), dns: field(), dnsMode: field(), dnsBypassed: field(), dnsField: field(),
         ownNote: field(), qmNote: field(), adoptNote: field(), save: field(), toggle: field(),
         suggest: field(), use: field(), auto: field(), autoc: field()
       };

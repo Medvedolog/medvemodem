@@ -302,8 +302,11 @@ static void plan_section(const char *key, json_object *current, json_object *led
 	if (!des) {
 		int user = 0;
 
+		/* the metric is the engine's own priority (metric_op writes it outside the ledger): released, it is no reason to
+		 * keep the section; kept, the interface stayed with only its metric, proto and device gone (the owner's EP06-E,
+		 * 2026-12-06: network.mm1 «metric '110'» and nothing else after its modem moved to another port) */
 		json_object_object_foreach(cur, f, v)
-			if (user_field(f) && !same(v, get(lf, f)))
+			if (user_field(f) && !same(v, get(lf, f)) && !(!strcmp(package, "network") && !strcmp(f, "metric")))
 				user++;
 		if (!user) {
 			json_object *op = new_op("delete-section", package, section);

@@ -227,12 +227,45 @@ const char *mm_alert_dev_kind(const char *dev)
 
 	if (!dev)
 		return "adapter";
+	/* netifd names a provider's PPP link after its protocol: pppoe-wan, l2tp-wan, pptp-wan (before «ppp», a tunnel) */
+	if (!strncmp(dev, "pppoe-", 6))
+		return "pppoe";
+	if (!strncmp(dev, "l2tp-", 5))
+		return "l2tp";
+	if (!strncmp(dev, "pptp-", 5))
+		return "pptp";
 	for (i = 0; tunnels[i]; i++)
 		if (!strncmp(dev, tunnels[i], strlen(tunnels[i])))
 			return "tunnel";
 	if (!strncmp(dev, "wlan", 4) || !strncmp(dev, "phy", 3) || strstr(dev, "-sta"))
 		return "wifi";
+	/* a router's own port: eth1, eth0.2 (a VLAN), wan (DSA), lan4 used as WAN, br-wan; a USB adapter (usb0, enx…) or
+	 * a modem's network interface stays an adapter */
+	if (!strncmp(dev, "eth", 3) || !strncmp(dev, "wan", 3) || !strncmp(dev, "lan", 3) || !strncmp(dev, "br-", 3))
+		return "cable";
 	return "adapter";
+}
+
+void mm_alert_dev_name(const char *dev, bool ru, char *out, size_t size)
+{
+	const char *k = mm_alert_dev_kind(dev);
+
+	if (!dev)
+		dev = "?";
+	if (!strcmp(k, "pppoe"))
+		snprintf(out, size, "WAN (PPPoE)");
+	else if (!strcmp(k, "l2tp"))
+		snprintf(out, size, "WAN (L2TP)");
+	else if (!strcmp(k, "pptp"))
+		snprintf(out, size, "WAN (PPTP)");
+	else if (!strcmp(k, "cable"))
+		snprintf(out, size, ru ? "WAN (кабель, %s)" : "WAN (cable, %s)", dev);
+	else if (!strcmp(k, "tunnel"))
+		snprintf(out, size, ru ? "туннель %s" : "tunnel %s", dev);
+	else if (!strcmp(k, "wifi"))
+		snprintf(out, size, "Wi-Fi %s", dev);
+	else
+		snprintf(out, size, ru ? "адаптер %s" : "adapter %s", dev);
 }
 
 static void span(long long ms, bool ru, char *out, size_t size)

@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-medvemodem
 # the engine's version (the owner, 2026-10-17): one number for both packages, tests/test_bench_notes.py checks it
 PKG_VERSION:=0.16.0_alpha1
-PKG_RELEASE:=38
+PKG_RELEASE:=50
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=Medvedolog
 # po2lmo from LuCI's host tools: the pages' Russian (po/ru) becomes the catalog LuCI reads (the owner, 2026-10-23)
@@ -19,7 +19,9 @@ define Package/luci-app-medvemodem
   PKGARCH:=all
   DEPENDS:=+luci-base +medvemodem
   # the engine of the same version only (the owner, 2026-10-17): the page and the ubus API it reads change together
-  EXTRA_DEPENDS:=medvemodem (=$(PKG_VERSION)-r$(PKG_RELEASE))
+  # luci-proto-*: the engine writes proto modemmanager, qmi and mbim, and without their LuCI protocols OpenWrt's
+  # «Interfaces» page shows the mm* interfaces as an unknown protocol (the owner, 2026-12-07); from the feed, any version
+  EXTRA_DEPENDS:=medvemodem (=$(PKG_VERSION)-r$(PKG_RELEASE)), luci-proto-modemmanager (>=0), luci-proto-qmi (>=0), luci-proto-mbim (>=0)
 endef
 
 define Package/luci-app-medvemodem/description
@@ -58,7 +60,9 @@ define Package/luci-app-medvemodem/postinst
 if [ -z "$$IPKG_INSTROOT" ]; then
 	rm -f /tmp/luci-indexcache*
 	rm -rf /tmp/luci-modulecache
-	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	# rpcd restarted a moment after, in the background: a restart from inside the install cut the session of
+	# whoever ran it through rpcd (LuCI's package page, the CI's test; r43-r45 lost the installer's result so)
+	( sleep 3; /etc/init.d/rpcd restart >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &
 fi
 exit 0
 endef

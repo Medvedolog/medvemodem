@@ -2561,8 +2561,11 @@ static void sms_poll(struct uloop_timeout *t)
 			}
 			if (rec && json_object_get_boolean(json_object_object_get(rec, "present")) && jstr(c, "path") &&
 			    !strcmp(jstr(c, "path"), "web")) {
-				json_object *srv = served(rec);
+				json_object *srv;
 
+				if (frozen(id) || rec_busy(id))
+					continue;
+				srv = served(rec);
 				if (web_sms_capable(rec, srv))
 					web_sms(rec, srv, "list", NULL, NULL, -1, NULL, NULL, &why);
 				json_object_put(srv);
@@ -2780,6 +2783,12 @@ void sms_web_done(const char *id, const char *op, int index, json_object *r, str
 	else if (err)
 		snprintf(why, sizeof(why), "%s", err);
 	if (!strcmp(op, "list")) {
+		json_object *gaps = json_object_object_get(r, "boxes_unread");
+
+		/* a box the web did not give (the owner's E3372-325, 2026-12-07): said in the log, never its messages */
+		if (json_object_is_type(gaps, json_type_array) && json_object_array_length(gaps))
+			ULOG_WARN("sms %s: the modem's web did not give %s (1 inbox, 2 sent, 5 and 6 the SIM card's): the list is not whole\n",
+				  id, json_object_to_json_string_ext(gaps, JSON_C_TO_STRING_PLAIN));
 		if (json_object_is_type(msgs, json_type_array)) {
 			sms_cache_put(id, json_object_get(msgs), "web", NULL, NULL);
 		} else {

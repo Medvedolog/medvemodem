@@ -100,10 +100,13 @@ function modemRoutes(links) {
 }
 
 // a manager section's mixed inbound login (podkop's mixed_proxy_auth_enabled/_username/_password;
-// audit R01, 2026-10-30: a local inbound with auth got none and refused the bot).
+// audit R01, 2026-10-30: a local inbound with auth got none and refused the bot). podkop-exp 0.8 has no
+// mixed_proxy_auth_enabled: its login is on when both the username and the password are set (model/mixed.go; the
+// whitelist audit, 2026-12-07); an explicit enabled flag still decides where there is one.
 // null: no login asked; false: asked but not usable (a missing or odd username, an empty password, a line break)
 function mixedAuth(section) {
-    if (section.mixed_proxy_auth_enabled != '1') return null;
+    let flag = section.mixed_proxy_auth_enabled;
+    if (flag != null ? flag != '1' : !(length(section.mixed_proxy_username ?? '') && length(section.mixed_proxy_password ?? ''))) return null;
     let u = section.mixed_proxy_username, p = section.mixed_proxy_password;
     if (type(u) != 'string' || !match(u, /^[A-Za-z0-9_.@-]{1,80}$/) || type(p) != 'string' || !length(p) ||
         length(p) > 256 || index(p, '\n') >= 0 || index(p, '\r') >= 0)

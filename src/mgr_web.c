@@ -196,7 +196,7 @@ static json_object *web_reply(const char *id, json_object *r, long long age)
 									   "the modem's web did not give the signal"));
 	json_object_object_foreach(r, k, v)
 		if (!strcmp(k, "kind") || !strcmp(k, "host") || !strcmp(k, "auth") || !strcmp(k, "wait_s") || !strcmp(k, "sim") || !strcmp(k, "network") ||
-		    !strcmp(k, "data_link") || !strcmp(k, "sim_code"))
+		    !strcmp(k, "data_link") || !strcmp(k, "sim_code") || !strcmp(k, "login_step"))
 			json_object_object_add(web, k, json_object_get(v));
 	json_object_object_add(web, "password_saved", json_object_new_boolean(web_password_saved(id)));
 	json_object_object_add(o, "web", web);
@@ -299,7 +299,8 @@ static void web_exited(struct uloop_process *p, int ret)
 	/* the signal history from the web too (the owner, 2026-10-20: a HiLink's «История сигнала» stayed empty) */
 	signal_sample_reading(j->device_id, json_object_object_get(r, "metrics"), (long long)time(NULL));
 	if (jstr(r, "auth") && strcmp(jstr(r, "auth"), "none") && strcmp(jstr(r, "auth"), "waiting")) {
-		ULOG_INFO("web %s: %s login: %s\n", j->device_id, jstr(r, "kind") ? jstr(r, "kind") : "?", jstr(r, "auth"));
+		ULOG_INFO("web %s: %s login: %s%s%s\n", j->device_id, jstr(r, "kind") ? jstr(r, "kind") : "?", jstr(r, "auth"),
+			  jstr(r, "login_step") ? " - " : "", jstr(r, "login_step") ? jstr(r, "login_step") : "");
 		/* the event history says each new outcome of the login once (the owner, r123: «в истории событий не
 		 * видно этого всего») */
 		if (!web_auth_said)
@@ -476,6 +477,12 @@ static struct web_job *web_start_op(json_object *rec, json_object *srv, const ch
 	bool fresh;
 	int i;
 
+	/* every request to a modem's web passes here: a frozen modem is touched by no one, its web included (r48 audit:
+	 * the SMS list every minute, sms_send, ussd_start reached a frozen HiLink, ZTE or MF150-4) */
+	if (id && frozen(id)) {
+		*why = "the modem is frozen by the operator";
+		return NULL;
+	}
 	for (i = 0; i < MM_WEB_JOBS; i++) {
 		/* one signal reading and one SMS request per modem at a time */
 		if (web_jobs[i].active && !strcmp(web_jobs[i].device_id, id) && !web_jobs[i].op[0] == !op) {

@@ -28,6 +28,8 @@ void mm_registry_free(struct mm_registry *r);
 json_object *mm_registry_apply(struct mm_registry *r, json_object *scan, long long now);
 
 /* New array of records; absent devices only when asked for. */
+/* drops the record of an absent modem (the operator forgot it); a present one is kept. True when dropped. */
+bool mm_registry_drop_absent(struct mm_registry *r, const char *id);
 json_object *mm_registry_list(const struct mm_registry *r, bool include_absent);
 
 /* Borrowed record by device_id or attachment_id, or NULL. */
