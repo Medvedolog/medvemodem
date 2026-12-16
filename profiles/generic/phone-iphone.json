@@ -11,7 +11,7 @@
     ]
   },
   "hints": {
-    "title": "iPhone (режим модема)",
+    "title": "iPhone (USB tethering)",
     "router_mode": "only"
   }
 }

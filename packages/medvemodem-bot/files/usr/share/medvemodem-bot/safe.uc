@@ -14,11 +14,9 @@ function hmac256(key, value) {
     }
     return sha256(outer + hexdec(sha256(inner + value)));
 }
-
 function opaque(key, value) {
     return 'hmac128:' + substr(hmac256(key, '' + value), 0, 32);
 }
-
 // ucode's substr() counts bytes: a cut inside a Cyrillic letter is not UTF-8, and Telegram refuses the whole call
 function cut(s, n) {
     if (length(s) <= n) return s;
@@ -26,7 +24,6 @@ function cut(s, n) {
     while (i > 0 && (ord(s, i) & 0xc0) == 0x80) i--;
     return substr(s, 0, i);
 }
-
 // a page's marks (⟦b⟧ ⟦code⟧ ⟦i⟧) made tags, within the byte budget after the escaping, never a tag cut in two (audit R05:
 // the cut came before & grew to &amp; and before the marks became tags: an unclosed tag, or a page refused whole).
 // Cut at a line end where it can, «…» said, the open tags closed in their order
@@ -129,13 +126,16 @@ function modelWords(v) {
     s = replace(s, /[ \t]*-[ \t]*$/, '');
     return length(s) && !match(s, NOT_A_NAME) ? s : '';
 }
+// the profiles' titles are English (profiles/generic/*.json hints.title): said in the chat's language
+const PROFILE_TITLES = {'Android phone (USB tethering)': 'Телефон Android (режим модема)',
+                        'iPhone (USB tethering)': 'iPhone (режим модема)', 'UFI 4G USB modem': '4G USB-модем UFI'};
 function niceName(raw, mm) {
     let own = type(raw.name) == 'string' ? trim(raw.name) : '';
     if (length(own) && !match(own, NOT_A_NAME)) return own;
     let m = modelWords(raw.model) || modelWords(mm.model) || modelWords(raw.product);
     if (m) return m;
     let prof = type(raw.profile) == 'object' && type(raw.profile.title) == 'string' ? trim(raw.profile.title) : '';
-    if (length(prof)) return prof;
+    if (length(prof)) return PROFILE_TITLES[prof] ? T(prof, PROFILE_TITLES[prof]) : prof;
     return type(mm.operator) == 'string' && length(mm.operator) ? T('Modem ', 'Модем ') + mm.operator : T('Modem', 'Модем');
 }
 // the USB chain of the modem's port («1.3»), only to tell two modems of one name apart

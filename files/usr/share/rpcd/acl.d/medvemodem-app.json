@@ -1,0 +1,70 @@
+{
+  "medvemodem-app": {
+    "description": "MedveModem for a phone or desktop app: the modems, signal, antennas, the fast read for aiming, the speed test, SMS and USSD, the radio settings, the connection up/down and a recovery; no shell, no files, no network reload",
+    "read": {
+      "ubus": {
+        "medvemodem": [
+          "status",
+          "devices",
+          "device",
+          "uplink",
+          "events",
+          "sms_list",
+          "ussd_status",
+          "radio",
+          "cells",
+          "sim_slots",
+          "sim_watch",
+          "signal_history",
+          "traffic_history",
+          "metrics"
+        ]
+      },
+      "file": {
+        "/usr/libexec/medvemodem/bg get *": [
+          "exec"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "medvemodem": [
+          "aim",
+          "check",
+          "connect",
+          "recover",
+          "reregister",
+          "radio_set",
+          "radio_confirm",
+          "sms_send",
+          "sms_delete",
+          "ussd_start",
+          "ussd_respond",
+          "ussd_cancel"
+        ]
+      },
+      "file": {
+        "/usr/libexec/medvemodem/bg speedtest *": [
+          "exec"
+        ]
+      }
+    }
+  },
+  "medvemodem-app-at": {
+    "description": "MedveModem for an app: AT commands to a modem and their history. A wrong AT command can change the modem's IMEI, bands or firmware settings: grant it only to an app that needs a console",
+    "read": {
+      "ubus": {
+        "medvemodem": [
+          "at_history"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "medvemodem": [
+          "at_command"
+        ]
+      }
+    }
+  }
+}

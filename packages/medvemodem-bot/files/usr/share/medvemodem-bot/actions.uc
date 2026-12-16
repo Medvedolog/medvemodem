@@ -25,7 +25,14 @@ const REFUSAL = {'the modem is frozen by the operator':['modem management is pau
                  'the modem has no network interface yet':['modem has no network interface yet', 'у модема ещё нет сетевого интерфейса'],
                  'a configuration change is being applied':['applying settings — try again in a minute',
                                                             'применяются настройки, повторите через минуту'],
-                 'an eSIM operation holds this modem':['eSIM operation in progress', 'идёт операция с eSIM']};
+                 'an eSIM operation holds this modem':['eSIM operation in progress', 'идёт операция с eSIM'],
+                 'the profile says this level does not help the modem':['for this modem this recovery method does not help',
+                                                                        'этому модему такой способ восстановления не помогает'],
+                 'no specific profile matches this modem, so no disruptive level is declared':
+                     ['no exact profile for this modem, so its restart is not declared',
+                      'для этого модема нет точного профиля, перезагрузка в нём не объявлена'],
+                 'QModem owns this modem; recover it through QModem':['QModem manages this modem — restart it through QModem',
+                                                                     'модемом управляет QModem — перезапустите его через QModem']};
 // the engine's own warnings beside a result (audit R03: a «done» whose live.routes did not move or whose QModem dial kept on
 // was told as a plain success)
 const WARN = {'netifd did not take the interface down':['failed to bring interface down', 'не удалось отключить интерфейс'],
@@ -72,11 +79,24 @@ function runAction(op, id) {
     else { method = 'recover'; args = {id, level:op == 'rs' ? 'soft-reset' : 'session', reason:'user_requested', wait:false, source:'telegram'}; }
     let r = null;
     try { r = state.bus.call('medvemodem', method, args); } catch (e) { r = null; }
+    // «Перезагрузить»: the modem's restart; the engine runs it by the button whatever the profile leaves unsaid, and
+    // looks at what comes back. Where the profile says it does not help (the FM350: the radio stays dead), the USB reset
+    // instead, said so (the owner, 2026-12-13). The engine's refusal lists the levels
+    let viaUsb = false;
+    // only when the refusal is the profile's «does not help» (the r52 audit: any refusal went to USB, said as AT's fault)
+    if (op == 'rs' && type(r) == 'object' && r.result == 'refused' &&
+        index(r.reason || '', 'does not help') >= 0 &&
+        length(filter(r.levels || [], (l) => l?.name == 'usb-reset' && l?.supported === true))) {
+        args.level = 'usb-reset';
+        viaUsb = true;
+        try { r = state.bus.call('medvemodem', method, args); } catch (e) { r = null; }
+    }
     // reregister answers {ok, refused|error}: in the words of the others
     if (op == 'rr' && type(r) == 'object')
         r = r.ok === true ? {result:'done'} : {result:r.refused ? 'refused' : 'failed', reason:r.refused || r.error};
     let w = r ? actionWords(r) : {ok:false, text:lang.T('MedveModem service did not respond', 'служба MedveModem не ответила')};
     log.syslog(log.LOG_INFO, 'control_%s_%s', op, w.ok ? w.level : 'refused');
+    if (viaUsb && w.ok) w.viaUsb = true;
     return w;
 }
 // the card's line for an action's outcome: what the engine did, its warnings, and for «first among the modems» where
@@ -84,6 +104,8 @@ function runAction(op, id) {
 function actionLine(op, id, w) {
     if (!w.ok) return '❌ ' + w.text;
     let line = lang.W(DONE[op]) || lang.T('✅ Done', '✅ Готово');
+    if (w.viaUsb) line += lang.T(' by a USB reset (a restart over AT does not help this modem)',
+                                 ' через сброс USB (перезапуск по AT этому модему не помогает)');
     if (w.level == 'warn') line = '⚠️ ' + line + ': ' + join('; ', w.warn);
     else if (w.level == 'started') line += lang.T(' · in progress', ' · выполняется');
     if (op == 'mn') {

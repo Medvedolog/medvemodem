@@ -65,6 +65,13 @@ function refreshRoutes() {
         else if (state.errors.poll == 'no_permitted_route') state.errors.poll = null;
         if (!length(live.sendRoutes)) state.errors.send = 'no_permitted_route';
         else if (state.errors.send == 'no_permitted_route') state.errors.send = null;
+        // what was learnt of a route gone (a modem's, a proxy removed) goes with it (the r54 audit)
+        let named = {};
+        for (let r in live.routes) named[r.name] = true;
+        for (let r in live.sendRoutes) named[r.name] = true;
+        for (let m in [state.follower.good, state.follower.streak, state.proxyByIp])
+            for (let k in keys(m || {}))
+                if (!named[k]) delete m[k];
     } catch (e) {}
 }
 function runFollower() {

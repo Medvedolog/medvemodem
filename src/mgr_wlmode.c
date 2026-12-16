@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,9 @@
 #include "daemon.h"
 
 #define WL_CHECK_MS (5 * 60 * 1000)
+#ifndef WL_REAPPLY_MS
+#define WL_REAPPLY_MS (10 * 60 * 1000)
+#endif
 #define WL_RETRY_MS 60000
 #define WL_HELPER_MS 120000
 
@@ -37,6 +41,12 @@ static bool running, on, manual, known, held_off, held_read, limited_now;	/* hel
 static char doing[8], out_path[PATH_MAX], off_why[48];
 static long long lim_since, ok_since, next_check, next_try, since;
 static json_object *last;	/* the helper's last answer */
+static char applied[1024], run_fp[1024];	/* run_fp: the settings an «on» was started with */
+static int reapply_fails;	/* «on» with the same changed settings failed so often: the checks go on meanwhile */
+static char reapply_fp[1024];
+static long long reapply_after;	/* the same settings tried again after their three failures, now and then (the r53 audit:
+				 * a cause outside fixed, the same save never applied) */
+	/* the settings the mode was last turned on with (state/wlmode.applied) */
 
 static json_object *conf(void)
 {
@@ -83,6 +93,101 @@ static bool flag_kept(const char *name)
 
 	return state_dir && snprintf(path, sizeof(path), "%s/%s", state_dir, name) < (int)sizeof(path) &&
 	       !access(path, F_OK);
+}
+
+/*
+ * What the mode was turned on with: the manager, the section, the LAN and the router, the choice of servers. A save in
+ * the settings while the mode is on is applied by the engine itself (a tester, 2026-12-12: the LAN asked whole was not
+ * routed until «off» and «on» by hand, even after a reboot); kept on flash, so a save before a reboot is seen after it.
+ */
+#define WL_SERVERS_MAX 16	/* the helper's arguments after its six fixed ones */
+
+/* a field of the print: its length, then its bytes (FNV-1a), so «a|b» and «a», «b» differ and no length cuts it */
+static void fp_add(uint64_t *h, const char *v)
+{
+	size_t len = v ? strlen(v) : 0;
+	char head[24];
+
+	snprintf(head, sizeof(head), "%zu:", len);
+	for (const char *p = head; *p; p++)
+		*h = (*h ^ (unsigned char)*p) * 1099511628211ULL;
+	for (size_t i = 0; i < len; i++)
+		*h = (*h ^ (unsigned char)v[i]) * 1099511628211ULL;
+}
+
+/* the servers the helper is given: the list's first WL_SERVERS_MAX, its first only in «one» mode */
+static size_t servers_used(json_object *list, const char **out, size_t max)
+{
+	size_t n = 0;
+
+	if (json_object_is_type(list, json_type_array)) {
+		for (size_t i = 0; i < json_object_array_length(list) && n < max; i++) {
+			out[n++] = json_object_get_string(json_object_array_get_idx(list, i));
+			if (!strcmp(opt("mode", "pool"), "one"))
+				break;
+		}
+	} else if (json_object_is_type(list, json_type_string) && max) {
+		out[n++] = json_object_get_string(list);
+	}
+	return n;
+}
+
+static void settings_print(char *buf, size_t size)
+{
+	const char *srv[WL_SERVERS_MAX];
+	size_t n = servers_used(json_object_object_get(conf(), "server"), srv, WL_SERVERS_MAX);
+	uint64_t h = 14695981039346656037ULL;
+
+	/* direct and unguarded decide the LAN's routing too (the r52 audit: a direct section chosen later was not applied);
+	 * a hash of what the helper is given, not a text a long list cut at 1023 bytes (the r54 audits) */
+	fp_add(&h, opt("manager", ""));
+	fp_add(&h, opt("section", ""));
+	fp_add(&h, opt("lan", "0"));
+	fp_add(&h, opt("router", "0"));
+	fp_add(&h, opt("mode", "pool"));
+	fp_add(&h, opt("direct", ""));
+	fp_add(&h, opt("unguarded", "0"));
+	fp_add(&h, opt("pattern", ""));
+	for (size_t i = 0; i < n; i++)
+		fp_add(&h, srv[i]);
+	snprintf(buf, size, "v2:%zu:%016llx", n, (unsigned long long)h);
+}
+
+static void applied_keep(const char *v)
+{
+	char path[PATH_MAX];
+	FILE *f;
+
+	snprintf(applied, sizeof(applied), "%s", v);
+	if (!state_dir || snprintf(path, sizeof(path), "%s/wlmode.applied", state_dir) >= (int)sizeof(path))
+		return;
+	if (!*v) {
+		unlink(path);
+		return;
+	}
+	if ((f = fopen(path, "w"))) {
+		fputs(v, f);
+		fclose(f);
+	}
+}
+
+static void applied_load(void)
+{
+	char path[PATH_MAX], buf[sizeof(applied)];
+	FILE *f;
+	size_t n = 0;
+
+	applied[0] = 0;
+	if (state_dir && snprintf(path, sizeof(path), "%s/wlmode.applied", state_dir) < (int)sizeof(path) &&
+	    (f = fopen(path, "r"))) {
+		n = fread(buf, 1, sizeof(buf) - 1, f);
+		fclose(f);
+	}
+	buf[n] = 0;
+	if (n)
+		snprintf(applied, sizeof(applied), "%s", buf);
+	else	/* the mode on from a release before this one: taken as it is, applied again only on the next save */
+		settings_print(applied, sizeof(applied));
 }
 
 static void manual_keep(bool v) { flag_keep("wlmode.manual", v); }
@@ -138,6 +243,7 @@ static void exited(struct uloop_process *p, int ret)
 		if (on) {
 			since = json_object_get_int64(json_object_object_get(r, "since"));
 			manual = manual_kept();
+			applied_load();
 			next_check = now + WL_CHECK_MS;
 			ULOG_INFO("wlmode: the mode was on before this engine (%s): %s\n", jstr(r, "server"),
 				  manual ? "turned on by the admin, kept until the admin turns it off" :
@@ -152,6 +258,9 @@ static void exited(struct uloop_process *p, int ret)
 			on = true;
 			if (!was)
 				since = (long long)time(NULL);
+			/* what was applied is what the helper was started with: a save during its run is applied next (the r52 audit) */
+			applied_keep(run_fp);
+			reapply_fails = 0;
 			next_check = now + WL_CHECK_MS;
 			ULOG_WARN("wlmode: on, server %s%s\n", jstr(r, "server") ? jstr(r, "server") : "?", manual ? " (by the admin)" : "");
 			/* the LAN asked whole and refused: the direct section does not guard it (docs/WL-ROUTING-AND-SERVER-CHECKS-TZ.md §3.0) */
@@ -162,6 +271,9 @@ static void exited(struct uloop_process *p, int ret)
 		} else {
 			ULOG_WARN("wlmode: could not turn on: %s\n", r && jstr(r, "error") ? jstr(r, "error") : "the helper failed");
 			next_try = now + WL_RETRY_MS;
+			if (on)
+				if (++reapply_fails >= 3)
+					reapply_after = now + WL_REAPPLY_MS;
 			/* the admin's «on» failed: not kept, or it would block the automation with the mode off (audit r39) */
 			if (!on && manual) {
 				manual = false;
@@ -172,6 +284,7 @@ static void exited(struct uloop_process *p, int ret)
 		if (ok) {
 			on = false;
 			since = 0;
+			applied_keep("");
 			ULOG_WARN("wlmode: off (%s), the manager's settings given back\n", off_why[0] ? off_why : "?");
 			notify("off");
 		} else {
@@ -250,11 +363,12 @@ static bool run(const char *what, const char *const *args)
 	return true;
 }
 
-static void turn_on(void)
+/* 1 the helper started, 0 nothing chosen to turn on with, -1 not started (another run, no fork) */
+static int turn_on(void)
 {
 	const char *args[24];
 	json_object *list = json_object_object_get(conf(), "server");
-	size_t n = 0, i;
+	size_t n = 0;
 
 	args[n++] = "wlmode";
 	args[n++] = "on";
@@ -262,23 +376,17 @@ static void turn_on(void)
 	args[n++] = opt("section", "");
 	args[n++] = !strcmp(opt("lan", "0"), "1") ? "1" : "0";
 	args[n++] = !strcmp(opt("router", "0"), "1") ? "1" : "0";
-	if (json_object_is_type(list, json_type_array)) {
-		for (i = 0; i < json_object_array_length(list) && n < 22; i++) {
-			args[n++] = json_object_get_string(json_object_array_get_idx(list, i));
-			if (!strcmp(opt("mode", "pool"), "one"))
-				break;
-		}
-	} else if (json_object_is_type(list, json_type_string))
-		args[n++] = json_object_get_string(list);
+	n += servers_used(list, args + n, WL_SERVERS_MAX);
 	/* podkop-exp's rule with fallback rows needs none: its fallbacks choose, the mode changes the routing only (the
 	 * helper says «no server given» for a rule without them) */
 	if (n == 6 && strcmp(opt("manager", ""), "podkop")) {
 		ULOG_WARN("wlmode: no server chosen: the mode cannot turn on\n");
 		next_try = now_mono_ms() + WL_CHECK_MS;
-		return;
+		return 0;
 	}
 	args[n] = NULL;
-	run("on", args);
+	settings_print(run_fp, sizeof(run_fp));
+	return run("on", args) ? 1 : -1;
 }
 
 /* why: said in the log with the result (the field report asked who turned it off) */
@@ -326,6 +434,39 @@ void wlmode_tick(const char *level)
 		if (on)
 			turn_off("the mode was switched off in the settings");
 		return;
+	}
+	/* saved while on: applied as saved (the helper gives the old section back first, takes out what is no longer
+	 * asked); the admin's «on», the start and the checks stay as they were */
+	if (on && applied[0]) {
+		char fp[sizeof(applied)];
+
+		settings_print(fp, sizeof(fp));
+		if (strcmp(fp, reapply_fp)) {
+			snprintf(reapply_fp, sizeof(reapply_fp), "%s", fp);
+			reapply_fails = 0;
+		}
+		/* three failed tries with the same settings: the checks (the leak, a dead server) are not starved by them;
+		 * a new save tries again (the r52 audit), and the same one every WL_REAPPLY_MS (the r53 audit) */
+		if (reapply_fails >= 3 && now >= reapply_after) {
+			reapply_fails = 2;
+			reapply_after = now + WL_REAPPLY_MS;
+		}
+		if (strcmp(fp, applied) && reapply_fails < 3) {
+			int t;
+
+			ULOG_INFO("wlmode: the settings changed while the mode is on: applied again\n");
+			/* nothing chosen to turn on with (0): not marked applied, it did not run (the r53 audit); tried again
+			 * after next_try. The helper not started (-1): a failure like one of its own */
+			if ((t = turn_on()) < 0) {
+				reapply_fails++;
+				next_try = now + WL_RETRY_MS;
+			} else if (!t) {
+				reapply_fails++;
+			}
+			if (reapply_fails >= 3)
+				reapply_after = now + WL_REAPPLY_MS;
+			return;
+		}
 	}
 	if (!on && !manual && !held_off && !strcmp(opt("auto", "1"), "1") && lim_since &&
 	    now - lim_since >= atoll(opt("hold_s", "60")) * 1000) {

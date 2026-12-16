@@ -33,6 +33,9 @@ case "$0" in
 esac
 
 NFT=${MEDVEMODEM_NFT:-nft}
+ETHTOOL=${MEDVEMODEM_ETHTOOL:-ethtool}
+SYS=${MEDVEMODEM_TTL_SYS:-/sys/class/net}
+RUN=${MEDVEMODEM_RUN_DIR:-/var/run/medvemodem}
 T=inet\ medvemodem_ttl
 D=netdev\ medvemodem_ttl_dev
 
@@ -91,7 +94,47 @@ gone() {	# <family> <name>
 	! printf '%s\n' "$t" | grep -qx "table $1 $2" || { echo "ttl-fix: nft kept table $1 $2" >&2; return 1; }
 }
 
+# fraglist GRO (rx-gro-list, on by default on OpenWrt's MediaTek targets) merges a LAN client's UDP burst into one
+# skb whose segments keep their own headers: «ttl set» rewrites the head only, the rest leave with the client's TTL
+# (the owner's WBR3000, r51, 2026-12-10: a Windows PC with DefaultTTL 65, ZeroTier and QUIC went out with 65 while
+# both of our counters grew). While a TTL is fixed it is off on every device that has it on; what we turned off is
+# remembered and turned on again when no TTL is fixed. Plain GRO stays: TCP's merged packets are rebuilt with
+# the rewritten head.
+gro_off() {
+	local f="$RUN/ttl-gro" d n
+	command -v "$ETHTOOL" >/dev/null 2>&1 || { echo "ttl-fix: no ethtool: fraglist GRO stays on (a burst of UDP may keep its TTL)" >&2; return 0; }
+	mkdir -p "$RUN" 2>/dev/null
+	for d in "$SYS"/*; do
+		n=${d##*/}
+		[ "$n" = lo ] && continue
+		$ETHTOOL -k "$n" 2>/dev/null | grep -qx 'rx-gro-list: on' || continue
+		$ETHTOOL -K "$n" rx-gro-list off 2>/dev/null || continue
+		grep -qx "$n" "$f" 2>/dev/null || echo "$n" >> "$f"
+	done
+}
+gro_restore() {
+	local f="$RUN/ttl-gro" n
+	[ -s "$f" ] || { rm -f "$f"; return 0; }
+	while read -r n; do
+		[ -e "$SYS/$n" ] && $ETHTOOL -K "$n" rx-gro-list on 2>/dev/null
+	done < "$f"
+	rm -f "$f"
+}
+
+# the devices of a flowtable the hardware offloads: a flow is offloaded only between two of them, so a modem
+# outside them keeps our rules (the engine's hardware warning reads this file)
+flowtable_devices() {
+	$NFT list flowtables 2>/dev/null | awk '
+		/flowtable/ { devs = ""; hw = 0 }
+		/devices = / { line = $0; while (match(line, /"[^"]*"/)) { devs = devs " " substr(line, RSTART + 1, RLENGTH - 2); line = substr(line, RSTART + RLENGTH) } }
+		/flags/ && /offload/ { hw = 1 }
+		/^[[:space:]]*}/ && devs != "" { if (hw) all = all devs; devs = "" }
+		END { print all }' > "$RUN/ttl-flowtable.new" 2>/dev/null && mv "$RUN/ttl-flowtable.new" "$RUN/ttl-flowtable" 2>/dev/null
+}
+
 if [ -z "$pairs$ins" ]; then
+	gro_restore
+	rm -f "$RUN/ttl-flowtable"
 	gone $T; a=$?
 	gone $D || exit 1
 	exit $a
@@ -108,7 +151,8 @@ trap 'rm -f "$tmp"' EXIT
 	echo "		type filter hook postrouting priority mangle; policy accept;"
 	for p in $pairs; do
 		echo "		oifname \"${p%%:*}\" counter ip ttl set ${p##*:}"
-		echo "		oifname \"${p%%:*}\" meta l4proto != ipv6-icmp counter ip6 hoplimit set ${p##*:}"
+		# nfproto first: a counter before the family test counted IPv4 too (the owner's WBR3000: both counters equal)
+		echo "		meta nfproto ipv6 oifname \"${p%%:*}\" meta l4proto != ipv6-icmp counter ip6 hoplimit set ${p##*:}"
 	done
 	echo "	}"
 	# before the forwarding takes one off and drops a TTL 1; what is for the router itself keeps its TTL. Past the
@@ -120,7 +164,7 @@ trap 'rm -f "$tmp"' EXIT
 		echo "		type filter hook prerouting priority -99; policy accept;"
 		for d in $ins; do
 			echo "		iifname \"$d\" fib daddr type != local counter ip ttl set 64"
-			echo "		iifname \"$d\" meta l4proto != ipv6-icmp fib daddr type != local counter ip6 hoplimit set 64"
+			echo "		meta nfproto ipv6 iifname \"$d\" meta l4proto != ipv6-icmp fib daddr type != local counter ip6 hoplimit set 64"
 		done
 		echo "	}"
 	fi
@@ -131,19 +175,36 @@ if ! err=$($NFT -f "$tmp" 2>&1); then
 	exit 1
 fi
 
-# the egress hooks, one chain per device; a device the kernel cannot hook is left out
+# the egress hooks: every device in one transaction, the table replaced in place (deleting it first left the
+# devices without a rule until the new one stood); a device the kernel cannot hook fails the whole set, and then
+# the table is made again device by device, the one that cannot be hooked left out
 status=0 n=0
+if [ -n "$pairs" ]; then gro_off; flowtable_devices; else gro_restore; rm -f "$RUN/ttl-flowtable"; fi
+egress() {	# <n> <dev:ttl>
+	echo "	chain egress$1 {"
+	echo "		type filter hook egress device \"${2%%:*}\" priority 0; policy accept;"
+	echo "		meta protocol ip counter ip ttl set ${2##*:}"
+	echo "		meta protocol ip6 meta l4proto != ipv6-icmp counter ip6 hoplimit set ${2##*:}"
+	echo "	}"
+}
+if [ -n "$pairs" ]; then
+	{
+		echo "table $D"
+		echo "delete table $D"
+		echo "table $D {"
+		for p in $pairs; do n=$((n + 1)); egress $n "$p"; done
+		echo "}"
+	} > "$tmp"
+	$NFT -f "$tmp" >/dev/null 2>&1 && exit 0
+fi
+n=0
 gone $D || exit 1
 [ -n "$pairs" ] || exit 0
 for p in $pairs; do
 	n=$((n + 1))
 	{
 		echo "table $D {"
-		echo "	chain egress$n {"
-		echo "		type filter hook egress device \"${p%%:*}\" priority 0; policy accept;"
-		echo "		meta protocol ip counter ip ttl set ${p##*:}"
-		echo "		meta protocol ip6 meta l4proto != ipv6-icmp counter ip6 hoplimit set ${p##*:}"
-		echo "	}"
+		egress $n "$p"
 		echo "}"
 	} > "$tmp"
 	if ! err=$($NFT -f "$tmp" 2>&1); then

@@ -26,6 +26,7 @@
 #ifndef USBCONF_WINDOW_MS
 #define USBCONF_WINDOW_MS (10 * 60 * 1000)	/* the tests shorten it */
 #endif
+#define USBCONF_HOLD_MS 15000	/* the longest wait for another program to close the modem's port */
 
 static json_object *usbconf;	/* device_id -> {"tries": [mono ms...], "pass", "state", "why"} (RAM) */
 
@@ -131,6 +132,53 @@ static void usbconf_one(const char *id, json_object *rec, long long now)
 		json_object_object_add(e, "failed_for", json_object_new_string(want));
 		return;
 	}
+	/* nothing of ours on the old ports while they go: an AT job finishes first, the leases end, a helper hung on the
+	 * control port stops (the r54 audit: the write pulled the ports from under them) */
+	for (size_t j = 0; j < MM_AT_JOBS; j++)
+		if (at_jobs[j].active && !strcmp(at_jobs[j].device_id, id)) {
+			say(e, "waiting", "an AT command of the modem runs");
+			return;
+		}
+	{
+		json_object *gone = mm_lease_invalidate(&leases, id, -1);
+
+		leases_revoked(gone, "usb-config");
+		json_object_put(gone);
+	}
+	stale_helpers_stop(id);
+	/* a port of the modem another program still has open (a uqmi just signalled, one too young for the signal): the
+	 * write waits for it to let go, at most USBCONF_HOLD_MS, so its call is not cut under it (the r54 audit) */
+	{
+		json_object *held = port_holders_now(), *ports = json_object_object_get(rec, "ports");
+		char why[160] = "";
+
+		json_object_object_foreach(ports, kind, list) {
+			(void)kind;
+			for (size_t j = 0; !why[0] && json_object_is_type(list, json_type_array) && j < json_object_array_length(list); j++) {
+				const char *node = json_object_get_string(json_object_array_get_idx(list, j)), *b;
+
+				b = node ? strrchr(node, '/') : NULL;
+				b = b ? b + 1 : node;
+				if (b && jstr(held, b))
+					snprintf(why, sizeof(why), "%.24s is open by %.100s", b, jstr(held, b));
+			}
+		}
+		json_object_put(held);
+		if (why[0]) {
+			long long since = json_object_get_int64(json_object_object_get(e, "held_since"));
+
+			if (!since) {
+				since = now;
+				json_object_object_add(e, "held_since", json_object_new_int64(now));
+			}
+			if (now - since < USBCONF_HOLD_MS) {
+				say(e, "waiting", why);
+				return;
+			}
+			ULOG_WARN("USB configuration of %s: %s for %d s, set all the same\n", id, why, USBCONF_HOLD_MS / 1000);
+		}
+		json_object_object_del(e, "held_since");
+	}
 	snprintf(path, sizeof(path), "%s/%s/bConfigurationValue", SYS_USB, att + 4);
 	fd = open(path, O_WRONLY | O_CLOEXEC);
 	json_object_array_add(json_object_object_get(e, "tries"), json_object_new_int64(now));
@@ -139,6 +187,8 @@ static void usbconf_one(const char *id, json_object *rec, long long now)
 
 		if (fd >= 0)
 			close(fd);
+		/* not again before a discovery pass read the device: a refused write is not repeated each tick */
+		json_object_object_add(e, "pass", json_object_new_int64((long long)registry.passes));
 		ULOG_ERR("USB configuration %ld of %s not set: %s\n", v, id, strerror(err));
 		say(e, "failed", strerror(err));
 		return;

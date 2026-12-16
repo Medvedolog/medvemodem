@@ -617,7 +617,10 @@ static bool has_section(json_object *img, const char *type, const char *opt, con
 	return false;
 }
 
-json_object *mm_identity_follow_sim(json_object *img, json_object *sims, json_object *present_ids)
+static bool sim_follow_vetoed(json_object *keys, const char *from, const char *to, json_object *shared);
+
+json_object *mm_identity_follow_sim(json_object *img, json_object *sims, json_object *present_ids, json_object *keys,
+				    json_object *shared)
 {
 	json_object *ops = json_object_new_array();
 	size_t t;
@@ -648,7 +651,19 @@ json_object *mm_identity_follow_sim(json_object *img, json_object *sims, json_ob
 				n++;
 			}
 		}
-		if (n == 1 && !has_section(img, type, opt, holder))
+		if (n != 1 || has_section(img, type, opt, holder) || sim_follow_vetoed(keys, id, holder, shared))
+			continue;
+		/* one away section of this kind with the key: two of them, which is back is not known */
+		n = 0;
+		json_object_object_foreach(img, osec, os) {
+			const char *oid = ostr(os, opt);
+
+			(void)osec;
+			if (ostr(os, ".type") && !strcmp(ostr(os, ".type"), type) && oid && strncmp(oid, "parked:", 7) &&
+			    !json_object_object_get(present_ids, oid) && ostr(os, "sim_key") && !strcmp(ostr(os, "sim_key"), key))
+				n++;
+		}
+		if (n == 1)
 			set_op(ops, sec, opt, holder, id);
 	}
 	return ops;
@@ -772,4 +787,123 @@ json_object *mm_identity_forget(json_object *img, const char *port)
 		json_object_array_add(ops, op);
 	}
 	return ops;
+}
+
+/* mm_identity_moved: is `k` in the array */
+static bool moved_key_in(json_object *list, const char *k)
+{
+	size_t i;
+
+	for (i = 0; k && json_object_is_type(list, json_type_array) && i < json_object_array_length(list); i++)
+		if (!strcmp(json_object_get_string(json_object_array_get_idx(list, i)) ?: "", k))
+			return true;
+	return false;
+}
+
+static bool moved_has(json_object *list, json_object *shared)
+{
+	size_t i;
+
+	for (i = 0; json_object_is_type(list, json_type_array) && i < json_object_array_length(list); i++) {
+		const char *k = json_object_get_string(json_object_array_get_idx(list, i));
+
+		if (k && *k && !(shared && json_object_object_get(shared, k)))
+			return true;
+	}
+	return false;
+}
+
+static bool moved_meet(json_object *a, json_object *b, json_object *shared)
+{
+	size_t i;
+
+	for (i = 0; json_object_is_type(a, json_type_array) && i < json_object_array_length(a); i++) {
+		const char *k = json_object_get_string(json_object_array_get_idx(a, i));
+
+		if (k && *k && !(shared && json_object_object_get(shared, k)) && moved_key_in(b, k))
+			return true;
+	}
+	return false;
+}
+
+static const char *moved_str(json_object *o, const char *k)
+{
+	json_object *v;
+
+	return json_object_object_get_ex(o, k, &v) && json_object_is_type(v, json_type_string) ? json_object_get_string(v) : NULL;
+}
+
+static bool moved_is(json_object *keys, const char *from, const char *to, json_object *shared)
+{
+	json_object *a = json_object_object_get(keys, from), *b = json_object_object_get(keys, to);
+	const char *va = moved_str(a, "vidpid"), *vb = moved_str(b, "vidpid");
+	bool ha, hb;
+
+	if (!a || !b || !va || !vb || !strcmp(from, to) || strcmp(va, vb))
+		return false;
+	ha = moved_has(json_object_object_get(a, "hw"), shared);
+	hb = moved_has(json_object_object_get(b, "hw"), shared);
+	if (ha && hb)
+		return moved_meet(json_object_object_get(a, "hw"), json_object_object_get(b, "hw"), shared);
+	if (ha || hb)
+		return false;
+	return moved_meet(json_object_object_get(a, "sim"), json_object_object_get(b, "sim"), shared) &&
+	       !moved_key_in(json_object_object_get(a, "with"), to) && !moved_key_in(json_object_object_get(b, "with"), from);
+}
+
+/* mm_identity_follow_sim: the two records are two units by what id-keys.json knows of them (a record it has nothing of
+ * says nothing) */
+static bool sim_follow_vetoed(json_object *keys, const char *from, const char *to, json_object *shared)
+{
+	json_object *a = keys ? json_object_object_get(keys, from) : NULL, *b = keys ? json_object_object_get(keys, to) : NULL;
+	bool ha, hb;
+
+	if (!a || !b)
+		return false;
+	if (moved_key_in(json_object_object_get(a, "with"), to) || moved_key_in(json_object_object_get(b, "with"), from))
+		return true;
+	ha = moved_has(json_object_object_get(a, "hw"), shared);
+	hb = moved_has(json_object_object_get(b, "hw"), shared);
+	if (ha && hb)
+		return !moved_meet(json_object_object_get(a, "hw"), json_object_object_get(b, "hw"), shared);
+	return ha != hb;
+}
+
+json_object *mm_identity_moved(json_object *keys, json_object *absent, json_object *present, json_object *shared)
+{
+	json_object *out = json_object_new_array();
+	size_t i, j, k;
+
+	if (!json_object_is_type(keys, json_type_object) || !json_object_is_type(absent, json_type_array) ||
+	    !json_object_is_type(present, json_type_array))
+		return out;
+	for (i = 0; i < json_object_array_length(absent); i++) {
+		const char *from = json_object_get_string(json_object_array_get_idx(absent, i)), *to = NULL;
+		json_object *m;
+		int n = 0, back = 0;
+
+		for (j = 0; from && j < json_object_array_length(present); j++) {
+			const char *pid = json_object_get_string(json_object_array_get_idx(present, j));
+
+			if (pid && moved_is(keys, from, pid, shared)) {
+				to = pid;
+				n++;
+			}
+		}
+		if (n != 1)
+			continue;
+		for (k = 0; k < json_object_array_length(absent); k++) {
+			const char *other = json_object_get_string(json_object_array_get_idx(absent, k));
+
+			if (other && moved_is(keys, other, to, shared))
+				back++;
+		}
+		if (back != 1)
+			continue;
+		m = json_object_new_object();
+		json_object_object_add(m, "from", json_object_new_string(from));
+		json_object_object_add(m, "to", json_object_new_string(to));
+		json_object_array_add(out, m);
+	}
+	return out;
 }

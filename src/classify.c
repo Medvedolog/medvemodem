@@ -234,7 +234,7 @@ enum mm_detect mm_classify(const struct mm_facts *f, json_object **configuration
 
 	/* ModemManager holding a modem on the device settles it (the owner, 2026-11-09: «при подозрении почему мы не умеем
 	 * спрашивать через mmcli?»; the tester's MF192 was ModemManager's and still dropped) */
-	likely = f->mm_held || mm_likely_modem(f->interfaces, f->tty, f->wdm, f->net, f->catalog_known);
+	likely = f->mm_held || f->forced || mm_likely_modem(f->interfaces, f->tty, f->wdm, f->net, f->catalog_known);
 	unconfigured = !f->config_value || !*f->config_value || !strcmp(f->config_value, "0");
 
 	/* A switching rule that unconfigures a modem breaks it on every hotplug. */

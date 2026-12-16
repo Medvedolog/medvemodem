@@ -194,6 +194,29 @@ fetch_direct() {
         no_proxy_env wget -q -T 20 -O "$2" "$1"
     fi
 }
+# the HTTP status of a direct request (000: no answer): a tag's 404 is «not published», a 403/429 GitHub's request limit,
+# anything else the network (the r52 audit: a failed tag request with the API's root answering was read as «no tag»)
+api_status() {
+    if command -v curl >/dev/null 2>&1; then
+        no_proxy_env curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 7 --max-time 35 "$1" 2>/dev/null || true
+    else
+        # no -q: BusyBox wget («server returned error: HTTP/1.1 404 Not Found») and uclient-fetch («HTTP error 404»)
+        # say the status on stderr only without it (the r53 audit)
+        _e=$(no_proxy_env wget -T 20 -O /dev/null "$1" 2>&1) && { echo 200; return; }
+        case "$_e" in *' 404'*) echo 404 ;; *' 403'*) echo 403 ;; *' 429'*) echo 429 ;; *) echo 000 ;; esac
+    fi
+}
+# the release's assets name the file (by jsonfilter when the router has it)
+lists_asset() {
+    if command -v jsonfilter >/dev/null 2>&1; then
+        jsonfilter -i "$1" -e '@.assets[*].name' 2>/dev/null | grep -qx "$2"
+    else
+        # the assets only (they come after the release's own name), and a real key, not one quoted inside the notes
+        # (\"name\"): the release's title or text naming the file is no asset (the r53 audit)
+        awk '!f { i = index($0, "\"assets\""); if (!i) next; f = 1; $0 = substr($0, i) } { print }' "$1" |
+            grep -Eq "(^|[^\\])\"name\": *\"$2\""
+    fi
+}
 installed() {
     if [ "$PM" = opkg ]; then
         opkg status "$1" 2>/dev/null | grep -q '^Status:.*installed'
@@ -464,14 +487,22 @@ prepare_network() {
         # connectivity failure. Check the release API via a direct route first,
         # before prompting for a proxy that cannot fix a missing tag.
         if fetch_direct "https://api.github.com/repos/Medvedolog/medvemodem/releases/tags/$TAG" "$TMP/release-info"; then
-            fail "GitHub is reachable, but SHA256SUMS is missing for $TAG. Check release assets."
+            # the release lists it: the API answers directly, the download host does not (an external audit of r50:
+            # release-assets.githubusercontent.com blocked, the installer said «missing» without trying the proxy)
+            lists_asset "$TMP/release-info" SHA256SUMS ||
+                fail "GitHub is reachable, but SHA256SUMS is missing for $TAG. Check release assets."
+            say 'GitHub API reachable, its download host is not: trying a proxy'
+            [ -n "${http_proxy:-}" ] || select_proxy
+            fetch "$manifest" "$TMP/SHA256SUMS" || fail 'SHA256SUMS could not be downloaded, directly or through the proxy'
+        else
+            case "$(api_status "https://api.github.com/repos/Medvedolog/medvemodem/releases/tags/$TAG")" in
+            404) fail "GitHub is reachable, but $TAG is not published (or not accessible). Select an existing --tag; a proxy cannot fix HTTP 404." ;;
+            403|429) say 'GitHub limits requests from this address right now: trying a proxy' ;;
+            *) say 'Direct GitHub access unavailable (network or API unreachable)' ;;
+            esac
+            [ -n "${http_proxy:-}" ] || select_proxy
+            fetch "$manifest" "$TMP/SHA256SUMS" || fail 'GitHub release or SHA256SUMS missing/inaccessible via proxy'
         fi
-        if fetch_direct "https://api.github.com" "$TMP/api-probe"; then
-            fail "GitHub is reachable, but $TAG is not published (or not accessible). Select an existing --tag; a proxy cannot fix HTTP 404."
-        fi
-        say 'Direct GitHub access unavailable (network or API unreachable)'
-        select_proxy
-        fetch "$manifest" "$TMP/SHA256SUMS" || fail 'GitHub release or SHA256SUMS missing/inaccessible via proxy'
     fi
     say 'Checking OpenWrt feeds directly...'
     if no_proxy_env "$PM" update; then

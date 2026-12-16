@@ -78,7 +78,7 @@ bool mm_recovery_reason_valid(const char *reason)
 	return false;
 }
 
-const char *mm_recovery_support(json_object *profile, const char *owner, int level, bool automatic)
+static const char *strict_support(json_object *profile, const char *owner, int level, bool automatic)
 {
 	json_object *rec = get(profile, "recovery"), *cap;
 	const char *status = str(rec, "status");
@@ -106,12 +106,16 @@ const char *mm_recovery_support(json_object *profile, const char *owner, int lev
 	 * session too (net/reconnect, the E3372-325 HAR 2026-10-30): the radio step, gentle enough to run by itself */
 	if (owner && (!strcmp(owner, "web") || !strcmp(owner, "web-reboot")))	/* web-reboot: a web with no reconnect (MF150-4) */
 		return level == MM_REC_RADIO ? (!strcmp(owner, "web") ? NULL : "this modem's web has no reconnect of its own") :
-		       level != MM_REC_SOFT_RESET ? mm_recovery_support(profile, NULL, level, automatic) :
+		       level != MM_REC_SOFT_RESET ? strict_support(profile, NULL, level, automatic) :
 		       automatic ? "a reboot through the modem's web runs by the operator's button only" : NULL;
 	if (!str(profile, "id") || (str(profile, "status") && strcmp(str(profile, "status"), "matched")))
 		return "no specific profile matches this modem, so no disruptive level is declared";
 	cap = get(rec, capability[level]);
-	if (!cap || !json_object_get_boolean(cap))
+	/* said false is a finding (the FM350's radio stayed dead after AT+CFUN=1,1; a virtual root hub's reset lost the
+	 * hardware for 55 min): refused for the operator too. Not said is only the profile's silence */
+	if (cap && !json_object_get_boolean(cap))
+		return "the profile says this level does not help the modem";
+	if (!cap)
 		return "the profile does not declare this level for the modem";
 	if (!status || (strcmp(status, "field-reported") && strcmp(status, "bench-validated")))
 		return "the profile's recovery capabilities are not validated";
@@ -125,6 +129,36 @@ const char *mm_recovery_support(json_object *profile, const char *owner, int lev
 	if (level == MM_REC_RADIO && (!owner || strcmp(owner, "modemmanager")))
 		return "this level is carried out through ModemManager, which does not own the modem";
 	return NULL;
+}
+
+/* the refusals that are only the profile's word: what it declares, whether it is matched and validated */
+static bool profile_word(const char *why)
+{
+	return why && (!strcmp(why, "the profile says a session restart does not help this modem") ||
+		       !strcmp(why, "no specific profile matches this modem, so no disruptive level is declared") ||
+		       !strcmp(why, "the profile does not declare this level for the modem") ||
+		       !strcmp(why, "the profile's recovery capabilities are not validated"));
+}
+
+/*
+ * The automatic ladder runs only what the profile declares. The operator's button is not refused by the profile's word
+ * (the owner, 2026-12-13: «профиль может врать»; a neighbour's restart takes the operator's choice and checks what
+ * came back): it runs, said as against the profile (mm_recovery_against), and the engine looks at the outcome.
+ * What is not the profile's word still refuses: an unknown level, QModem's modem, no switchable port, no owner to do it.
+ */
+const char *mm_recovery_support(json_object *profile, const char *owner, int level, bool automatic)
+{
+	const char *why = strict_support(profile, owner, level, automatic);
+
+	/* a driver rebind waits for the bench whatever the button (kernel faults, 2026-10-09) */
+	return !automatic && level != MM_REC_REBIND && profile_word(why) ? NULL : why;
+}
+
+const char *mm_recovery_against(json_object *profile, const char *owner, int level)
+{
+	const char *why = strict_support(profile, owner, level, false);
+
+	return level != MM_REC_REBIND && profile_word(why) ? why : NULL;
 }
 
 json_object *mm_recovery_levels(json_object *profile, const char *owner, bool automatic)
@@ -141,6 +175,8 @@ json_object *mm_recovery_levels(json_object *profile, const char *owner, bool au
 		json_object_object_add(l, "supported", json_object_new_boolean(!why));
 		if (why)
 			json_object_object_add(l, "why", json_object_new_string(why));
+		else if (!automatic && mm_recovery_against(profile, owner, i))
+			json_object_object_add(l, "against", json_object_new_string(mm_recovery_against(profile, owner, i)));
 		json_object_array_add(out, l);
 	}
 	return out;

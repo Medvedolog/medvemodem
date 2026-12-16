@@ -35,6 +35,8 @@
 #define MM_SIM_SLOT_MS 35000
 static struct sim_job {
 	bool active, killed, reading, ok, puk, slot, rereg;
+	int slot_no;
+	long long generation;
 	char device_id[160], modem[16];
 	char error[200];
 	struct uloop_process proc;
@@ -217,8 +219,11 @@ static void sim_reply(struct sim_job *j, json_object *mm)
 		json_object_object_add(o, "retries", json_object_get(r));
 	if (jstr(mm, "unlock_required"))
 		json_object_object_add(o, "unlock_required", json_object_new_string(jstr(mm, "unlock_required")));
-	reply_json(j->ctx, &j->req, NULL, o);
-	ubus_complete_deferred_request(j->ctx, &j->req, UBUS_STATUS_OK);
+	/* a job the engine started itself (a re-registration after an eSIM switch) answers nobody */
+	if (j->ctx) {
+		reply_json(j->ctx, &j->req, NULL, o);
+		ubus_complete_deferred_request(j->ctx, &j->req, UBUS_STATUS_OK);
+	}
 	json_object_put(o);
 }
 
@@ -261,8 +266,10 @@ static void sim_exited(struct uloop_process *p, int ret)
 		mm_history_add(&history, j->device_id, (long long)time(NULL), now_mono_ms(), "sim-slot", j->ok ? "done" : "failed");
 		history_dirty = true;
 		mm_reread();
-		if (j->ok)
+		if (j->ok) {
 			simwatch_begin(j->device_id, "slot", NULL, NULL);	/* r33: how the modem comes back on it */
+			esim_slot_switched(j->device_id, j->generation, j->slot_no);
+		}
 		sim_reply(j, NULL);
 		memset(j, 0, sizeof(*j));
 		j->out.fd = -1;
@@ -472,6 +479,8 @@ int m_sim_slot(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_re
 	memset(j, 0, sizeof(*j));
 	j->out.fd = -1;
 	j->slot = true;
+	j->slot_no = slot;
+	j->generation = json_object_get_int64(json_object_object_get(rec, "generation"));
 	snprintf(j->device_id, sizeof(j->device_id), "%s", id);
 	snprintf(j->modem, sizeof(j->modem), "%s", modem);
 	snprintf(arg, sizeof(arg), "--set-primary-sim-slot=%d", slot);
@@ -575,6 +584,58 @@ int m_reregister(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_
 	j->ctx = ctx;
 	ubus_defer_request(ctx, req, &j->req);
 	return UBUS_STATUS_OK;
+}
+
+/*
+ * r57 (the owner, 2026-12-15: «переключение профиля не должно подвешивать определение типа сим вставленного и
+ * оператора, как минимум надо инициировать перерегистрацию»): after an eSIM profile switch the engine asks ModemManager
+ * to register again itself, as the page's «Перерегистрация в сети» does. Only for a modem ModemManager holds now and
+ * nothing else runs on; false when it was not started.
+ */
+bool sim_reregister_auto(const char *id)
+{
+	json_object *rec = id ? mm_registry_find(&registry, id) : NULL, *srv, *mm = NULL;
+	const char *control;
+	char modem[16];
+	struct sim_job *j = NULL;
+	int i;
+	bool held;
+
+	if (!rec || !json_object_get_boolean(json_object_object_get(rec, "present")) || frozen(id) || rec_busy(id) ||
+	    bringup_busy(id))
+		return false;
+	srv = served(rec);
+	control = jstr(json_object_object_get(srv, "owner"), "control");
+	held = control && !strcmp(control, "modemmanager") && strcmp(mmcli_path, "none") &&
+	       mm_devices && json_object_object_get_ex(mm_devices, id, &mm) && path_index(jstr(mm, "object"), modem, sizeof(modem));
+	json_object_put(srv);
+	if (!held)
+		return false;
+	for (i = 0; i < MM_SIM_JOBS; i++)
+		if (sim_jobs[i].active && !strcmp(sim_jobs[i].device_id, id))
+			return false;
+	for (i = 0; i < MM_SIM_JOBS && !j; i++)
+		if (!sim_jobs[i].active)
+			j = &sim_jobs[i];
+	if (!j)
+		return false;
+	memset(j, 0, sizeof(*j));
+	j->out.fd = -1;
+	j->rereg = true;
+	snprintf(j->device_id, sizeof(j->device_id), "%s", id);
+	snprintf(j->modem, sizeof(j->modem), "%s", modem);
+	{
+		char *argv[] = { (char *)mmcli_path, "--timeout=60", "-m", modem, "--3gpp-register-home", NULL };
+
+		if (!sim_run(j, argv, 65000)) {
+			memset(j, 0, sizeof(*j));
+			j->out.fd = -1;
+			return false;
+		}
+	}
+	ULOG_INFO("network %s: re-register through ModemManager after the eSIM switch\n", id);
+	j->active = true;
+	return true;
 }
 
 /*

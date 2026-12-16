@@ -3,6 +3,7 @@
 'require rpc';
 'require fs';
 'require medvemodem.common as mm';
+'require medvemodem.qr as qr';
 
 var CSS_VERSION = mm.VERSION, text = mm.text, failText = mm.failText, LEVELS = mm.LEVELS, LEVEL_HINT = mm.LEVEL_HINT, level = mm.level, setLevel = mm.setLevel, CHEV = mm.CHEV, chev = mm.chev, pageHead = mm.pageHead, secOpen = mm.secOpen, secRemember = mm.secRemember, ncRows = mm.ncRows, ncSummary = mm.ncSummary, ncTable = mm.ncTable, NC_ERROR = mm.NC_ERROR, dnsRows = mm.dnsRows, dnsSummary = mm.dnsSummary, dnsTable = mm.dnsTable, list = mm.list, num = mm.num;
 
@@ -16,6 +17,8 @@ var SELFUP = '/usr/libexec/medvemodem/self-update';
 var FEED = '/usr/libexec/medvemodem/feed';
 var SERVICE = '/usr/libexec/medvemodem/service';
 var FORWARD = '/usr/libexec/medvemodem/sms-forward';
+/* a phone app's own rpcd login (the owner, 2026-12-16) */
+var APP = '/usr/libexec/medvemodem/app-access';
 /* the other modem services the switch may stop too */
 /* qmodem_network dials QModem's modems; qmodem_init is only its boot scan, which MedveModem keeps off (block_auto_probe) */
 var SVC_NAMES = { modemmanager: 'ModemManager', qmodem_network: _('QModem: modem connection'), qmodem_init: _('QModem: modem search at boot'),
@@ -81,6 +84,19 @@ var getAlerts = rpc.declare({ object: 'medvemodem', method: 'alerts', params: ['
 var forwardSmsTest = rpc.declare({ object: 'medvemodem', method: 'alerts', params: ['test', 'forward'], reject: true });
 var wlmodeCall = rpc.declare({ object: 'medvemodem', method: 'wlmode', params: ['action'], reject: true });
 var WLMODE = '/usr/libexec/medvemodem/wlmode';
+/* the helper's errors (wlmode) in words; one not listed is shown as it is (the r50 audit: «no server of the list answers») */
+var WL_ERRORS = {
+	'no server of the list answers': _('none of the chosen servers answered'),
+	'no server given': _('no server is chosen'),
+	'the manager did not take the server': _('the proxy manager did not accept the server'),
+	'the manager did not reload': _('the proxy manager did not restart'),
+	'the manager\'s controller does not answer': _('the proxy manager\'s controller does not answer'),
+	'this manager cannot switch servers while it runs': _('this version of the proxy manager cannot switch servers on the fly'),
+	'the manager\'s settings have changes not saved: save or revert them first': _('the proxy manager\'s settings have unsaved changes: save or revert them first'),
+	'the direct section does not stand below: nothing to move': _('the «direct» section is already above: nothing to move'),
+	'the rule is off in the manager: turn it on first': _('the rule is off in the proxy manager (podkop or forkop): turn it on first')
+};
+function wlErr(e) { return WL_ERRORS[e] || e; }
 /* the whitelist emulation (the owner, 2026-11-25): a table of the helper's own on one channel, gone by itself */
 var WLEMU = '/usr/libexec/medvemodem/wl-emulate';
 var WLEMU_WHY = { 'already running': _('the emulation is already on'), 'no nft': _('nft is not installed on the router'),
@@ -155,7 +171,7 @@ function parse(r) { try { return JSON.parse((r && r.stdout) || '{}'); } catch (e
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r50';
+var VIEW_VERSION = '0.16.0-alpha1-r60';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -209,7 +225,7 @@ return view.extend({
 		var c = {};
 		c.service = this.serviceCard(); c.rec = this.recoveryCard(); c.names = this.namesCard();
 		c.priority = this.priorityCard(); c.fo = this.failoverCard(); c.wl = this.wlCard(); c.reach = this.reachNode = this.reachCard(); c.svc = this.servicesCard();
-		c.orphans = this.orphansCard(); c.saved = this.savedCard(); c.check = this.movedNote(_('Channel check')); c.radio = this.radioCard(); c.forward = this.forwardCard(); c.alerts = this.alertsCard(); c.archive = this.archiveCard(); c.bot = this.botCard();
+		c.orphans = this.orphansCard(); c.saved = this.savedCard(); c.check = this.movedNote(_('Channel check')); c.radio = this.radioCard(); c.forward = this.forwardCard(); c.alerts = this.alertsCard(); c.archive = this.archiveCard(); c.bot = this.botCard(); c.app = this.appCard();
 		c.apn = this.apnNode = this.apnCard(); c.qm = this.qmodemCard(); c.up = this.updateCard(); c.pkgs = this.pkgsCard(); c.mmr = this.mmrCard();
 		if (this.wlPage) return this.renderWl(c);
 		/* moved to «Белые списки»: a pointer in their place */
@@ -229,7 +245,7 @@ return view.extend({
 			   the backup channel and its scripts squeezed into half the width (the owner, 2026-11-20: «скукожился») */
 			['net', _('Internet and backup'), [c.priority, c.fo, c.reach, c.wl, c.svc, this.chansPref()]],
 			['rec', _('Modems'), [c.rec, c.radio, c.names, c.saved, c.orphans]],
-			['notify', _('Notifications'), [c.alerts, c.forward, c.archive, c.bot]],
+			['notify', _('Notifications'), [c.alerts, c.forward, c.archive, c.bot, c.app]],
 			/* the emergency ModemManager restart and browser presentation preference belong at the very bottom */
 			['diag', _('Diagnostics and components'), [c.check, c.up, E('div', { 'class': 'mm-grid2' }, [c.apn, c.qm]), c.pkgs, c.mmr, this.ownerBadgePref()]]
 		]), [
@@ -532,7 +548,7 @@ return view.extend({
 		k.dnsBtn = E('button', { type: 'button', 'class': 'mm-btn mm-wlc-dns-run', disabled: true, click: mm.busy(function() { return self.wlDns(); }) }, _('Check DNS'));
 		k.dns = E('div', { 'class': 'mm-wlc-dns', hidden: '' });
 		return this.sec('set-wl-check', _('Service check'), [
-			E('p', { 'class': 'mm-faint' }, _('Through the chosen channel, even if another one is main: do the services open. About 10 seconds a channel and less than 1 MB of traffic. Yandex, VK and Wildberries are for comparison: under whitelists only such open.')),
+			E('p', { 'class': 'mm-faint' }, _('Straight through the chosen channel, past the proxy and the tunnel, even if another channel is main: do the services open. About 10 seconds a channel and less than 1 MB of traffic. Yandex, VK and Wildberries are for comparison: under whitelists only such open.')),
 			E('p', { 'class': 'mm-faint' }, _('«Check DNS»: whether the operator answers for the public DNS servers itself, and which DNS servers answer under whitelists; up to a minute a channel.')),
 			E('label', { 'for': 'mm-wlc-dev', 'class': 'mm-field' }, [E('span', { 'class': 'mm-dim' }, _('Channel')), k.pick]),
 			E('div', { 'class': 'mm-row mm-wl-check-actions' }, [k.run, k.dnsBtn, k.filter]), k.say, k.last, k.verdict, k.out, k.dns]);
@@ -1387,8 +1403,15 @@ return view.extend({
 			var book = (r && r.values) || {}, keys = Object.keys(book);
 			if (keys.length >= 20) { text(a.out, _('The book holds up to %d numbers.').format(20)); return; }
 			if (keys.some(function(k) { return words(book[k].number) === number; })) { text(a.out, _('This number is already in the book.')); return; }
-			return uciAdd('medvemodem', 'contact', null, { name: name.slice(0, 40), number: number }).then(function() { return uciCommit('medvemodem'); })
-				.then(function() { a.cName.value = ''; a.cNumber.value = ''; text(a.out, ''); return self.alertsLoad(); });
+			return uciAdd('medvemodem', 'contact', null, { name: name.slice(0, 40), number: number }).then(function(r) {
+				/* the number just added is the one meant to get the alerts: ticked, not saved yet */
+				if (r && r.section) a.fresh = r.section;
+				return uciCommit('medvemodem');
+			})
+				.then(function() {
+					a.cName.value = ''; a.cNumber.value = ''; text(a.out, _('Number added. Press «Save» to keep the recipients.'));
+					return self.alertsLoad(true);
+				});
 		}).catch(function(e) { text(a.out, _('Saving error: %s').format(failText(e))); });
 	},
 
@@ -1396,12 +1419,17 @@ return view.extend({
 		var self = this, a = this.al;
 		if (!window.confirm(_('Delete the contact?'))) return Promise.resolve();
 		return uciDelete('medvemodem', section).then(function() { return uciCommit('medvemodem'); })
-			.then(function() { if (a.picks) delete a.picks[section]; return self.alertsLoad(); })
+			.then(function() { if (a.picks) delete a.picks[section]; return self.alertsLoad(true); })
 			.catch(function(e) { text(a.out, _('Deleting error: %s').format(failText(e))); });
 	},
 
-	alertsLoad: function() {
+	alertsLoad: function(keepForm) {
 		var self = this, a = this.al;
+		/* after a number was added or deleted the boxes and fields not saved yet stay as they are (the owner, r50
+		 * 2026-12-10: the ticks went back after adding a contact) */
+		var form = keepForm && a.on ? { on: a.on.checked, whitelist: a.whitelist.checked, down: a.down.checked, 'switch': a['switch'].checked,
+			restore: a.restore.checked, whitelist_min: a.whitelist_min.value, down_min: a.down_min.value, switch_min: a.switch_min.value,
+			clear_min: a.clear_min.value, rate: a.rate.value, modem: a.modem.value } : null;
 		return Promise.all([uciGet('medvemodem', 'alerts'), uciGet('medvemodem', 'contact'), getAlerts().catch(function() { return {}; })]).then(function(rr) {
 			var v = ((rr[0] && rr[0].values) || {}).alerts || {}, book = (rr[1] && rr[1].values) || {}, st = rr[2] || {};
 			var chosen = list(v.contact).concat(typeof v.contact === 'string' ? [v.contact] : []);
@@ -1413,9 +1441,12 @@ return view.extend({
 			a.switch_min.value = v.switch_min || '2';
 			a.clear_min.value = v.clear_min || '3';
 			a.rate.value = v.max_per_hour || '6';
+			if (form) ['on', 'whitelist', 'down', 'switch', 'restore'].forEach(function(k) { a[k].checked = form[k]; });
+			if (form) ['whitelist_min', 'down_min', 'switch_min', 'clear_min', 'rate'].forEach(function(k) { a[k].value = form[k]; });
 			/* a reload after adding or deleting a number keeps the ticks not saved yet */
 			var kept = a.picks ? Object.keys(a.picks).filter(function(k) { return a.picks[k].checked; }) : null;
 			if (kept) chosen = kept;
+			if (a.fresh) { chosen = chosen.concat([a.fresh]); delete a.fresh; }
 			a.bookAll = book;
 			a.picks = {};
 			var names = Object.keys(book).filter(function(k) { return /^\+?\d{3,20}$/.test(words(book[k].number)); });
@@ -1435,7 +1466,8 @@ return view.extend({
 				opts.push(E('option', { value: d.device_id }, n));
 			});
 			a.modem.replaceChildren.apply(a.modem, opts);
-			a.modem.value = v.modem && self.devices.some(function(d) { return d.device_id === v.modem; }) ? v.modem : '';
+			var want = form ? form.modem : v.modem;
+			a.modem.value = want && self.devices.some(function(d) { return d.device_id === want; }) ? want : '';
 			var who = list(st.senders).map(function(s) { return words(s.name) || words(s.device_id); }).filter(Boolean);
 			var last = list(st.recent).slice(-1)[0];
 			text(a.state, !st.enabled ? '' : (who.length ? _('Sends through: %s.').format(who.join(', ')) : _('No modem can send SMS now: the alerts wait for one.')) +
@@ -1653,7 +1685,7 @@ return view.extend({
 				return Promise.resolve();
 			return fs.exec(WLMODE, ['raise', mgr, sec, d]).then(function(r) {
 				var j = parse(r);
-				if (!j.ok) text(w.guardText, _('Not moved: %s.').format(j.error || _('no answer')));
+				if (!j.ok) text(w.guardText, _('Not moved: %s.').format(wlErr(j.error) || _('no answer')));
 				else return self.wlGuard();
 			}, function(e) { text(w.guardText, _('Not moved: %s.').format(failText(e))); });
 		}) }, _('Put «direct» above the tunnel'));
@@ -1697,6 +1729,9 @@ return view.extend({
 			box('router', _('The router itself through the tunnel (apk, opkg, curl)')),
 			E('label', { 'class': 'mm-field', 'for': 'mm-wl-direct' }, [E('span', { 'class': 'mm-dim' }, _('Section «direct»')), w.direct]),
 			w.directHint = E('p', { 'class': 'mm-faint' }),
+			/* a tester, 2026-12-10: Wi-Fi calls broke with the whole LAN in the tunnel (the phone's IPsec to the operator's
+			 * gateway, refused from a foreign address) */
+			E('p', { 'class': 'mm-faint mm-wl-vowifi' }, _('Wi-Fi calls (VoWiFi) through the tunnel break: put the domain pub.3gppnetwork.org in the «direct» section, and UDP ports 500 and 4500 where the manager takes ports.')),
 			w.guard,
 			box('unguarded', _('Without a «direct» section, route the whole LAN all the same (Russian sites go through the tunnel too)')),
 			E('label', { 'class': 'mm-field', 'for': 'mm-wl-probe' }, [E('span', { 'class': 'mm-dim' }, _('Sites whose connections are checked')), w.probe]),
@@ -1826,7 +1861,9 @@ return view.extend({
 	/* how each site of the saved list leaves now, by the manager's open connections; the saved list, not the field */
 	wlProbe: function() {
 		var w = this.wl, WORD = { direct: _('past the tunnel'), tunnel: _('through the tunnel'), unseen: _('no connection now') };
-		return fs.exec(WLMODE, ['probe', w.mgr.value]).then(function(r) {
+		/* what is typed, saved or not (a tester, 2026-12-10: the saved list was checked instead) */
+		var typed = (w.probe.value || '').toLowerCase().split(/[\s,]+/).filter(function(x) { return /^[a-z0-9.:-]{1,253}$/.test(x); });
+		return fs.exec(WLMODE, ['probe', w.mgr.value || ''].concat(typed)).then(function(r) {
 			var j = parse(r), h = j.hosts || {};
 			text(w.probeSaid, j.ok ? Object.keys(h).map(function(k) { return k + ': ' + (WORD[h[k]] || h[k]); }).join('; ') + '.' :
 				_('Not checked: %s.').format(j.error || _('no answer')));
@@ -1860,7 +1897,7 @@ return view.extend({
 			w.state.appendChild(E('span', { 'class': 'mm-wl-whole' }, ' ' + _('The LAN and the router are not routed whole: %s').format(st.whole_refused === 'leak' ?
 				_('%s went through the tunnel; until the mode turns off, only the sites of the section\'s lists go through it.').format(st.leak || '—') :
 				this.wlGuardWords(st.whole_refused, st.manager))));
-		if (st.error) text(w.out, _('The last attempt failed: %s.').format(st.error));
+		if (st.error) text(w.out, _('The last attempt failed: %s.').format(wlErr(st.error)));
 		w.offBtn.hidden = !st.on;
 		w.onBtn.hidden = !!st.on || !st.enabled;
 		w.autoBtn.hidden = !st.enabled || st.auto === false || !(st.held_off || (st.on && st.manual));	/* no automation to give it back to at auto=0 */
@@ -1945,7 +1982,9 @@ return view.extend({
 	wlSave: function() {
 		var self = this, w = this.wl;
 		var servers = (w.boxes || []).filter(function(x) { return x[0].checked; }).map(function(x) { return x[0].value; });
-		if (!servers.length) servers = w.chosen || [];
+		/* the list not read yet (the manager slow, another section picked): the saved choice; read and nothing ticked is
+		 * nothing ticked (the r50 audit: unticking all brought the old choice back) */
+		if (!(w.boxes || []).length) servers = w.chosen || [];
 		var values = { enabled: w.enabled.checked ? '1' : '0', auto: w.auto.checked ? '1' : '0', manager: w.mgr.value || '', section: w.sec.value || '',
 			mode: w.mode.value, lan: w.lan.checked ? '1' : '0', router: w.router.checked ? '1' : '0', pattern: w.pattern.value || '',
 			direct: w.direct.value || '', unguarded: w.unguarded.checked ? '1' : '0' };
@@ -1985,7 +2024,7 @@ return view.extend({
 					/* «auto» runs no helper: its answer stays, not replaced by «Off: …» (audit r39) */
 					if (action === 'auto' && !st.busy) return self.wlServers(true);
 					text(w.out, st.busy ? _('Still working: the state above refreshes when the page is opened again.') :
-						st.error ? _('Not done: %s.').format(st.error) :
+						st.error ? _('Not done: %s.').format(wlErr(st.error)) :
 						st.on ? _('On: server “%s”.').format(st.label || st.server || '—') : _('Off: the manager\'s settings are given back.'));
 					return self.wlServers(true);
 				}, function() {});
@@ -2152,7 +2191,9 @@ return view.extend({
 		if (this.upGist) text(this.upGist, gist);
 		text(u.out, running ? _('Updating, the log is below.') : j.error ? _('Update check failed: %s').format(updateWhy(j.error)) :
 			j.state === 'failed' ? _('The last attempt: %s. Details in the log.').format(j.result || _('error')) :
-			j.state === 'done' && j.result && j.result !== 'current' ? _('Updated to %s.').format(j.result) : '');
+			j.state === 'done' && j.result && j.result !== 'current' ? _('Updated to %s.').format(j.result) :
+			/* the check said nothing when nothing was newer (a tester, 2026-12-10) */
+			j.latest && !j.newer ? _('The latest version is installed (%s).').format(j.latest) : '');
 		return running;
 	},
 
@@ -2368,6 +2409,76 @@ return view.extend({
 
 	/* the operator's emergency button: restart ModemManager (H16 revised 2026-10-09; never automatic). Moved here from the
 	 * modem page (the owner, 2026-10-19): it breaks every modem ModemManager drives, not one */
+	/* «Приложение на телефоне» (the owner, 2026-12-16: «пользователя ради андроид приложения никто из людей не будет руками
+	 * прописывать на роутере в консоли»): one press makes the app its own rpcd login, limited to MedveModem (no shell, no
+	 * files, no network reload), and shows a QR code with the router's address and the login. Never root's password */
+	appCard: function() {
+		var self = this, a = this.app = {};
+		a.state = E('p', { 'class': 'mm-app-state' }, '…');
+		a.at = E('input', { type: 'checkbox', id: 'mm-app-at' });
+		a.out = E('p', { 'class': 'mm-faint mm-app-result', role: 'status' });
+		a.show = E('div', { 'class': 'mm-app-show', hidden: '' });
+		a.make = E('button', { type: 'button', 'class': 'mm-btn is-primary mm-app-make', click: mm.busy(function() { return self.appMake(); }) }, _('Create a login'));
+		a.drop = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-app-drop', hidden: '', click: mm.busy(function() { return self.appDrop(); }) }, _('Remove the login'));
+		var card = this.sec('set-app', _('Phone app'), [
+			E('p', { 'class': 'mm-faint' }, _('A phone app gets its own login: it sees the modems and can connect them, send SMS and run a speed test, but has no shell, no files and no other router settings. Scan the code in the app.')),
+			a.state,
+			E('label', { 'for': 'mm-app-at', 'class': 'mm-check' }, [a.at, ' ', _('Allow AT commands')]),
+			E('div', { 'class': 'mm-actions' }, [a.make, a.drop]), a.out, a.show]);
+		card.id = 'app';
+		a.gist = card.querySelector('.mm-sec-gist');
+		this.appRefresh();
+		return card;
+	},
+
+	appRefresh: function() {
+		var a = this.app;
+		return fs.exec(APP, ['status']).then(parse, function() { return {}; }).then(function(j) {
+			a.present = !!j.present;
+			text(a.state, j.present == null ? _('The state is unknown.') : j.present ?
+				(j.at ? _('An app login exists, with AT commands.') : _('An app login exists.')) : _('No app login yet.'));
+			if (a.gist) text(a.gist, j.present ? _('login made') : _('no login'));
+			if (j.present) a.at.checked = !!j.at;
+			text(a.make, j.present ? _('Make a new password') : _('Create a login'));
+			a.drop.hidden = !j.present;
+		});
+	},
+
+	appMake: function() {
+		var self = this, a = this.app;
+		if (a.present && !window.confirm(_('The app\'s old password stops working. Make a new one?')))
+			return Promise.resolve();
+		text(a.out, '');
+		return fs.exec(APP, a.at.checked ? ['create', '--at'] : ['create']).then(parse, function(e) { return { error: failText(e) }; }).then(function(j) {
+			if (!j.ok) { text(a.out, _('The login was not made: %s.').format(j.error || _('no answer'))); return; }
+			var url = window.location.origin, plain = window.location.protocol !== 'https:';
+			var code = qr.svg(JSON.stringify({ medvemodem: 1, url: url, user: j.user, password: j.password }), 240);
+			a.show.replaceChildren(
+				code ? E('div', { 'class': 'mm-app-qr' }, code) : '',
+				E('dl', { 'class': 'mm-kv' }, [
+					E('dt', {}, _('Address')), E('dd', {}, E('code', {}, url)),
+					E('dt', {}, _('Login')), E('dd', {}, E('code', {}, j.user)),
+					E('dt', {}, _('Password')), E('dd', {}, E('code', { 'class': 'mm-app-pw' }, j.password))]),
+				E('p', { 'class': 'mm-faint' }, _('The password is shown only now: scan the code or write it down. A new password makes the old one stop working.')),
+				plain ? E('p', { 'class': 'mm-faint mm-app-http' }, _('The router is opened over HTTP: the password goes unencrypted inside the home network. Use the app only at home, and never give it the router\'s own password.')) : '');
+			a.show.hidden = false;
+			return self.appRefresh();
+		});
+	},
+
+	appDrop: function() {
+		var self = this, a = this.app;
+		if (!window.confirm(_('Remove the app\'s login? The app loses its access to the router.')))
+			return Promise.resolve();
+		return fs.exec(APP, ['revoke']).then(parse, function(e) { return { error: failText(e) }; }).then(function(j) {
+			if (!j.ok) { text(a.out, _('The login was not removed: %s.').format(j.error || _('no answer'))); return; }
+			a.show.replaceChildren();
+			a.show.hidden = true;
+			text(a.out, _('The login is removed.'));
+			return self.appRefresh();
+		});
+	},
+
 	mmrCard: function() {
 		var self = this, m = this.mmr = {};
 		m.call = E('div', { 'class': 'mm-callout is-err', hidden: '' });

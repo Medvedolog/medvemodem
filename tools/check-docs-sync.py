@@ -14,6 +14,9 @@ HEADING = re.compile(r'^(#{1,6})\s+(.+?)\s*#*\s*$', re.M)
 FENCE = re.compile(r'^(```|~~~).*?^\1', re.M | re.S)
 INLINE = re.compile(r'`[^`\n]*`')
 SKIP = {'.git', 'node_modules', 'dist', 'tests'}
+# files read from another place than where they lie: their links resolve there (the public tree's README and docs index,
+# the zoo's AT annexes that build_modem_zoo.py inlines into docs/modem-zoo/AT-COMMANDS.md)
+BASE = {'docs/public/README.md': '.', 'docs/public/README-DOCS.md': '.', 'docs/public/docs-README.md': 'docs', 'reference/modem-zoo/at-annex-*.md': 'docs/modem-zoo'}
 
 
 def slug(heading):
@@ -53,7 +56,9 @@ def check(root):
             if re.match(r'^[a-z][a-z0-9+.-]*:', target, re.I) or target.startswith('//'):
                 continue
             path, _, frag = target.partition('#')
-            dest = (p.parent / unquote(path)).resolve() if path else p
+            rel = p.relative_to(root)
+            base = next((root / b for g, b in BASE.items() if rel.match(g)), p.parent)
+            dest = (base / unquote(path)).resolve() if path else p
             if path and (not str(dest).startswith(str(root)) or not dest.exists()):
                 errors.append('%s: broken link %s' % (p.relative_to(root), target))
                 continue

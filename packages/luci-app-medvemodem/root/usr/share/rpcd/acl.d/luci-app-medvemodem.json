@@ -105,6 +105,9 @@
         ],
         "/tmp/medvemodem/update/log": [
           "read"
+        ],
+        "/usr/libexec/medvemodem/app-access status": [
+          "exec"
         ]
       }
     },
@@ -133,6 +136,8 @@
           "modeswitch_run",
           "freeze",
           "forget",
+          "drop_card",
+          "aim",
           "handover",
           "sim_slot",
           "reregister",
@@ -199,6 +204,15 @@
           "exec"
         ],
         "/usr/libexec/medvemodem/wl-emulate stop": [
+          "exec"
+        ],
+        "/usr/libexec/medvemodem/app-access create": [
+          "exec"
+        ],
+        "/usr/libexec/medvemodem/app-access create --at": [
+          "exec"
+        ],
+        "/usr/libexec/medvemodem/app-access revoke": [
           "exec"
         ]
       }

@@ -19,6 +19,7 @@ const char *const *mm_radio_commands(const char *dialect);
 
 /* the answers of mm_radio_commands (command -> raw text) to the block; NULL when nothing was understood */
 json_object *mm_radio_from_at(const char *dialect, json_object *responses);
+void mm_radio_no_nr_lock(json_object *radio);
 
 /* QModem's modem_ctrl.sh get_network_prefer and get_lockband objects to the block; NULL when neither says anything */
 json_object *mm_radio_from_qmodem(json_object *prefer, json_object *lockband);
@@ -72,9 +73,14 @@ json_object *mm_cells_from_at(const char *dialect, const char *raw);
 json_object *mm_heat_from_at(const char *temp, const char *therm);
 
 /* EP06-E: optional read-only sensor query on the engine-owned AT port. */
+#define MM_EP06_RX_COMMAND "AT+QRSRP"
 #define MM_EP06_TEMP_COMMAND "AT+QTEMP"
 #define MM_EP06_SERVING_COMMAND "AT+QENG=\"servingcell\""
 #define MM_EP06_NEIGHBOUR_COMMAND "AT+QENG=\"neighbourcell\""
 json_object *mm_quectel_temp_from_at(const char *raw);
+#define MM_FM350_THERMAL_COMMAND "AT+ETHERMAL?"
+#define MM_FM350_SOC_TEMP_COMMAND "AT+GTSENRDTEMP=1"
+json_object *mm_fibocom_temp_from_at(const char *thermal, const char *soc);
+double mm_heat_steady(json_object *state, double v, long long now_ms);
 
 #endif

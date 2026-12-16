@@ -13,6 +13,7 @@
 
 #include "cellev.h"
 #include "daemon.h"
+#include "radio.h"
 #include "sighist.h"
 
 /* The signal history manager (spec 25.9.13, daemon.h). */
@@ -220,6 +221,24 @@ void signal_mgr_tick(void)
 }
 
 /* audit M06: the histories of ids the registry no longer has go with them (devices: the registry's id -> record) */
+/* the FM350's heat held steady (radio.c mm_heat_steady): its modem_c becomes the value taken */
+static json_object *heat_state;		/* device_id -> mm_heat_steady state, RAM only */
+
+void heat_steady_fm350(const char *id, json_object *heat)
+{
+	json_object *st, *v = json_object_object_get(heat, "modem_c");
+
+	if (!v)
+		return;
+	if (!heat_state)
+		heat_state = json_object_new_object();
+	if (!(st = json_object_object_get(heat_state, id))) {
+		st = json_object_new_object();
+		json_object_object_add(heat_state, id, st);
+	}
+	json_object_object_add(heat, "modem_c", json_object_new_double(mm_heat_steady(st, json_object_get_double(v), now_mono_ms())));
+}
+
 void signal_retain(json_object *devices)
 {
 	json_object *gone = json_object_new_array();
@@ -235,6 +254,8 @@ void signal_retain(json_object *devices)
 			json_object_object_del(sig_hist, json_object_get_string(json_object_array_get_idx(gone, i)));
 			if (cell_state)
 				json_object_object_del(cell_state, json_object_get_string(json_object_array_get_idx(gone, i)));
+			if (heat_state)
+				json_object_object_del(heat_state, json_object_get_string(json_object_array_get_idx(gone, i)));
 		}
 	}
 	json_object_put(gone);
@@ -248,4 +269,6 @@ void signal_mgr_stop(void)
 	sig_hist = NULL;
 	json_object_put(cell_state);
 	cell_state = NULL;
+	json_object_put(heat_state);
+	heat_state = NULL;
 }

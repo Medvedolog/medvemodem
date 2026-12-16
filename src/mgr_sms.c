@@ -918,7 +918,9 @@ static void sms_arch_step(const char *id, const char *at_node, const char *mm)
 	size_t i, n;
 	json_object **cand;
 
-	if (!c || jstr(c, "error") || !msgs || !strcmp(core_opt("sms_archive", "1"), "0"))
+	/* a frozen modem is touched by no one: no move to the archive and no delete for it (the r54 audit: a read in flight
+	 * when the freeze came went on to AT+CMGD) */
+	if (!c || jstr(c, "error") || !msgs || !strcmp(core_opt("sms_archive", "1"), "0") || frozen(id))
 		return;
 	if (!sms_arch_known)
 		sms_arch_known = json_object_new_object();
@@ -1019,8 +1021,9 @@ static void sms_arch_step(const char *id, const char *at_node, const char *mm)
 	}
 	if (json_object_array_length(a) > SMS_ARCH_MAX)
 		json_object_array_del_idx(a, 0, json_object_array_length(a) - SMS_ARCH_MAX);
-	if (moved && !sms_arch_save()) {
-		/* nothing leaves the modem that is not on flash */
+	if (!sms_arch_save()) {
+		/* nothing leaves the modem that is not on flash: also when every message was in the archive already (in RAM
+		 * from an earlier failed save; the r54 audit) */
 		ULOG_ERR("sms %s: the router's SMS archive could not be written (%s); the messages stay in the modem\n", id,
 			 strerror(errno));
 		json_object_put(sms_arch);
@@ -1740,6 +1743,11 @@ static bool sms_at_start(const char *id, const char *node, json_object *job, int
 	*why = NULL;
 	if (!rec || !json_object_get_boolean(json_object_object_get(rec, "present"))) {
 		*why = "the modem is not attached";
+		json_object_put(job);
+		return false;
+	}
+	if (frozen(id)) {
+		*why = "the modem is frozen";
 		json_object_put(job);
 		return false;
 	}

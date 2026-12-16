@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=medvemodem
 PKG_VERSION:=0.16.0_alpha1
-PKG_RELEASE:=50
+PKG_RELEASE:=60
 
 # QModem's core, built from its source by CI for the LuCI installer
 # (files/usr/libexec/medvemodem/qmodem-install);
@@ -116,7 +116,7 @@ define Build/Compile
 		$(PKG_BUILD_DIR)/uevent.c $(PKG_BUILD_DIR)/history.c $(PKG_BUILD_DIR)/recovery.c $(PKG_BUILD_DIR)/hostfix.c $(PKG_BUILD_DIR)/watch.c $(PKG_BUILD_DIR)/uplink.c $(PKG_BUILD_DIR)/apn.c $(PKG_BUILD_DIR)/mmgr.c \
 		$(PKG_BUILD_DIR)/roles.c $(PKG_BUILD_DIR)/lease.c $(PKG_BUILD_DIR)/sms.c $(PKG_BUILD_DIR)/simid.c $(PKG_BUILD_DIR)/pdu.c $(PKG_BUILD_DIR)/sms_at.c $(PKG_BUILD_DIR)/presets.c $(PKG_BUILD_DIR)/radio.c $(PKG_BUILD_DIR)/failover.c $(PKG_BUILD_DIR)/quota.c $(PKG_BUILD_DIR)/sighist.c \
 		$(PKG_BUILD_DIR)/mgr_radio.c $(PKG_BUILD_DIR)/mgr_quota.c $(PKG_BUILD_DIR)/mgr_sms_seen.c $(PKG_BUILD_DIR)/mgr_signal.c \
-		$(PKG_BUILD_DIR)/mgr_sms.c $(PKG_BUILD_DIR)/mgr_sim.c $(PKG_BUILD_DIR)/mgr_simslot.c $(PKG_BUILD_DIR)/simslot.c $(PKG_BUILD_DIR)/simwatch.c $(PKG_BUILD_DIR)/mgr_web.c $(PKG_BUILD_DIR)/mgr_usbconf.c $(PKG_BUILD_DIR)/mgr_usbtree.c $(PKG_BUILD_DIR)/mgr_modemclass.c $(PKG_BUILD_DIR)/mgr_usbrescue.c $(PKG_BUILD_DIR)/usbtree.c $(PKG_BUILD_DIR)/mgr_esim.c $(PKG_BUILD_DIR)/mgr_at_history.c $(PKG_BUILD_DIR)/mgr_foreign.c $(PKG_BUILD_DIR)/mgr_downtime.c $(PKG_BUILD_DIR)/downtime.c $(PKG_BUILD_DIR)/mgr_traffic.c $(PKG_BUILD_DIR)/hwstat.c $(PKG_BUILD_DIR)/trafhist.c $(PKG_BUILD_DIR)/mgr_mmlog.c $(PKG_BUILD_DIR)/mmlog.c $(PKG_BUILD_DIR)/mgr_neighbours.c $(PKG_BUILD_DIR)/mgr_alert.c $(PKG_BUILD_DIR)/mgr_wlmode.c $(PKG_BUILD_DIR)/mgr_redirect.c $(PKG_BUILD_DIR)/mgr_arbiter.c $(PKG_BUILD_DIR)/arbiter.c $(PKG_BUILD_DIR)/cellev.c $(PKG_BUILD_DIR)/alert.c $(PKG_BUILD_DIR)/mgr_clash.c $(PKG_BUILD_DIR)/mgr_procs.c $(PKG_BUILD_DIR)/mgr_kfault.c $(PKG_BUILD_DIR)/mgr_orphans.c $(PKG_BUILD_DIR)/mgr_mbimdns.c $(PKG_BUILD_DIR)/mgr_fastboot.c $(PKG_BUILD_DIR)/mgr_fcc.c $(PKG_BUILD_DIR)/mgr_ttlin.c $(PKG_BUILD_DIR)/mgr_profile.c $(PKG_BUILD_DIR)/kfault.c $(PKG_BUILD_DIR)/subnet.c $(PKG_BUILD_DIR)/chain.c \
+		$(PKG_BUILD_DIR)/mgr_sms.c $(PKG_BUILD_DIR)/mgr_sim.c $(PKG_BUILD_DIR)/mgr_simslot.c $(PKG_BUILD_DIR)/simslot.c $(PKG_BUILD_DIR)/simwatch.c $(PKG_BUILD_DIR)/mgr_web.c $(PKG_BUILD_DIR)/mgr_usbconf.c $(PKG_BUILD_DIR)/mgr_usbtree.c $(PKG_BUILD_DIR)/mgr_modemclass.c $(PKG_BUILD_DIR)/mgr_usbrescue.c $(PKG_BUILD_DIR)/usbtree.c $(PKG_BUILD_DIR)/mgr_esim.c $(PKG_BUILD_DIR)/mgr_at_history.c $(PKG_BUILD_DIR)/mgr_foreign.c $(PKG_BUILD_DIR)/mgr_downtime.c $(PKG_BUILD_DIR)/downtime.c $(PKG_BUILD_DIR)/mgr_traffic.c $(PKG_BUILD_DIR)/hwstat.c $(PKG_BUILD_DIR)/trafhist.c $(PKG_BUILD_DIR)/mgr_mmlog.c $(PKG_BUILD_DIR)/mmlog.c $(PKG_BUILD_DIR)/mgr_neighbours.c $(PKG_BUILD_DIR)/mgr_alert.c $(PKG_BUILD_DIR)/mgr_wlmode.c $(PKG_BUILD_DIR)/mgr_redirect.c $(PKG_BUILD_DIR)/mgr_arbiter.c $(PKG_BUILD_DIR)/arbiter.c $(PKG_BUILD_DIR)/cellev.c $(PKG_BUILD_DIR)/alert.c $(PKG_BUILD_DIR)/mgr_clash.c $(PKG_BUILD_DIR)/mgr_procs.c $(PKG_BUILD_DIR)/mgr_kfault.c $(PKG_BUILD_DIR)/mgr_orphans.c $(PKG_BUILD_DIR)/mgr_card.c $(PKG_BUILD_DIR)/mgr_aim.c $(PKG_BUILD_DIR)/mgr_mbimdns.c $(PKG_BUILD_DIR)/mgr_sessaddr.c $(PKG_BUILD_DIR)/mgr_fastboot.c $(PKG_BUILD_DIR)/mgr_fcc.c $(PKG_BUILD_DIR)/mgr_ttlin.c $(PKG_BUILD_DIR)/mgr_profile.c $(PKG_BUILD_DIR)/mgr_after.c $(PKG_BUILD_DIR)/kfault.c $(PKG_BUILD_DIR)/subnet.c $(PKG_BUILD_DIR)/chain.c \
 		$(addprefix $(PKG_BUILD_DIR)/,$(MEDVEMODEM_CONFIG)) \
 		$(PKG_BUILD_DIR)/medvemodemd.c \
 		$(TARGET_LDFLAGS) $(MEDVEMODEM_STATIC)/libuci.a $(MEDVEMODEM_LIBS)
@@ -164,11 +164,16 @@ define Package/medvemodem/install
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/etc/config/medvemodem $(1)/etc/config/medvemodem
 
+	# an app's narrow access (medvemodem-app, docs/APP-ACCESS.md): only rpcd reads it, for a login the admin makes
+	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
+	$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/medvemodem-app.json $(1)/usr/share/rpcd/acl.d/medvemodem-app.json
+
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/etc/init.d/medvemodemd $(1)/etc/init.d/medvemodemd
 
 	$(INSTALL_DIR) $(1)/usr/libexec/medvemodem
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/config-reload $(1)/usr/libexec/medvemodem/config-reload
+	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/app-access $(1)/usr/libexec/medvemodem/app-access
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/esim-lpac $(1)/usr/libexec/medvemodem/esim-lpac
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/apn-update $(1)/usr/libexec/medvemodem/apn-update
 	$(INSTALL_BIN) ./files/usr/libexec/medvemodem/bg $(1)/usr/libexec/medvemodem/bg

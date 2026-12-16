@@ -120,6 +120,16 @@ static json_object *slot_view(json_object *rec, json_object *srv, const char *wh
 	return o;
 }
 
+/* the slot the vendor's AT last read as active on this attachment of the modem, or 0 (the eSIM reads it: r57) */
+int simslot_active(const char *id, long long gen)
+{
+	json_object *e = slots && id ? json_object_object_get(slots, id) : NULL;
+
+	if (!e || json_object_get_int64(json_object_object_get(e, "generation")) != gen)
+		return 0;
+	return json_object_get_int(json_object_object_get(e, "active"));
+}
+
 /* the reason a switch or a read cannot go to this modem now, or NULL (and the engine's AT port in *node) */
 static const char *slot_blocked(json_object *rec, json_object *srv, const char **node)
 {

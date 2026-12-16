@@ -610,6 +610,19 @@
           },
           "additionalProperties": false
         },
+        "nr_lock_off": {
+          "description": "The modem's NR (5G) cell lock is neither offered nor written: its firmware takes another form than the T99W175's <pci>,<arfcn> (the T99W373 / MV32-W: <band>,<scs>,<arfcn>,<pci>), and a wrong pair leaves the module without service. The LTE lock stays.",
+          "type": "object",
+          "required": [
+            "source"
+          ],
+          "properties": {
+            "source": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
         "at_fragile": {
           "description": "The modem's AT is fragile (another modem manager's handling of the DW5821e family; the owner's T77 left USB when its radio was read over AT while its QMI set the session up, 2026-11-30): the engine's own AT reads only once its session is up, one AT job at a time",
           "type": "object",

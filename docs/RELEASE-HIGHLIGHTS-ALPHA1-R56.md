@@ -1,0 +1,60 @@
+# MedveModem 0.16.0 Alpha 1 r56 — Release Highlights
+
+Everything since the last public release, r50.
+
+## Modems and recovery
+
+- **A modem no longer hangs «up» for hours after a USB hub drop:** a network device gone, down or without an address
+  for two passes in a row means the session fell, and it is brought up again. A modem under ModemManager back on USB
+  comes up within seconds; one the service connects itself (an FM350) after the hung-session check, about two minutes.
+- **A hung uqmi/umbim no longer holds the modem until a reboot:** a helper hung on the modem's port is stopped; a T77
+  (DW5821e) gets no direct QMI connection while ModemManager is installed; a gone modem's interface no longer disturbs
+  the modem now in its port.
+- **A manual modem reboot works even when the profile does not declare it** («manual only»), and its result is checked
+  for 3 minutes: radio on, one USB reconnect, then advice to replug. A hung control channel gets a USB reset after the
+  modem's own restart.
+- **A modem moved to another port is recognised there** by its IMEI or SIM (also without a USB serial: a T77 with a
+  placeholder serial, HiLink, router sticks); the old card goes by itself. Identical sticks and a SIM moved between them
+  are not mixed up.
+- **After an eSIM read a modem under ModemManager comes up by itself.**
+- **A USB composition switch waits for a program working on the modem's port** and says what it waits for.
+- **Radio:** 5G NSA and SA band masks are kept apart (Foxconn, Quectel): a band change no longer copies one mode's bands
+  into the other. Foxconn band lists read whole; bands are not changed after an incomplete read; a rollback never reaches
+  another modem. EP06 receive chains, FM350 temperature.
+- **New profiles:** Quectel EM12-G, EM160R-GL, RM520N-GL (USB), ZTE MF286, MF286D, MF286R; a ZTE MF79U in CD-ROM mode
+  waits for usb-modeswitch.
+
+## Failover and settings
+
+- **Failover leaves routes it did not make alone:** an administrator's route with metric 40100 is kept, a route that looks
+  like an old version's penalty is only shown, with «Restore priority». Pinning's penalty is given once; failover's
+  memory survives a restart.
+- **«Make main» no longer freezes the service** while routes change.
+- **A freeze or a pause is no longer lost silently on a full flash:** the page says «only until the service restarts»,
+  and the service keeps trying.
+- **The service no longer saves another program's unsaved settings to the flash** (network, dhcp, firewall, QModem):
+  podkop-exp 0.8.25+ keeps its dnsmasq redirect in memory, and on a full flash a save could leave the dhcp file empty.
+- **«Remove from the list»** removes a disconnected modem's card everywhere and never erases its settings.
+
+## Whitelist mode
+
+- Settings changed while the mode is on apply by themselves; the mode can be saved without servers chosen.
+- A rule switched off in podkop-exp is refused instead of reported as on (0.8.26 routes nothing through it).
+- podkop-exp 0.8.25's «Direct + fallbacks» rules and rules named «…-direct» no longer show a false leak; unsaved edits of the proxy manager are not
+  saved along with ours; the active link under whitelists is highlighted.
+
+## Telegram bot
+
+- **«🔌 USB devices»:** buses, VID:PID, speed, the modem on each port, and a USB controller restart with confirmation.
+- Reports instant USB drops and a modem whose recovery has tried every step.
+- **Memory no longer grows over time**; after many vanished modems a new modem's log is read again.
+
+## Other
+
+- **A USB reset does not touch a mounted disk** (eMMC/NVMe, LVM/LUKS on a USB disk, the system root, swap); an
+  unreadable mount list is a refusal.
+- **TTL:** a client's own TTL no longer slips through with merged UDP bursts; the offload warning shows only when the
+  modem is really offloaded.
+- **SMS are not lost:** nothing is deleted from the modem until the archive is on the flash.
+- The installer fetches SHA256SUMS through the proxy when only GitHub's download server is blocked.
+- Fixes from the external code audits of r51–r55; end-to-end tests of the live engine with the real LuCI pages and the bot.

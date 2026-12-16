@@ -1,6 +1,6 @@
 # ubus API for other interfaces (read-only first)
 
-Checked against the engine of 0.16.0-alpha1-r50 (09.12.2026): every method it registers is named here
+Checked against the engine of 0.16.0-alpha1-r60 (16.12.2026): every method it registers is named here
 (`tests/test_docs_contract.py`).
 
 The contract an interface other than luci-app-medvemodem (for example the
@@ -60,7 +60,9 @@ Not for polling: `metrics` (`id`, `max_age_ms`) answers from ModemManager when
 it owns the modem, but sends AT commands when the engine itself owns the AT
 port; `esim_status` talks to the eUICC (seconds). Use them on demand only. Since r34 `esim_status` takes `takeover` (bool): on a modem ModemManager holds over QMI
 (`target.takeover_possible`), ModemManager lets go of it while its eSIM is read (`error: taking_over` until it has,
-the journal `esim-takeover`) and gets it back 90 s after the last eSIM request; `euicc.state` is `unreachable` when only
+the journal `esim-takeover`) and gets it back 90 s after the last eSIM request, or at once after a profile switch (r57);
+`list` and `show` carry `esim_work: true` while ModemManager has let go of it (r57); after a switch a modem
+ModemManager holds is asked to register again (journal `reregister`, r57); `euicc.state` is `unreachable` when only
 the AT ports were tried and the control port is ModemManager's.
 `metrics` with `kept: true` (r151) answers only from what the engine already read, whatever its age, and refuses
 («no reading of the modem kept yet») rather than ask a port: the modem report uses it.
@@ -114,7 +116,8 @@ its `device_id`.
 says who did it (events `interface-down` / `interface-up`, detail «<iface> by
 the operator (<who>)»). Answers {device_id, result done|busy|refused|failed,
 interface, reason}; busy while an eSIM operation, a recovery, a bring-up or a
-configuration change holds the modem; refused without an interface. netifd
+configuration change holds the modem; refused without an interface. `saved: false` (r55 audit) when the router's
+storage did not take the pause: it holds until the engine restarts, and the engine keeps trying to write it. netifd
 keeps autostart off after a down, and the engine leaves such an interface alone.
 LuCI no longer holds `network.interface` up/down in its ACL.
 
@@ -123,8 +126,10 @@ main. Each listed modem's interface gets `network.<iface>.metric` 10, 20, 30… 
 place (a modem without an interface keeps its place in the numbering), netifd reloads
 once when anything changed, and each modem's journal gets `priority` «priority N,
 metric of <iface>». Answers {result done|busy|failed, changed (metrics written),
-items [{device_id, priority, interface, metric}], reason}. The device record's
-`connection.metric` is the interface's metric as last read.
+items [{device_id, priority, interface, metric}], routes moved|unchanged|failed, reason}. The live routes are moved by
+the route helper while the engine goes on (r55 audit: the reply is deferred until the helper ends, 10 s at most; over
+it the helper's process group is killed and `routes` is `failed`); a second order meanwhile answers `busy`. The device
+record's `connection.metric` is the interface's metric as last read.
 
 Cell info (`-c`, UCI `core.cell_info`, r33): off by default — the engine sends
 ModemManager no `--location-get`, `--location-enable-3gpp` or `--get-cell-info`
@@ -192,7 +197,7 @@ modemmanager/qmi/mbim interface, serves only `connection.pin_saved`, and shows
 `(hidden)` in place of the digits in configuration plans, ledgers and logs.
 `uplink` carries `failover` {enabled, active, why?, failback: restore|demote,
 manual [device], pin?, routes [{device, ipv6?, metric, base, steered_away, manual?,
-demoted?, reason?, since?}], events [{dev, from, to, why: down|limited|quota|manual|demoted|pinned|pin|back|off, ipv6?,
+demoted?, by_pin?, reason?, since?, older_penalty?}], events [{dev, from, to, why: down|limited|quota|manual|demoted|pinned|pin|back|off, ipv6?,
 at, reason?, away_s?}]} (spec 20.8; on with UCI `medvemodem.core.failover '1'`); each move is
 also the ubus event `medvemodem.failover`. `reason` (r14) {code, detail?, target?, error?} is why the channel lost
 the traffic, taken once at the move away (`down`, `limited`) and kept until the move back, which adds `away_s`: `code` is
@@ -205,7 +210,14 @@ blocked_checks, age_s?} too: every check fails while the internet answers
 through the local proxy, so no modem is recovered for it.
 `failover_forgive` (`device`, optional; write ACL) → the `failover` block: a
 link kept last after its death (`failback 'demote'`) takes its priority back,
-one device or every one.
+one device or every one; a base at or above the penalty while netifd's own metric
+of the device (`network.interface dump`) is lower is taken back to netifd's (r53: a penalty an older engine took
+for a base). `by_pin` (r53) marks a route put behind the pinned modem, not for want of internet. Failover's bases
+are kept in `/tmp/medvemodem/failover.json` across engine restarts, every route goes back to its base when the engine
+stops (the pin's neighbours too). With no journal (an upgrade from an engine before r53 without a reboot), a route a
+whole number of penalties over netifd's metric of the device is no longer taken back by itself (r55 audit: another
+service's route looks the same): the route carries `older_penalty` (netifd's metric), kept in the journal as
+`older4`/`older6`, and `failover_forgive` (every device, or the one named) gives it back to that metric.
 `signal_history` (`id`, `range` 5m | 1h | 24h; read ACL, spec 25.9.13) →
 `{device_id, range, step_s, points: [{t, lte_rsrp?, lte_rsrq?, lte_sinr?,
 nr_rsrp?, nr_rsrq?, nr_sinr?, quality?, tech?, carriers?: {"lte-3": rsrp,
@@ -258,12 +270,14 @@ firmware, hardware, webui}}` / `{device_id, ok}` or `{refused}`; never the IMEI,
 for such a modem goes through its web (`ussd_status` `via: "web"`), `capabilities.sms.ussd` is `"web"`.
 
 `radio_set` (`id`, `modes` {allowed: [2g|3g|4g|5g] or [any], preferred?},
-`bands` [eutran-N, ngran-N, utran-N] or "any", `wait_s` 30..600; write ACL)
+`bands` [eutran-N, ngran-N, utran-N] or "any", `wait_s` 30..600, `nr_mode` sa+nsa | sa | nsa (the FM350 on the
+engine's AT port: `AT+E5GOPT` in flight mode, the bands written again after it, the mask read back; r59); write ACL)
 → `{device_id, change, radio_settings}` or `{refused}`: the change through the
 modem's owner (spec 25.9.12 stage 2), then a wait for the connection and an
 automatic rollback when it does not come back. `radio_confirm` (`id`, `action`
 keep | rollback; write ACL) → `{device_id, change}`. The record's
-`radio_settings` carries `writable`, `why_read_only?` and `change`; each state
+`radio_settings` carries `writable`, `why_read_only?` and `change` (with `age_s`, seconds since it started by the
+engine's clock, r57); each state
 change is also the ubus event `medvemodem.radio`. A `cell_lock` kept (or applied
 with no connection to watch) arms the cell-lock guard: without a registration for
 UCI `core.radio_lock_guard` minutes (10 when unset, `0` off) the settings read
@@ -273,7 +287,7 @@ guard took it back: no network», and the journal has `radio-guard` entries.
 radio_settings, error?}` or `{refused}`: ModemManager's report as is; for a
 QModem modem `modem_ctrl.sh get_network_prefer` and `get_lockband` of its
 section; for an engine modem the profile dialect's queries (quectel
-QNWPREFCFG/QCFG, fibocom-mtk `AT+GTACT?`, xmm `AT+XACT?`, huawei
+QNWPREFCFG/QCFG, fibocom-mtk `AT+GTACT?` and `AT+E5GOPT?` (`nr_mode`: sa+nsa, sa, nsa or off), xmm `AT+XACT?`, huawei
 `AT^SYSCFGEX?`) under a diagnostics lease (holder `medvemodemd-radio`). The
 reading is kept for 10 min (the device record shows it with `age_s`);
 `refresh` reads again.
@@ -290,8 +304,10 @@ carry `{refused}` with the reason when the engine will not do it.
 | `reregister` | `id` | the gentlest recovery step (r160): ModemManager's `--3gpp-register-home`, else `AT+COPS=2` and `AT+COPS=0` on the engine's AT port; by the button only |
 | `fplmn` | `id`, `clear` bool | the SIM's forbidden networks (EF_FPLMN) read with `AT+CRSM=176,28539`; `clear` writes the file full of `FF` (`AT+CRSM=214`): it changes the SIM card, so the page asks first |
 | `wlmode` | `action`: `status` (or none), `on`, `off`, `auto` | the whitelist mode (spec 44): `{wlmode: {enabled, on, manual, held_off, limited, off_why?, server, label, delay_ms, lan, router, busy?, error?, whole_refused?, leak?}}` (`whole_refused`: the mode is on but the LAN and the router were not routed whole, because the direct section (`option direct`) does not guard them: `none` (not chosen; `option unguarded 1` routes without it), `missing`, `off`, `not_direct` (not a forkop Bypass or a podkop-exp rule of direct rows), `below` (not above the proxy section), `leak` (a site of `list probe` was seen going through the tunnel: the LAN and the router taken out of it until the mode turns off; `leak` names the site); `enabled`: the mode is allowed in the settings; `on`: the bypass is active; `held_off`: turned off by the admin, kept until the carrier is whole again or `auto`; `limited`: the carrier limits now; `off_why`: why the engine last turned it off, in English; `manual` and `held_off` are kept on flash, `state/wlmode.manual`, `state/wlmode.held`; `off`/`on`/`auto` never change the saved settings); `on`/`off` answer `{result: started\|busy\|refused}` and run the `wlmode` helper, whose ledger (`/etc/medvemodem/wlmode.json`) gives back exactly what it changed |
-| `freeze` | `id`, `on` bool, `who` | «Приостановка управления»: no one touches the modem (the engine, ModemManager, QModem) |
-| `forget` | `id`, `confirm` true | «Забыть сохранённый для этого порта модем»: the pause, interface (released), name and settings of the modem this port names and of those parked from it go; `result` `done` with `released`, `unfrozen`, `sections` (and `card_removed` true when the modem was absent: its card leaves the list), or `refused` with `reason` (busy, or QModem drives it) |
+| `freeze` | `id`, `on` bool, `who` | «Приостановка управления»: no one touches the modem (the engine, ModemManager, QModem); `saved: false` (r55 audit) when the router's storage did not take it: it holds until the engine restarts and is written again every 10 s |
+| `forget` | `id`, `confirm` true | «Забыть сохранённый для этого порта модем»: the pause, interface (released), name and settings of the modem this port names and of those parked from it go; `result` `done` with `released`, `unfrozen`, `sections` (and `card_removed` true when the modem was absent: its card leaves the list), or `refused` with `reason` (busy, or QModem drives it); with `card` true (a page of r54) the same as `drop_card` |
+| `drop_card` | `id` | «Убрать из списка» (r55): an unplugged modem's card leaves the list, its name and settings stay; `result` `done` (`card_removed` true when there was a card) or `refused` with `reason` (the modem is connected, a recovery or an eSIM operation holds it). Its own method: an engine before r55 answers «method not found» rather than run its full `forget` |
+| `aim` | `id`, `action` (`start`, `poll` the default, `stop`), `ttl_s` (15..60, 30) | The fast read (r57): a lease, in RAM, on one modem of the router; while it lasts a modem under ModemManager has its antennas, carriers and levels read every 3 s through the QMI proxy (ModemManager's signal refresh at 3 s, back to 30 after), a modem read by the page is read when the page asks. `ok`, `active` (for this `id`), `device_id`, `poll_ms`, `expires_in_s`, `source` (`modemmanager` or `page`), `reads`, `age_ms`; `refused` with `reason` for a modem frozen, under recovery, in a bring-up, held by an eSIM operation or not connected. A poll renews the lease, never starts it; a start on another modem ends the last; nobody renewing it, it ends by itself |
 | `handover` | `id` | «Передать MedveModem»: the interface goes down, ModemManager is told the ports |
 | `fcc_unlock` | `id`, `enable` bool | links (or unlinks) the engine's FCC-unlock hook in ModemManager's `fcc-unlock.d` for a profile that names one |
 | `sim_slot` | `id`, `slot` | ModemManager's `--set-primary-sim-slot`: the modem is probed again with the other SIM. A modem MedveModem holds, with `sim_slots.via` in its profile: the vendor's AT command (r30), the slot read back within 12 s, then only this modem's session redialled; the reply is the `sim_slots` view (`state` `ok`, `switching` or `failed` with `error`; a firmware's ERROR is `failed`, never a success) |
@@ -312,13 +328,15 @@ carry `{refused}` with the reason when the engine will not do it.
 
 ## rpcd ACL for a read-only interface
 
+No `uci` read: the `medvemodem` config holds a web modem's password, a SIM PIN and the local proxies' logins (the r58
+audit); the user's names come in the device record (`name`).
+
 ```json
 {
   "medvewrt-medvemodem-read": {
     "description": "Read MedveModem state",
     "read": {
-      "ubus": { "medvemodem": ["status", "devices", "device", "uplink", "events", "recovery", "lookup"] },
-      "uci": ["medvemodem"]
+      "ubus": { "medvemodem": ["status", "devices", "device", "uplink", "events", "recovery", "lookup"] }
     }
   }
 }
@@ -341,7 +359,10 @@ Rules for the app:
 
 - **The router's own login, as LuCI uses it.** OpenWrt runs everything as root and MedveModem splits no access
   rights (the owner, 2026-10-22); no package of ours makes a system user (2026-10-31: one made every install signal
-  ubusd). An app that only reads may still ask for the read ACL above in its own rpcd login, made by the admin.
+  ubusd). An app may still ask for its own rpcd login, made by the admin, with the ACL groups the engine package ships
+  for it (r58, `/usr/share/rpcd/acl.d/medvemodem-app.json`): `medvemodem-app` (the modems, signal, `aim`, the speed
+  test through `bg speedtest` (the only form: rpcd's fnmatch lets a `*` span arguments, r58 audit), SMS, USSD, radio, connect/check/recover) and `medvemodem-app-at` (the AT console). Neither grants
+  a shell, files, `uci` writes or a network reload; the how-to for an app author is `docs/APP-ACCESS.md`.
 - **Credentials and token** in the Android Keystore (EncryptedSharedPreferences),
   never in logs. Prefer HTTPS (`luci-ssl`) with the router's self-signed
   certificate pinned on first use; over plain HTTP say that the password
@@ -352,5 +373,4 @@ Rules for the app:
   nothing faster than WorkManager's 15 min. Alerts while the app is closed
   come from the Telegram channel (spec 38.6.1), not from polling.
 - **Antenna aiming (spec 25.2.2)** fits the app better than a browser: a
-  native wake lock, sound and vibration. It needs the engine's `aim` session
-  (not implemented yet); until then the app shows the 30 s values.
+  native wake lock, sound and vibration: the engine's `aim` lease (r57) reads one modem's antennas every 3 s.

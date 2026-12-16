@@ -21,12 +21,14 @@ ROOT = Path(__file__).resolve().parent.parent
 # package dir -> (domain, the JavaScript and JSON it scans)
 # the bot's LuCI package needs luci-app-medvemodem and ships with it (one version): its strings live in this catalog,
 # since owfeed packs that package without the SDK and its po2lmo; so do the titles of the engine's AT and USSD presets,
-# which the modem page translates as it shows them (a glob from the repository root starts with packages/ or profiles/)
+# which the modem page translates as it shows them (a glob from the repository root starts with packages/ or profiles/);
+# of a modem profile only its hints.title, the name the profile picker shows (an E2E matrix found a phone's Russian
+# title on the English page, 2026-12-14)
 PACKAGES = {
     'packages/luci-app-medvemodem': ('medvemodem', ['htdocs/**/*.js', 'root/usr/share/luci/menu.d/*.json',
                                                     'packages/luci-app-medvemodem-bot/files/htdocs/**/*.js',
                                                     'packages/luci-app-medvemodem-bot/files/usr/share/luci/menu.d/*.json',
-                                                    'profiles/presets/*.json']),
+                                                    'profiles/presets/*.json', 'profiles/generic/*.json']),
 }
 LANGS = {'ru': 'nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);'}
 # the files whose every user-visible literal is in _() already; the check refuses a Cyrillic literal there
@@ -217,7 +219,11 @@ def scan(pkg):
     for g in globs:
         for p in sorted((ROOT if g.startswith(FROM_ROOT) else base).glob(g)):
             rel = str(p.relative_to(ROOT))
-            if p.suffix == '.json':
+            if p.suffix == '.json' and rel.startswith('profiles/generic/'):
+                t = (json.loads(p.read_text()).get('hints') or {}).get('title')
+                if isinstance(t, str) and t:
+                    ids.setdefault((trimws(t), None), []).append(rel)
+            elif p.suffix == '.json':
                 scan_json(p, rel, ids)
             else:
                 scan_js(p, rel, ids, errors)

@@ -81,11 +81,14 @@ void schedule_pass(bool now);		/* a discovery pass */
 extern struct mm_leases leases;
 void lease_rearm(void);
 void leases_revoked(json_object *list, const char *reason);
+void stale_helpers_stop(const char *id);	/* a uqmi/umbim hung on the modem's control port for 20 s ends */
+json_object *port_holders_now(void);		/* {node: "comm (pid N)"}: another program's open tty or cdc-wdm (a new object) */
 bool node_still_owned(const char *node, const char *attachment);
 
 /* ModemManager reads */
 extern const char *mm_backend;
 extern json_object *mm_devices;
+extern long long mm_devices_at;	/* monotonic ms of the reading of ModemManager mm_devices holds */
 extern bool mm_running;
 void mm_schedule(int delay_ms);
 void mm_maybe_refresh(void);
@@ -102,7 +105,7 @@ extern json_object *uplinks;
 /* AT workers (spec 11.5, 11.6): one job per device and kind */
 #define MM_AT_RADIO_MS 3000
 #define MM_RADIO_MAX_AGE_MS 600000
-enum at_kind { AT_CONSOLE, AT_METRICS, AT_PROBE, AT_DIAL, AT_HANGUP, AT_SMS, AT_RADIO, AT_CELLS, AT_SIM, AT_SLOT, AT_DNS };
+enum at_kind { AT_CONSOLE, AT_METRICS, AT_PROBE, AT_DIAL, AT_HANGUP, AT_SMS, AT_RADIO, AT_CELLS, AT_SIM, AT_SLOT, AT_DNS, AT_ADDR };
 struct at_job {
 	bool active, deferred, eof, exited, killed;
 	enum at_kind kind;
@@ -262,6 +265,11 @@ extern const struct blobmsg_policy sim_slots_policy[2];
 int m_sim_slots(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 		const char *method, struct blob_attr *msg);	/* the slots of a modem the engine holds */
 int simslot_switch(struct ubus_context *ctx, struct ubus_request_data *req, json_object *rec, int slot);
+int simslot_active(const char *id, long long gen);
+bool sim_reregister_auto(const char *id);
+bool esim_hold_on(const char *id);
+/* mgr_sim.c: ModemManager switched the modem's slot; its eSIM is read in that one until ModemManager says so itself */
+void esim_slot_switched(const char *id, long long generation, int slot);
 void simslot_at_exited(struct at_job *j, json_object *responses, const char *error, json_object *reply);
 void session_redial(json_object *rec);
 /* ---- mgr_simslot.c (also): how a modem comes back after its SIM changed (r33) ----
@@ -409,6 +417,8 @@ void neighbours_start(void);
 void neighbours_stop(void);
 void neighbours_refresh(void);
 json_object *neighbours_ttl_of(const char *id);	/* TTL rules not ours on this modem's device, or NULL (new array) */
+/* uqmi/umbim run by netifd for the QMI/MBIM interface the engine wrote for this modem: ours, not another program */
+bool own_helper(const char *id, const char *who, long pid);
 json_object *neighbours_of(const char *id);	/* [{pid, comm, node, device_id}] on its ports, or NULL (a new reference) */
 extern const struct blobmsg_policy neighbours_policy[1];
 int m_neighbours(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
@@ -447,6 +457,10 @@ void clash_mgr_stop(void);
  * Owns: per service the main pid, memory, time up and the last 24 h of restarts and stops (RAM). Looked at every 30 s;
  * a restart or a stop is broadcast as medvemodem.service. */
 extern const char *proc_dir, *mm_process;
+/* a state file written whole, synced and renamed into place; false (errno set) leaves the old one */
+json_object *radio_dial_restore(const char *id, json_object *rec);
+void heat_steady_fm350(const char *id, json_object *heat);
+bool state_file_put(const char *dir, const char *name, json_object *o, mode_t mode);
 void procs_start(void);
 void procs_stop(void);
 void procs_expect(const char *name);	/* "modemmanager" or "qmodem": the engine itself restarts it now */
@@ -488,9 +502,28 @@ extern const struct blobmsg_policy orphan_remove_policy[1];
 int m_orphan_remove(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 		    const char *method, struct blob_attr *msg);
 
+/* mgr_aim.c (r57): the fast read, a lease on one modem while a page renews it (antennas, carriers, levels every 3 s) */
+extern const char *qmicli_path;
+extern const char txrx_awk[], ca_awk[], nr_awk[];	/* the ModemManager pass's readers of qmicli (medvemodemd.c) */
+void aim_mgr_stop(void);
+void aim_call(const char *id, const char *action, int ttl, json_object *o);
+extern const struct blobmsg_policy aim_policy[3];
+int m_aim(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req, const char *method,
+	  struct blob_attr *msg);
+
+/* mgr_card.c (r55): «Убрать из списка», an unplugged modem's card off the list, its name and settings kept */
+void card_drop(const char *id, json_object *o);	/* result (done/refused), reason, card_removed into `o` */
+extern const struct blobmsg_policy drop_card_policy[1];
+int m_drop_card(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
+		const char *method, struct blob_attr *msg);
+
 /* mgr_mbimdns.c (r34.1): a native MBIM interface on OpenWrt 25.12 gets the network's DNS umbim's mbim.sh left out */
 void mbimdns_tick(void);	/* each uplink pass */
 void mbimdns_at_exited(struct at_job *j, json_object *responses, const char *error);	/* an AT_DNS job ended */
+/* mgr_sessaddr.c (r60): a session the engine dialled over AT, its address on the modem's context against the interface's */
+void sessaddr_tick(void);	/* each uplink pass */
+void sessaddr_at_exited(struct at_job *j, json_object *responses, const char *error);	/* an AT_ADDR job ended */
+void native_session_fail(const char *id, const char *why);	/* medvemodemd.c: failed, brought up again at once */
 
 /* mgr_fastboot.c (R14): a modem held in its fastboot loader is sent «reboot» over usbfs, told in the journal and the log */
 void fastboot_tick(void);	/* each uplink pass */
@@ -509,5 +542,13 @@ void fcc_native_stop(void);
  * place, with auto_profile, effective_profile, profile_source and the compatible profiles in the served view */
 void profile_override_served(json_object *o, json_object *rec);
 void profile_override_stop(void);
+
+/* mgr_after.c: what follows an operator's restart (the owner, 2026-12-13): the radio of an AT-dialled modem, the session
+ * within 3 min, else one USB reset with automatic rights, else a word in the journal. Owns: one look per modem (RAM). */
+void after_restart_done(const char *id, int level, bool succeeded, const char *detail);
+void after_stop_all(void);	/* the service stops: the looks and their AT children end */
+void after_forget(const char *id);	/* a freeze: this modem's look and its AT child end now */
+bool rec_running(void);		/* a recovery job runs (core) */
+bool rec_after_usb_reset(json_object *rec);	/* the look's USB reset, automatic rights only (core) */
 
 #endif

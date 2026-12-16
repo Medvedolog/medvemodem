@@ -18,8 +18,8 @@
 #        2026-12-06: «не пускать КиноПоиск, Яндекс, Госуслуги, MAX ни без, ни под БС через прокси»); <direct> defaults to
 #        medvemodem.wlmode.direct. «on» routes the LAN and the router whole only when this says nothing, or with no
 #        direct section chosen and medvemodem.wlmode.unguarded 1; it pins the server either way and says «whole»
-#   wlmode probe [<mgr>]                  {"hosts":{"<host>":"direct|tunnel|unseen"},"connections":N}: how the open connections
-#        to each site of medvemodem.wlmode.probe (and its subdomains; an address by the destination) leave sing-box now:
+#   wlmode probe [<mgr> [<site>...]]      {"hosts":{"<host>":"direct|tunnel|unseen"},"connections":N}: how the open connections
+#        to each site given (none: of medvemodem.wlmode.probe) (and its subdomains; an address by the destination) leave sing-box now:
 #        by direct-out, by anything else, or none open (FR-1.0d). forkop 2: «forkop clash_api GET /connections»;
 #        podkop-exp names no connections on ubus: its running configuration (RAM) gives the Clash API and its key
 #   wlmode check                          the pinned server still answers, else the next one of the ledger's list; with the
@@ -200,6 +200,11 @@ EOF
 }
 lf() { jsonfilter -i "$LEDGER" -e "$1" 2>/dev/null; }
 
+# changes someone staged with uci and did not commit would be committed with ours (an external audit of r43 for raise;
+# the r50 audit for on, off and the leak guard): nothing of ours staged before that is known
+staged() { [ -s "$UCI_SAVED/$1" ]; }
+STAGED_ERR="the manager's settings have changes not saved: save or revert them first"
+
 # the sections of a manager's type «section», in the order the manager reads them (uci -X: unnamed ones by their id)
 sections_of() { uci -q -X show "$1" 2>/dev/null | sed -n "s/^$1\.\([A-Za-z0-9_]*\)=section\$/\1/p"; }
 
@@ -294,11 +299,12 @@ connections() {	# <mgr> <out>
 	[ -s "$2" ]
 }
 
-# the sites to probe, from our settings: names and addresses only, lower case
-probe_list() { uci -q get medvemodem.wlmode.probe | tr ' ' '\n' | tr 'A-Z' 'a-z' | grep -Ex '[a-z0-9.:-]{1,253}'; }
+# the sites to probe, from our settings: names and addresses only, lower case; an IPv6 address may start with «:» (::1),
+# never with «-» (an option to the tools it is given to; the r53 audit)
+probe_list() { uci -q get medvemodem.wlmode.probe | tr ' ' '\n' | tr 'A-Z' 'a-z' | grep -Ex '[a-z0-9][a-z0-9.:-]{0,252}|:[0-9a-f:.]{1,252}'; }
 
 # a line a site of <hosts>: «<host> direct|tunnel|unseen», then «# <connections>». A connection whose chain has direct-out
-# left past the tunnel (both managers name it so: podkop-exp plan/build.go, forkop singbox/constants.uc), one blocked
+# (or a rule's own «<rule>-direct-out», podkop-exp 0.8.25) left past the tunnel (both managers name it so: podkop-exp plan/build.go, forkop singbox/constants.uc), one blocked
 # (podkop-exp's «block», sing-box's «reject») left nowhere and is not counted, any other went through it; one through the
 # tunnel makes the site «tunnel». forkop 2's Bypass without ports passes sing-box by in nftables: those sites stay «unseen»
 probe_hosts() {	# <mgr> <hosts, one a line>
@@ -316,7 +322,10 @@ probe_hosts() {	# <mgr> <hosts, one a line>
 			h = val("host"); ip = val("destinationIP")
 			c = match($0, /"chains": *\[[^]]*\]/) ? substr($0, RSTART, RLENGTH) : ""
 			if (c ~ /"(block|block-out|reject|reject-out)"/) { N++; next }
-			d = (c ~ /"direct-out"/)
+			# the outbound the connection left by is the chain'\''s first (sing-box lists it first, its selectors
+			# after): a section named «my-direct» has the selector «my-direct-out» behind a proxy (the r56 audit)
+			f = match(c, /\[ *"[^"]*"/) ? substr(c, RSTART, RLENGTH) : ""
+			d = (f ~ /"([^"]+-)?direct-out"$/)
 			for (x in R) {
 				l = length(x)
 				if (h == x || ip == x || (length(h) > l && substr(h, length(h) - l) == "." x))
@@ -331,6 +340,7 @@ probe_hosts() {	# <mgr> <hosts, one a line>
 # the LAN and the router out of the section, kept out until off: a site of the probe list went through the tunnel
 drop_whole() {	# <the site>
 	_m=$(lf '@.manager'); _s=$(lf '@.section'); _ch=0
+	! staged "$_m" || return 1
 	for _v in $(lf '@.added[*]'); do
 		has "$_m" "$_s" "$_v" || continue
 		uci del_list "$_m.$_s.fully_routed_ips=$_v" && _ch=1 || return 1
@@ -347,6 +357,8 @@ undo() {
 	case "$_m" in podkop|forkop) ;; *) rm -f "$LEDGER"; UNDO_ERR="a ledger of no known manager: dropped"; return 1 ;; esac
 	plain "$_s" || { rm -f "$LEDGER"; UNDO_ERR="a ledger of a bad section: dropped"; return 1; }
 	UNDO_ERR=''
+	# the admin's unsaved edits refuse it before anything changes (the r52 audit: the pin was taken back first)
+	if staged "$_m"; then UNDO_ERR="$STAGED_ERR"; return 1; fi
 	# the automatic choice back: podkop-exp's URL test, forkop's unpin; nothing when we pinned nothing (fallback rows)
 	[ -z "$(lf '@.server')" ] || case "$_m" in
 	podkop) _p=$(proxies podkop); _u=$(urltest_of podkop "$_s" "$_p") || _u=$(jsonfilter -s "$_p" -e "@.proxies[\"$(esc "$_g")\"].all[0]" 2>/dev/null)
@@ -459,6 +471,11 @@ on)
 	nat=0; [ $# -eq 0 ] && native "$m" "$s" && nat=1
 	[ $# -gt 0 ] || [ "$nat" = 1 ] || fail "no server given" 2
 	case "$(kind_of "$m")" in podkop-exp|forkop2) ;; *) fail "this manager cannot switch servers while it runs" 2 ;; esac
+	! staged "$m" || fail "$STAGED_ERR"
+	# a rule that is off routes nothing: podkop-exp 0.8.26 no longer marks its devices routed whole, so the LAN added
+	# to it would go past the tunnel while the mode reads on (the r56 audit). Read once nothing is staged, so the saved
+	# value; forkop's rules have the same option
+	[ "$(uci -q get "$m.$s.enabled")" != 0 ] || fail "the rule is off in the manager: turn it on first"
 	# the mode on in another manager or section: given back there first, or nothing done (the audit of r162: the old
 	# manager's values stayed with no ledger left to take them out)
 	if [ -f "$LEDGER" ] && { [ "$(lf '@.manager')" != "$m" ] || [ "$(lf '@.section')" != "$s" ]; }; then
@@ -553,7 +570,7 @@ raise)
 	[ "$(direct_why "$m" "$s" "$d")" = below ] || fail "the direct section does not stand below: nothing to move" 2
 	# changes someone staged with uci and did not commit would be committed with ours (an external audit of r43; LuCI
 	# keeps its own in its session's directory, not here)
-	[ ! -s "$UCI_SAVED/$m" ] || fail "the manager's settings have changes not saved: save or revert them first"
+	! staged "$m" || fail "$STAGED_ERR"
 	to=$(raise_to "$m" "$s" "$d")
 	[ -n "$to" ] || fail "the direct section does not stand below: nothing to move" 2
 	uci reorder "$m.$d=$to" || fail "the manager's sections could not be reordered"
@@ -593,7 +610,15 @@ EOF
 probe)
 	m=${2:-}; [ -n "$m" ] || [ ! -f "$LEDGER" ] || m=$(lf '@.manager'); m=${m:-$(uci -q get medvemodem.wlmode.manager)}
 	case "$m" in podkop|forkop) ;; *) fail "no such manager" 2 ;; esac
-	hs=$(probe_list); [ -n "$hs" ] || fail "no site to probe: medvemodem.wlmode.probe is empty" 2
+	# the sites typed in the page and not saved yet are the ones asked about (a tester, 2026-12-10: the saved list was
+	# checked instead); none given: the saved list
+	shift 2 2>/dev/null || shift $#
+	if [ $# -gt 0 ]; then
+		hs=$(printf '%s\n' "$@" | tr 'A-Z' 'a-z' | grep -Ex '[a-z0-9][a-z0-9.:-]{0,252}|:[0-9a-f:.]{1,252}')
+	else
+		hs=$(probe_list)
+	fi
+	[ -n "$hs" ] || fail "no site to probe: medvemodem.wlmode.probe is empty" 2
 	out=$(probe_hosts "$m" "$hs") || fail "the manager's connections could not be read"
 	o=''; n=0
 	while read -r h v; do

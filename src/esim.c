@@ -102,7 +102,10 @@ json_object *mm_esim_target(json_object *srv, json_object *lpac, json_object *se
 	}
 	json_object_object_add(res, "at", atnode ? json_object_new_string(atnode) : NULL);
 	json_object_object_add(o, "resources", res);
-	json_object_object_add(o, "apdu_slot", json_object_new_int(slot && atoi(slot) > 0 ? atoi(slot) : 1));
+	/* the operator's slot, else the one the modem has active (r57), else 1 */
+	json_object_object_add(o, "apdu_slot", json_object_new_int(slot && atoi(slot) > 0 ? atoi(slot) :
+								   json_object_get_int(get(srv, "active_sim_slot")) > 0 ?
+								   json_object_get_int(get(srv, "active_sim_slot")) : 1));
 
 	if (eq(control, "qmodem")) {
 		fail(o, "owner_busy", "QModem owns this modem's control and AT resources");

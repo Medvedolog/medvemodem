@@ -184,7 +184,10 @@ function enqueue(text, priority, extra) {
     } else push(state.queue, item);
     state.queueBytes += length(s);
     state.lastQueued = id;
-    return persistQueue();
+    // queued is in RAM: a queue file the RAM disk refused is a fault of its own (queue_status), not «not queued» — said
+    // so, the log's file was deleted under its queued document and an SMS counted as lost was sent (the r54 audit)
+    persistQueue();
+    return true;
 }
 // an answer to the admin's command: sent once more if a cut connection left it unsure (an alert is not: it could
 // arrive twice); bench 2026-10-22, the proxy cut sends and /start got no answer (HANDOFF 199 item 13)

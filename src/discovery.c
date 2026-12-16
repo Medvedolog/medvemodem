@@ -283,8 +283,10 @@ static json_object *scan_usb_device(const char *name, json_object *msw_devices)
 			.catalog_known = catalog_known, .config_value = config,
 			.modeswitch = modeswitch_entry(msw_devices, vid, pid),
 			.modeswitch_rules = msw_devices != NULL,
-			.mm_held = (held_paths && strrchr(real, '/') && json_object_object_get(held_paths, strrchr(real, '/') + 1)) ||
-				   (force_modem && json_object_object_get(force_modem, vp)),
+			.mm_held = held_paths && strrchr(real, '/') && json_object_object_get(held_paths, strrchr(real, '/') + 1),
+			/* apart from ModemManager's word (a tester's ZTE MF79U, 2026-12-12): a modem marked by hand while in its
+			 * CD-ROM mode still waits for usb-modeswitch, not «Подключить» on a disk */
+			.forced = force_modem && json_object_object_get(force_modem, vp),
 		};
 		enum mm_detect detect = force_not && json_object_object_get(force_not, vp) ? MM_DETECT_DROP :
 					mm_classify(&facts, &configuration);

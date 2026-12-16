@@ -15,13 +15,19 @@
  * controller gets the event in its journal.
  */
 #define _GNU_SOURCE	/* strcasestr: musl declares it only so */
+#include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <linux/magic.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -139,40 +145,209 @@ static json_object *devices_on(const char *ctl)
 	return out;
 }
 
+/* where a block device sits: 1 a USB disk on this controller (ctl NULL: any USB), 0 elsewhere, -1 not to be told. A
+ * device-mapper or md device is judged by what it is made of (its slaves: LVM, a LUKS volume on a USB disk) */
+static int block_on(const char *syspath, const char *ctl, size_t n, int depth)
+{
+	char real[PATH_MAX], sl[PATH_MAX];
+	DIR *d;
+	struct dirent *de;
+	int r = 0;
+
+	if (!realpath(syspath, real))
+		return -1;
+	if (strstr(real, "/usb"))
+		return !ctl || (!strncmp(real, ctl, n) && real[n] == '/');
+	if (depth > 3)
+		return -1;
+	snprintf(sl, sizeof(sl), "%s/slaves", syspath);
+	{
+		/* a dm or md device is made of something: none to be read is not to be told (the r52 audit) */
+		const char *b = strrchr(real, '/');
+		bool made = b && (!strncmp(b + 1, "dm-", 3) || !strncmp(b + 1, "md", 2));
+
+		if (!(d = opendir(sl)))
+			return made ? -1 : 0;
+		r = made ? -1 : 0;
+	}
+	while ((de = readdir(d))) {
+		char p[PATH_MAX + 260];
+		int k;
+
+		if (de->d_name[0] == '.')
+			continue;
+		snprintf(p, sizeof(p), "%s/%s", sl, de->d_name);
+		k = block_on(p, ctl, n, depth + 1);
+		if (k == 1) {
+			r = 1;
+			break;
+		}
+		if (k < 0)
+			r = -2;
+		else if (r == -1)
+			r = 0;	/* made of a part that is not here */
+	}
+	if (r == -2)
+		r = -1;
+	closedir(d);
+	return r;
+}
+
+/* a mount's block device in sysfs: by its name (a partition by its disk: sda1, mmcblk0p1, nvme0n1p2), /dev/mapper/x by
+ * the dm-N it links to, /dev/root by the mount point's device numbers. 0 not a block device (tmpfs, ubi, overlay), 1
+ * found, -1 a block device that cannot be placed (a loop device by its backing file) */
+static int block_path(const char *dev, const char *mnt, char *out, size_t size, int depth)
+{
+	char real[PATH_MAX], name[NAME_MAX + 1], *b;
+	struct stat st;
+	size_t k;
+
+	if (strncmp(dev, "/dev/", 5))
+		return 0;
+	if (depth > 3)
+		return -1;	/* loop on loop on …: not followed further (the r53 audit) */
+	b = strrchr(realpath(dev, real) ? real : dev, '/');
+	snprintf(name, sizeof(name), "%s", b ? b + 1 : dev + 5);
+	if (!strcmp(name, "root")) {
+		/* the root by its numbers; a mount point not there is no mount any longer */
+		if (stat(mnt, &st))
+			return errno == ENOENT ? 0 : -1;	/* not there is no mount; not to be read is not to be told */
+		if (!major(st.st_dev))
+			return 0;
+		snprintf(out, size, "%s/%u:%u", SYS_DEV_BLOCK, major(st.st_dev), minor(st.st_dev));
+		return access(out, F_OK) ? -1 : 1;
+	}
+	if (!strncmp(name, "mtdblock", 8) || !strncmp(name, "ubi", 3) || !strncmp(name, "zram", 4) ||
+	    !strncmp(name, "ram", 3))
+		return 0;	/* the board's flash (ubi0_1 is UBIFS on NAND: the r52 audit) or RAM */
+	if (!strncmp(name, "loop", 4)) {
+		/* a loop device is where its file is: on a USB disk it goes with it (x86's overlay is a loop on the disk) */
+		char bf[PATH_MAX], file[PATH_MAX] = "";
+		FILE *f;
+
+		snprintf(bf, sizeof(bf), "%s/%s/loop/backing_file", SYS_BLOCK, name);
+		/* a mounted loop is bound to something: its file not to be read is not to be told (the r53 audit) */
+		if (!(f = fopen(bf, "r")))
+			return -1;
+		if (!fgets(file, sizeof(file), f))
+			file[0] = '\0';
+		fclose(f);
+		file[strcspn(file, "\n")] = '\0';
+		if (!file[0])
+			return -1;
+		if (!strncmp(file, "/dev/", 5))
+			return block_path(file, mnt, out, size, depth + 1);
+		if (stat(file, &st))
+			return -1;
+		if (!major(st.st_dev)) {
+			/* an anonymous device: RAM only when the filesystem says so; overlayfs, btrfs or zfs over a USB
+			 * disk are not to be told (the r53 audit) */
+			struct statfs sf;
+
+			return !statfs(file, &sf) && ((unsigned long)sf.f_type == TMPFS_MAGIC ||
+						     (unsigned long)sf.f_type == RAMFS_MAGIC) ? 0 : -1;
+		}
+		snprintf(out, size, "%s/%u:%u", SYS_DEV_BLOCK, major(st.st_dev), minor(st.st_dev));
+		return access(out, F_OK) ? -1 : 1;
+	}
+	snprintf(out, size, "%s/%s", SYS_BLOCK, name);
+	if (!access(out, F_OK))
+		return 1;
+	for (k = strlen(name); k > 1 && isdigit((unsigned char)name[k - 1]); k--)
+		name[k - 1] = '\0';
+	if (k > 2 && name[k - 1] == 'p' && isdigit((unsigned char)name[k - 2]))
+		name[k - 1] = '\0';	/* mmcblk0p1, nvme0n1p2 */
+	snprintf(out, size, "%s/%s", SYS_BLOCK, name);
+	return access(out, F_OK) ? -1 : 1;
+}
+
+/* /proc/mounts writes a space, a tab, a newline and a backslash in a name as \040, \011, \012 and \134: read as such,
+ * a mount point with a space was «not there» and passed for no mount (the r53 audit) */
+static void mounts_unescape(char *s)
+{
+	char *w = s;
+
+	for (; *s; s++) {
+		if (s[0] == '\\' && s[1] >= '0' && s[1] <= '3' && s[2] >= '0' && s[2] <= '7' && s[3] >= '0' && s[3] <= '7') {
+			*w++ = (char)((s[1] - '0') * 64 + (s[2] - '0') * 8 + (s[3] - '0'));
+			s += 3;
+		} else {
+			*w++ = *s;
+		}
+	}
+	*w = '\0';
+}
+
 /* a mounted disk on this controller (ctl NULL: on any USB controller, for a power line that may feed any port): the
  * router's own storage (/, /overlay, /rom: extroot) or the operator's data; pulled from under its filesystem it is lost
- * work or a dead system (regression review 2026-11-11: any mount, not the root's only) */
+ * work or a dead system (regression review 2026-11-11: any mount, not the root's only). Not to be told is a refusal too
+ * (the r50 audit: a dm or extroot disk was let through, an unreadable mounts list checked nothing) */
 static const char *storage_guard(const char *ctl)
 {
-	static char why[320];
+	static char why[640];
 	FILE *f = fopen(PROC_MOUNTS, "r");
 	char line[512];
 	size_t n = ctl ? strlen(ctl) : 0;
 
 	why[0] = '\0';
-	while (f && fgets(line, sizeof(line), f)) {
-		char dev[128], mnt[128], link[PATH_MAX], real[PATH_MAX], disk[64];
+	if (!f)
+		return "the list of mounts could not be read: the router's storage cannot be checked";
+	while (fgets(line, sizeof(line), f)) {
+		char dev[256], mnt[256], path[PATH_MAX];
 		bool own;
-		size_t k;
+		int k;
 
-		if (sscanf(line, "%127s %127s", dev, mnt) != 2 || strncmp(dev, "/dev/sd", 7))
+		if (sscanf(line, "%255s %255s", dev, mnt) != 2)
+			continue;
+		mounts_unescape(dev);
+		mounts_unescape(mnt);
+		if ((k = block_path(dev, mnt, path, sizeof(path), 0)) == 0)
 			continue;
 		own = !strcmp(mnt, "/") || !strcmp(mnt, "/overlay") || !strcmp(mnt, "/rom");
-		snprintf(disk, sizeof(disk), "%s", dev + 5);
-		for (k = strlen(disk); k > 2 && disk[k - 1] >= '0' && disk[k - 1] <= '9'; k--)
-			disk[k - 1] = '\0';	/* sda1 -> sda */
-		snprintf(link, sizeof(link), "%s/%s", SYS_BLOCK, disk);
-		if (!realpath(link, real) || !strstr(real, "/usb"))
-			continue;	/* not a USB disk (SATA, a card reader on the SoC) */
-		if (!ctl || (!strncmp(real, ctl, n) && real[n] == '/')) {
+		if (k > 0 && (k = block_on(path, ctl, n, 0)) == 0)
+			continue;
+		if (k < 0)
+			snprintf(why, sizeof(why), "where %s (on %s) is connected cannot be told: unmount it first", dev, mnt);
+		else
 			snprintf(why, sizeof(why), own ? "the router's own storage (%s on %s) is on this controller" :
 				 "a mounted disk (%s on %s) is on this controller: unmount it first", dev, mnt);
-			if (own)
-				break;
-		}
+		if (own)
+			break;
 	}
-	if (f)
+	/* a list cut short by a read error checked only what it gave (the r55 audit) */
+	if (!why[0] && ferror(f))
+		snprintf(why, sizeof(why), "the list of mounts could not be read: the router's storage cannot be checked");
+	fclose(f);
+	/* a swap partition or file on a USB disk is the memory of running programs: pulled, they die (the r54 audit).
+	 * No list of swaps is no swap (a kernel without it); a list there that cannot be read checked nothing, a refusal
+	 * (the r54 audit); zram is RAM */
+	if (!why[0] && !(f = fopen(PROC_SWAPS, "r")) && errno != ENOENT)
+		return "the list of swaps could not be read: the router's swap cannot be checked";
+	if (!why[0] && f) {
+		while (fgets(line, sizeof(line), f)) {
+			char dev[256], path[PATH_MAX];
+			struct stat st;
+			int k = -1;
+
+			if (sscanf(line, "%255s", dev) != 1 || !strcmp(dev, "Filename"))
+				continue;
+			mounts_unescape(dev);
+			if (!strncmp(dev, "/dev/", 5)) {
+				k = block_path(dev, "", path, sizeof(path), 0);
+			} else if (!stat(dev, &st) && major(st.st_dev)) {
+				snprintf(path, sizeof(path), "%s/%u:%u", SYS_DEV_BLOCK, major(st.st_dev), minor(st.st_dev));
+				k = access(path, F_OK) ? -1 : 1;
+			}
+			if (k == 0 || (k > 0 && (k = block_on(path, ctl, n, 0)) == 0))
+				continue;
+			snprintf(why, sizeof(why), k < 0 ? "where the swap %s is cannot be told: turn it off first (swapoff)" :
+				 "the swap %s is on this controller: turn it off first (swapoff)", dev);
+			break;
+		}
+		if (!why[0] && ferror(f))
+			snprintf(why, sizeof(why), "the list of swaps could not be read: the router's swap cannot be checked");
 		fclose(f);
+	}
 	return why[0] ? why : NULL;
 }
 

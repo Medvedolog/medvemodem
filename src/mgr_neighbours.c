@@ -33,18 +33,27 @@ static struct uloop_timeout tick;
 static bool running;
 static char out[512];
 
-/* a holder's node to the device whose port it is */
+/* a holder's node to the device whose port it is; netifd's own uqmi or umbim on our interface's port is no other
+ * program and leaves the list: the card left it out, the system log and the neighbours' list named it (the r54 audit) */
 static void tie(json_object *r)
 {
-	json_object *hs = json_object_object_get(r, "holders");
+	json_object *hs = json_object_object_get(r, "holders"), *keep;
 
-	for (size_t i = 0; hs && json_object_is_type(hs, json_type_array) && i < json_object_array_length(hs); i++) {
+	if (!hs || !json_object_is_type(hs, json_type_array))
+		return;
+	keep = json_object_new_array();
+	for (size_t i = 0; i < json_object_array_length(hs); i++) {
 		json_object *h = json_object_array_get_idx(hs, i), *rec;
 		const char *node = jstr(h, "node"), *b = node ? strrchr(node, '/') : NULL;
 
-		if (b && (rec = mm_registry_lookup_node(&registry, b + 1)) && jstr(rec, "device_id"))
+		if (b && (rec = mm_registry_lookup_node(&registry, b + 1)) && jstr(rec, "device_id")) {
 			json_object_object_add(h, "device_id", json_object_new_string(jstr(rec, "device_id")));
+			if (own_helper(jstr(rec, "device_id"), jstr(h, "comm"), (long)json_object_get_int64(json_object_object_get(h, "pid"))))
+				continue;
+		}
+		json_object_array_add(keep, json_object_get(h));
 	}
+	json_object_object_add(r, "holders", keep);
 }
 
 /* what is new since the last run goes to the log once: a package or a program on a port */
@@ -213,6 +222,8 @@ json_object *neighbours_of(const char *id)
 		json_object *h = json_object_array_get_idx(hs, i);
 
 		if (!jstr(h, "device_id") || strcmp(jstr(h, "device_id"), id))
+			continue;
+		if (own_helper(id, jstr(h, "comm"), (long)json_object_get_int64(json_object_object_get(h, "pid"))))
 			continue;
 		if (jstr(h, "comm") && !strcmp(jstr(h, "comm"), "tom_modem")) {
 			json_object *rec = mm_registry_find(&registry, id);

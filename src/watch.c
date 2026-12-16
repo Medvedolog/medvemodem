@@ -195,9 +195,11 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 			 *str(srv, "mm_control_silent") ? str(srv, "mm_control_silent") : "of the modem");
 		f->reason = "control_hung";
 		f->evidence = buf;
-		/* the modem may still answer AT: its own reset over AT, once (the owner, 2026-12-09: «хотя бы по АТ»); after
-		 * it, or where there is none, the power cut is said */
+		/* the modem may still answer AT: its own reset over AT, once (the owner, 2026-12-09: «хотя бы по АТ»); then the
+		 * USB reset, also where there is no AT port (Sol's audit, 2026-12-10: it gave up after the soft reset); after
+		 * both the power cut is said */
 		f->ladder[f->n++] = 4;
+		f->ladder[f->n++] = 6;
 		f->threshold = 0;
 		return true;
 	}
@@ -230,6 +232,29 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 		f->evidence = buf;
 		f->blocked = "another interface of this modem holds its connection: taking it down is the fix, not a reset";
 		return true;
+	}
+	/* netifd gave the interface up: its protocol handler found no device (a uqmi hung on the control port after a SIM
+	 * error; the owner's T77 as a backup channel, 2026-12-12: «NO_DEVICE» for 12 h, the session «idle», no finding).
+	 * The session restart stops the hung helper (stale_helpers_stop) and sets the interface up again */
+	if (sess && json_object_get_boolean(get(sess, "managed")) && str(sess, "interface") &&
+	    is(str(get(sess, "netifd"), "state"), "unavailable") &&
+	    json_object_get_boolean(get(get(sess, "netifd"), "autostart")) && !is(str(sess, "state"), "connected")) {
+		json_object *errs = get(get(sess, "netifd"), "errors");
+		size_t k;
+
+		for (k = 0; errs && json_object_is_type(errs, json_type_array) && k < json_object_array_length(errs); k++)
+			if (is(json_object_get_string(json_object_array_get_idx(errs, k)), "NO_DEVICE"))
+				break;
+		if (errs && json_object_is_type(errs, json_type_array) && k < json_object_array_length(errs)) {
+			snprintf(buf, size, "netifd found no device for %s (NO_DEVICE)", str(sess, "interface"));
+			f->reason = "session_stuck";
+			f->evidence = buf;
+			f->ladder[f->n++] = 1;
+			f->ladder[f->n++] = 4;
+			f->ladder[f->n++] = 6;
+			f->threshold = cfg->session_ms;
+			return true;
+		}
 	}
 	/* a session the engine runs (its configuration owns the interface), not one taken down on purpose */
 	if (sess && json_object_get_boolean(get(sess, "managed")) && str(sess, "interface") &&
@@ -321,7 +346,7 @@ static bool tried(json_object *state, int level)
 static void reset(json_object *state)
 {
 	static const char *const keys[] = { "reason", "since", "tried", "running", "last_end", "stalled", "evidence",
-					    "blocked", "last_start", "ladder", NULL };
+					    "blocked", "last_start", "ladder", "own_attach_seen", NULL };
 	int i;
 
 	for (i = 0; keys[i]; i++)
@@ -437,6 +462,38 @@ void mm_watch_tried(json_object *state, int level, long long now_ms)
 	json_object_array_add(t, json_object_new_int(level));
 	json_object_object_add(state, "running", json_object_new_boolean(1));
 	json_object_object_add(state, "last_start", json_object_new_int64(now_ms));
+	json_object_object_del(state, "own_attach_seen");
+}
+
+/*
+ * A new attachment of the modem (its generation grew): a level of this watch made it (a reset, a reboot: running, or
+ * started or ended within own_ms) and the episode goes on with its levels tried; or it came back by itself (a hub drop,
+ * a replug by hand), and that is a new episode: the levels tried, a stall and the memory of a cleared finding go
+ * (Astra's r50 audit, 2026-12-13: a reconnect by hand left the modem stalled, the levels of before still counted).
+ * Returns whether the attachment was the watch's own.
+ */
+bool mm_watch_new_attachment(json_object *state, long long now_ms, long long own_ms)
+{
+	static const char *const memo[] = { "memo_reason", "memo_tried", "memo_at", "cleared", NULL };
+	int i;
+
+	json_object *t = get(state, "tried") ? get(state, "tried") : get(state, "memo_tried");	/* kept through absence */
+	int last = json_object_is_type(t, json_type_array) && json_object_array_length(t) ?
+		   json_object_get_int(json_object_array_get_idx(t, json_object_array_length(t) - 1)) : -1;
+
+	/* own only after a level that takes the modem off the bus (a modem reset, a rebind, a USB reset, the power), and
+	 * one attachment per such level: a session restart's window no longer covers a drop of its own (the r52 audit) */
+	if (last >= 4 /* L4 modem reset and up */ && !json_object_get_boolean(get(state, "own_attach_seen")) &&
+	    (json_object_get_boolean(get(state, "running")) ||
+	     (get(state, "last_start") && now_ms - num(state, "last_start") < own_ms) ||
+	     (get(state, "last_end") && now_ms - num(state, "last_end") < own_ms))) {
+		json_object_object_add(state, "own_attach_seen", json_object_new_boolean(1));
+		return true;
+	}
+	reset(state);
+	for (i = 0; memo[i]; i++)
+		json_object_object_del(state, memo[i]);
+	return false;
 }
 
 void mm_watch_finished(json_object *state, long long now_ms)

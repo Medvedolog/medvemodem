@@ -9,7 +9,7 @@
 
 /* the stylesheet carries the package version: LuCI versions its own scripts, not an app's
  * <link>, and a browser keeps an old dashboard.css after an upgrade (seen on the bench, 0.7.2) */
-var VERSION = '0.16.0-alpha1-r50';	/* = the engine's version */
+var VERSION = '0.16.0-alpha1-r60';	/* = the engine's version */
 
 /* a value as a list: the module has its own (a view's list is not in its scope; r26 broke the icon on this) */
 function list(v) { return Array.isArray(v) ? v : v == null || v === '' ? [] : [v]; }
@@ -480,6 +480,7 @@ var EVENTS = {
 	'mm-state': [_('The modem\'s state changed'), ''], 'mm-kick': [_('The ports handed to ModemManager again'), ''], 'registration-denied': ['⚠ ' + _('The network refused the registration'), ''],
 	'port-held': [_('Modem port busy (used by another process)'), 'warn'], 'port-released': [_('Another program released a modem port'), ''],
 	'mm-ports-withdrawn': [_('Serial ports withdrawn from ModemManager'), ''],
+	'reset-check': [_('Checked after the restart'), ''],
 	'mm-restart': ['⚠ ' + _('ModemManager restart'), 'act'], 'mm-restart-end': [_('ModemManager restart finished'), ''],
 	'sim-unlock': ['⚠ ' + _('SIM card unlock'), 'act'],
 	'sms-received': [_('SMS received'), 'ok'], 'sms-sent': [_('SMS sending'), ''], 'sms-cnmi-fixed': [_('Incoming SMS were not stored (CNMI 0,0): fixed'), 'warn'],
@@ -507,8 +508,10 @@ var EVENTS = {
 	'band-guard': ['⚠ ' + _('Band lock guard'), 'warn'],
 	reregister: ['⚠ ' + _('Re-register in the network'), 'act'], 'band-change': [_('Band changed'), ''], 'cell-change': [_('Serving cell changed'), ''], 'ca-change': [_('Carrier aggregation changed'), ''],
 	'backend-return': ['⚠ ' + _('The modem returned to ModemManager'), 'act'],
+	/* OpenWrt's uqmi/umbim hung on the control port, stopped before the interface is set up again (medvemodemd.c stale_helpers_stop) */
+	'helper-stopped': ['⚠ ' + _('Hung process stopped'), 'act'],
 	'quota-warn': [_('Traffic limit almost used up'), 'warn'], 'quota-exceeded': [_('Traffic limit used up'), 'warn'],
-	ifup: [_('Interface brought up again'), ''], 'settings-follow': [_('The name and settings followed the modem'), ''], 'usb-config': ['⚠ ' + _('USB configuration switched'), 'act'],
+	ifup: [_('Interface brought up again'), ''], 'settings-follow': [_('The name and settings followed the modem'), ''], moved: [_('The modem was found in another USB port; its old entry was removed'), ''], 'usb-config': ['⚠ ' + _('USB configuration switched'), 'act'],
 	'fcc-unlock-on': ['⚠ ' + _('FCC unlock switched on'), 'act'], 'fcc-unlock-off': [_('FCC unlock switched off'), 'act'],
 	'fcc-native': [_('FCC unlock without ModemManager'), 'act'],
 	frozen: ['⚠ ' + _('Modem management paused by user'), 'act'], unfrozen: [_('Modem management resumed'), 'act'],
@@ -534,6 +537,9 @@ function causeWords(r) {
 	return w;
 }
 var FOLLOW_WHAT = { modem: _('name'), device: _('connection settings'), esim: _('eSIM settings'), interface: _('interface') };
+var RESET_CHECK = { connected: _('the connection is back'), 'radio-on': _('the modem came back with the radio off; it was turned on'),
+	'usb-reset': _('no connection for 3 min: the modem is reconnected over USB'), stalled: _('no connection for 3 min; pull the modem out or unplug the router for 15–20 s'),
+	'not-back': _('the modem did not come back; pull it out or unplug the router for 15–20 s') };
 var WHO = { luci: _('from the web interface'), cli: _('from the command line'), automatic: _('automatically'), operator: _('by the administrator') };
 function eventWords(e) {
 	var d = words(e.detail), k = EVENTS[e.kind] || [e.kind, ''], m;
@@ -552,6 +558,7 @@ function eventWords(e) {
 		.replace(/: from parked$/, ': ' + _('the modem came back')).replace(/: from (\S+)$/, function(m0, p) { return ': ' + _('from port %s').format(p); })
 		.replace(/: parked, another modem is in this port$/, ': ' + _('put aside, another modem is in this port'));
 	else if (e.kind === 'iface-repair') d = d.replace(/device path of this boot/, _('the path to the modem updated')).replace(/joined the wan zone/, _('added to the wan zone'));
+	else if (e.kind === 'reset-check') d = RESET_CHECK[d.split(':')[0]] || d;
 	else if (e.kind === 'session-up' || e.kind === 'session-down' || e.kind === 'session-failed') d = d ? _('interface %s').format(d) : '';
 	else if (e.kind === 'mbim-dns') d = d.replace(/^(\S+): (\d+) from the MBIM session(, netifd refused)?$/, function(m0, i, n, bad) {
 		return _('interface %s: %s from the modem\'s connection').format(i, n) + (bad ? ', ' + _('netifd did not accept them') : ''); })
@@ -559,7 +566,9 @@ function eventWords(e) {
 		return _('interface %s: %s read from the modem over AT').format(i, n) + (bad ? ', ' + _('netifd did not accept them') : ''); })
 		.replace(/^(\S+): the modem reported no DNS servers$/, function(m0, i) { return _('interface %s: the modem reported no DNS servers').format(i); });
 	else if (e.kind === 'esim-takeover') d = d.replace(/^ModemManager let go of the modem for its eSIM$/, _('ModemManager let go of the modem to read its eSIM'))
-		.replace(/^ModemManager has the modem again$/, _('ModemManager has the modem again'));
+		.replace(/^ModemManager has the modem again$/, _('ModemManager has the modem again'))
+		.replace(/^the modem given back to ModemManager$/, _('The modem is given back to ModemManager'))
+		.replace(/^ModemManager did not take the modem back$/, _('ModemManager did not take the modem back in 3 minutes'));
 	else if (e.kind === 'ttl-in-low') d = d.replace(/^(\d+)$/, function(m0, v) { return _('TTL %s: the devices behind the router get no answers').format(v); });
 	else if (e.kind === 'ttl-foreign') d = d.replace(/^(.+) (\d+)$/, function(m0, src, v) { return _('%s, TTL %s').format(src, v); });
 	else if (e.kind === 'fcc-native') d = d.replace(/^sent$/, _('sent, the radio turned on')).replace(/^not taken$/, _('the modem did not take it'));
@@ -595,6 +604,13 @@ function eventWords(e) {
 		d = d.replace(/cell lock (\w+) (\d+) pci (\S+)/, function(m0, rat, ch, pci) { return _('%s, channel %s, PCI %s').format(rat === 'nr' ? '5G' : 'LTE', ch, pci === 'any' ? '—' : pci); })
 			.replace(/cell lock off/, _('removed')).replace(/^modes /, _('modes') + ' ').replace(/bands /, _('bands') + ' ');
 	}
+	else if (/^radio-(change|rollback)$/.test(e.kind) && /(^|; )5g /.test(d))
+		/* the FM350's 5G mode (r59): «5g nsa» said in words, the rest as the cell-lock branch does */
+		d = d.replace(/(^|; )5g (sa\+nsa|sa|nsa|off)(?=;|$)/, function(m0, sep, nr) {
+			var w = _('5G mode');
+			return sep + (sep ? w.charAt(0).toLowerCase() + w.slice(1) : w) + ': ' + ({ 'sa+nsa': _('SA and NSA'), 'sa': _('SA only'), 'nsa': _('NSA only'), 'off': _('off', '5G mode') })[nr];
+		}).replace(/^modes /, _('modes') + ' ').replace(/(^|; )bands any(?=;|$)/, function(m0, sep) { return sep + _('all bands the modem has'); })
+			.replace(/(^|; )bands /, function(m0, sep) { return sep + _('bands') + ' '; });
 	else if (e.kind === 'reregister') d = d === 'done' ? _('done') : d === 'failed' ? _('failed') : d === 'at' ? _('over AT') : d;
 	else if (/^(band|cell|ca)-change$/.test(e.kind)) d = d.replace(/one carrier/g, _('one carrier'));
 	else if (e.kind === 'radio-guard' || e.kind === 'band-guard')
@@ -816,10 +832,10 @@ function tempPrefs(id, set) {
 
 /* the profile's name for a device whose USB strings say nothing (a UFI stick says «Android», bench 2026-10-19) */
 function profileTitle(d, mmd) {
-	var t = ((d || {}).profile || {}).title, w = function(v) { return typeof v === 'string' && v !== '--' ? v : ''; };
-	if (typeof t !== 'string' || !t) return '';
+	var s = ((d || {}).profile || {}).title, w = function(v) { return typeof v === 'string' && v !== '--' ? v : ''; };
+	if (typeof s !== 'string' || !s) return '';
 	if (w((mmd || {}).model) || w((d || {}).model)) return '';
-	return !w(d.product) || /^(android|generic|usb|rndis|cdc)\b/i.test(w(d.product)) ? t : '';
+	return !w(d.product) || /^(android|generic|usb|rndis|cdc)\b/i.test(w(d.product)) ? _(s) : '';
 }
 
 /*
@@ -855,6 +871,13 @@ function protoMismatchText(m) {
 }
 function reachStale(reach, role) {
 	return !!reach && typeof reach.age_s === 'number' && reach.age_s > (role === 'carrying' ? 180 : 660);
+}
+
+/* the key of a channel's role the dashboard and the modem's page both show (the r54 audit: the page lacked backup_stale) */
+function roleKey(up) {
+	up = up || {};
+	return up.role === 'limited' && (up.tunnel || {}).ok === true ? 'limited_tunnel' :
+		up.role === 'backup_ready' && reachStale(up.reach, up.role) ? 'backup_stale' : up.role;
 }
 function checkState(reach, role) {
 	if (!reach || typeof reach.ok !== 'boolean') return null;
@@ -1229,6 +1252,11 @@ function modemMenu(s) {
 }
 
 /* «Забыть»: the words of the menu item, its confirm and its answer, by how the modem is known */
+/* the engine did what was asked, but its state file was not written (a full flash): the pause or the down holds until
+ * the service restarts, and the engine keeps writing it (the r55 audit) */
+function unsavedWords(r) {
+	return r && r.saved === false ? _('Done, but only until the service restarts: the router\'s storage could not be written. MedveModem keeps trying to save it.') : '';
+}
 function forgetWords(portKeyed) {
 	return portKeyed ? {
 		label: _('Forget the modem saved for this port'),
@@ -1244,6 +1272,19 @@ function forgetWords(portKeyed) {
 /* the engine's words (a refusal, a reason) in the reader's language: the modem page and the dashboard's «Подключить» alike
  * (the owner's DW5821e, 2026-12-09: the dashboard showed them in English) */
 var WHY = [
+	/* the engine's word on a USB composition or a service mode (src/classify.c), shown in English on the Russian page (the
+	 * E2E matrix, 2026-12-14: «модем в служебном режиме (storage mode (CD-ROM): usb-modeswitch switches it to a modem)») */
+	[/^storage mode \(CD-ROM\): usb-modeswitch switches it to a modem/, _('flash drive mode (CD-ROM): usb-modeswitch switches it into modem mode')],
+	[/^installer or storage mode; usb_modeswitch switches it/, _('installer or flash drive mode: usb-modeswitch switches it')],
+	[/^Qualcomm emergency download \(EDL\)/, _('Qualcomm emergency download (EDL)')],
+	[/^Qualcomm crash dump mode/, _('Qualcomm crash dump mode')],
+	[/^fastboot bootloader \(interface ff\/42\/03 without driver\)/, _('fastboot bootloader (interface ff/42/03 without a driver)')],
+	[/^(Sierra \S+) firmware download \(QDL\)/, _('%s: firmware download (QDL)')],
+	[/^MediaTek boot ROM download mode/, _('MediaTek boot ROM download mode')],
+	[/^control channel \(cdc-wdm\) without its network interface/, _('control channel (cdc-wdm) without its network interface')],
+	[/^network interface without its control channel \(cdc-wdm\)/, _('network interface without its control channel (cdc-wdm)')],
+	[/^router mode: network only \(cdc_ether\/rndis_host\), no control channel/, _('router mode: network only (cdc_ether/rndis_host), no control channel')],
+	[/^no validated expected composition for this model/, _('no checked USB composition for this model')],
 	/* r33, the owner's T77 page (2026-11-30): the engine's words shown in English */
 	[/netifd reports the interface down/, _('the network interface is down')],
 	[/ModemManager is running but has not taken this modem/, _('ModemManager has not claimed the modem yet; MedveModem is waiting so the modem does not end up with two managers')],
@@ -1282,6 +1323,8 @@ var WHY = [
 	/* the last resort (mgr_usbrescue.c, r180) */
 	[/the router's own storage \((\S+) on/, _('the router\'s own storage (%s) is on this controller: restarting it would take the system down')],
 	[/a mounted disk \((\S+) on (\S+)\)/, _('a disk is mounted from USB (%s): unmount it first, or its data may be lost')],
+	[/where (\S+) \(on \S+\) is connected cannot be told/, _('it is unclear which port the disk %s is on: unmount it first')],
+	[/the list of mounts could not be read/, _('the list of mounted disks could not be read: restarting the USB is not safe')],
 	[/the devices on the controller changed/, _('the devices on the controller changed: look at the list again and confirm')],
 	[/the modem is not on a USB controller/, _('the modem is not on a USB controller')],
 	[/a rescue is running/, _('a restart of the USB or of the power is already running')],
@@ -1329,6 +1372,7 @@ var WHY = [
 	[/the AT port belongs to ModemManager/, _('the AT port is ModemManager\'s')],
 	[/no specific profile matches/, _('the model is not known; steps that break the link are unavailable')],
 	[/does not declare this level/, _('this step is not provided for this model')],
+	[/says this level does not help/, _('this step does not help this model')],
 	[/capabilities are not validated/, _('the steps for this model are not tested')],
 	[/only bench-validated capabilities run without an operator/, _('only the steps tested on this model run automatically')],
 	[/through ModemManager, which does not own/, _('the step runs through ModemManager, but another service manages the modem')],
@@ -1454,7 +1498,53 @@ function why(line) {
 	return t;
 }
 
+/*
+ * The fast read (r57, the owner 2026-12-15: for aiming an antenna, finding the chain that fell off): the engine's lease
+ * (`aim`, mgr_aim.c) on one modem, renewed every 3 s while it lasts, and the page's refresh at the same step. aim is the
+ * view's rpc call (id, action, ttl_s); tick refreshes the page; said(state) tells the page where it is.
+ */
+function fastRead(aim, id, tick, said) {
+	var fr = { on: false, until: 0, timer: null, why: '' };
+	function done() {
+		if (fr.timer) window.clearTimeout(fr.timer);
+		fr.timer = null;
+		fr.on = false;
+		if (said) said(fr);
+	}
+	function step() {
+		fr.timer = null;
+		if (!fr.on) return;
+		if (Date.now() >= fr.until) { fr.stop(); return; }
+		Promise.resolve(aim(id, 'poll', 30)).then(function(r) {
+			if (!fr.on) return;
+			if (!r || r.active === false) { fr.why = (r && r.reason) || ''; done(); return; }
+			return tick();
+		}, function() {}).then(function() {
+			if (fr.on) { if (said) said(fr); fr.timer = window.setTimeout(step, 3000); }
+		});
+	}
+	fr.start = function(seconds) {
+		fr.why = '';
+		return Promise.resolve(aim(id, 'start', 30)).then(function(r) {
+			if (!r || !r.ok) { fr.why = (r && (r.reason || r.result)) || _('no answer'); done(); return r; }
+			fr.on = true;
+			fr.until = Date.now() + seconds * 1000;
+			if (said) said(fr);
+			if (!fr.timer) fr.timer = window.setTimeout(step, 3000);
+			return r;
+		}, function() { fr.why = _('no answer'); done(); });
+	};
+	fr.stop = function() {
+		var was = fr.on;
+		done();
+		return was ? Promise.resolve(aim(id, 'stop', 0)).catch(function() {}) : Promise.resolve();
+	};
+	fr.left = function() { return Math.max(0, Math.round((fr.until - Date.now()) / 1000)); };
+	return fr;
+}
+
 return baseclass.extend({
+	fastRead: fastRead,
 	smsLinked: smsLinked, smsMatches: smsMatches, smsCode: smsCode, copyText: copyText, smsOperator: smsOperator,
 	busy: busy, speedErr: speedErr,
 	toast: toast, recoveryNotes: recoveryNotes, execLong: execLong, staleWarn: staleWarn,
@@ -1499,8 +1589,8 @@ return baseclass.extend({
 	section: section,
 	OPS: OPS,
 	profileTitle: profileTitle,
-	knownLess: knownLess, modemMenu: modemMenu, connectNeed: connectNeed, forgetWords: forgetWords,
-	checkState: checkState, reachStale: reachStale, protoMismatch: protoMismatch, protoMismatchText: protoMismatchText,
+	knownLess: knownLess, modemMenu: modemMenu, connectNeed: connectNeed, forgetWords: forgetWords, unsavedWords: unsavedWords,
+	checkState: checkState, reachStale: reachStale, roleKey: roleKey, protoMismatch: protoMismatch, protoMismatchText: protoMismatchText,
 	NEW_MODEM_ISSUE: NEW_MODEM_ISSUE,
 	tempOf: tempOf,
 	tempCommand: tempCommand,

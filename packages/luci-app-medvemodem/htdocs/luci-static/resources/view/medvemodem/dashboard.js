@@ -9,7 +9,6 @@ var CSS_VERSION = mm.VERSION, privacy = mm.privacy, cutsOf = mm.cutsOf, zoneOf =
 
 var getStatus = rpc.declare({ object: 'medvemodem', method: 'status', reject: true });
 var getDevices = rpc.declare({ object: 'medvemodem', method: 'devices', params: ['absent'], reject: true });
-/* disconnected modems taken off the list in this browser: mm:hidden-gone [device ids]; set: true adds, false removes */
 /* the «! N» dismissed by hand (the owner, 2026-11-09: «сбрасывать этот бейдж надо разрешить вручную»): the time of the
  * last repair it showed, per modem, in this browser; a newer repair shows it again */
 function fixSeen(id, at) {
@@ -21,16 +20,6 @@ function fixSeen(id, at) {
 	if (keys.length > 64) delete v[keys[0]];
 	try { localStorage.setItem('mm:fix-seen', JSON.stringify(v)); } catch (e) { /* this page only */ }
 	return at;
-}
-function hiddenGone(id, set) {
-	var v = [];
-	try { v = JSON.parse(localStorage.getItem('mm:hidden-gone') || '[]'); if (!Array.isArray(v)) v = []; } catch (e) { v = []; }
-	var has = v.indexOf(id) >= 0;
-	if (set === undefined) return has;
-	if (set === has) return has;
-	v = set ? v.concat([id]).slice(-64) : v.filter(function(x) { return x !== id; });
-	try { localStorage.setItem('mm:hidden-gone', JSON.stringify(v)); } catch (e) { /* this page only */ }
-	return set;
 }
 var getUplink = rpc.declare({ object: 'medvemodem', method: 'uplink', reject: true });
 /* «Порты и устройства» (r84, docs/PORTS-AND-DEVICES.md): asked only while the card is shown */
@@ -54,6 +43,11 @@ var freeze = rpc.declare({ object: 'medvemodem', method: 'freeze', params: ['id'
 var pinCall = rpc.declare({ object: 'medvemodem', method: 'pin', params: ['id', 'pin', 'who'], reject: true });
 var recoverStep = rpc.declare({ object: 'medvemodem', method: 'recover', params: ['id', 'level', 'wait', 'source'], reject: true });
 var forgetModem = rpc.declare({ object: 'medvemodem', method: 'forget', params: ['id', 'confirm'], reject: true });
+/* «Убрать из списка»: a method of its own, which an older engine does not have (the r54 audit: `forget` with `card` was its
+ * full «Забыть») */
+var dropCard = rpc.declare({ object: 'medvemodem', method: 'drop_card', params: ['id'], reject: true });
+/* the fast read during a speed test (r57): the engine's lease on the modem, its card refreshed every 3 s */
+var aimCall = rpc.declare({ object: 'medvemodem', method: 'aim', params: ['id', 'action', 'ttl_s'] });
 var usbRescue = rpc.declare({ object: 'medvemodem', method: 'usb_rescue', params: ['id'], reject: true });
 var usbRescueRun = rpc.declare({ object: 'medvemodem', method: 'usb_rescue_run', params: ['id', 'what', 'gpio', 'confirm'], reject: true });
 /* as the modem page says it: the paused modems a controller restart takes down too */
@@ -340,6 +334,9 @@ function describe(device, status) {
 	var paused = present && state !== 'connected' && (device.connection || {}).deactivated || null;
 	/* «Приостановить управление» (the owner, 2026-10-19): no service touches it until «Возобновить управление» */
 	var frozen = present && device.frozen || null;
+	/* ModemManager let go of it for its eSIM (the owner, 2026-12-15: «надо писать в карточке модема не отвал сети, а
+	 * что идёт работа с есим»): no fault to fix while it lasts */
+	var esimWork = present && !frozen && !!device.esim_work;
 	/* nothing connects it: the engine has no interface for it yet (field 2026-10-17, an E171) */
 	/* an interface the user set up already serves it (a tester's MF833V, 2026-11-08: «no interface yet» while mm1 carried
 	 * the traffic): it is handed over on the modem page, not made again */
@@ -369,7 +366,7 @@ function describe(device, status) {
 	if (!present) prob(_('The modem is not found. Check its connection and power.'));
 	/* a frozen modem has nothing to fix: the pill says management is paused, «Возобновить» is in its menu; no hint to
 	 * connect it, no check, no ladder (the owner's DW5821e, 2026-12-09: «Разобраться» listed the same hint twice) */
-	else if (!frozen) {
+	else if (!frozen && !esimWork) {
 		retune = !!owner.conflict || config.state === 'locked' || !!(config.state && ['unknown', 'ready', 'ok', 'expected'].indexOf(config.state) < 0) ||
 			(state === 'connected' && uplink.dns && uplink.dns.ok === false);
 		/* field 2026-10-17: a Huawei waited for drivers the router lacked; the modem page installs them */
@@ -445,8 +442,7 @@ function describe(device, status) {
 			return l && l.level === health.next_level && l.supported && STAGES[l.name]; })[0] : null;
 		fixStep = !rescue && health.state !== 'stalled' && !frozen && nextStep ? nextStep.name : null;
 	}
-	var roleKey = uplink.role === 'limited' && (uplink.tunnel || {}).ok === true ? 'limited_tunnel' :
-		uplink.role === 'backup_ready' && mmc.reachStale(uplink.reach, uplink.role) ? 'backup_stale' : uplink.role;
+	var roleKey = mmc.roleKey(uplink);
 	var role = present && state === 'connected' ? ROLES[roleKey] : null;
 	/* the model ModemManager named last, also while it does not hold the modem (a reset) */
 	var titled = mmc.profileTitle(device, mm), model = titled || words(mm.model) || words(device.model) || words(device.product) || _('USB modem');
@@ -485,6 +481,7 @@ function describe(device, status) {
 		})(words(mm.manufacturer) || words(device.manufacturer)), words(device.attachment_id)].filter(Boolean).join(' · '),
 		/* a working channel says for how long; a failing one only what is wrong */
 		state: frozen ? _('Management paused') + (words(frozen.who) ? ' (' + words(frozen.who) + ')' : '') + ': ' + _('services do not touch the modem') :
+			esimWork ? _('eSIM work in progress: the internet through this modem is off for a while') :
 			running ? names.recovering : paused ? (paused.by === 'netifd' ? _('Switched off automatically') +
 			(paused.why ? ': ' + (NETIFD_WHY[paused.why] || words(paused.why)) : '') +
 			(typeof paused.retry_in_s === 'number' ? ' · ' + (paused.retry_in_s > 0 ? _('retry in %d s').format(paused.retry_in_s) : _('retry now')) : '') :
@@ -497,7 +494,7 @@ function describe(device, status) {
 		/* the default route's link, whatever answers through it: under a whitelist it is «limited» and still carries
 		 * the traffic (the owner, 2026-10-28: the main card lost its green frame) */
 		carrying: !frozen && !!role && ['carrying', 'limited', 'no_internet'].indexOf(uplink.role) >= 0,
-		tone: frozen ? 'paused' : noSim && !running && !paused && state !== 'connected' ? 'err' : paused ? 'paused' : problems.length ? 'warn' : role ? role[1] : state === 'connected' ? 'ok' : 'neutral',
+		tone: frozen || esimWork ? 'paused' : noSim && !running && !paused && state !== 'connected' ? 'err' : paused ? 'paused' : problems.length ? 'warn' : role ? role[1] : state === 'connected' ? 'ok' : 'neutral',
 		rescue: rescue, fixStep: fixStep, unregistered: unregistered, paused: !!paused || !!frozen, frozen: !!frozen, pausedAuto: !!(paused && paused.by === 'netifd'), noIface: noIface, qmodemDown: !!(present && qmodemDown),
 		rates: present && state === 'connected' ? rates(traffic) : '',
 		/* a channel that carries nothing now: its speeds dimmed, so the active one stands out among many cards */
@@ -517,11 +514,13 @@ function describe(device, status) {
 			return (at.toDateString() === new Date().toDateString() ? hm : at.toLocaleDateString(LANG, { day: 'numeric', month: 'short' }) + ' ' + hm) +
 				' · ' + eventWords(e)[0];
 		})(device.last_event) : '—',
-		/* the usage line of the basic card: today's bytes, or what is left of the SIM's quota */
-		usage: device.quota && typeof device.quota.limit_bytes === 'number' && device.quota.state !== 'none' ?
+		/* the usage line of the basic card: what is left of the SIM's quota and today's bytes beside it (the owner,
+		 * 2026-12-15: a modem with a quota showed no traffic of today on its card, only in «More») */
+		usage: [device.quota && typeof device.quota.limit_bytes === 'number' && device.quota.state !== 'none' ?
 			(device.quota.state === 'exceeded' ? _('Limit used up: %s of %s').format(gb(device.quota.used_bytes), gb(device.quota.limit_bytes)) :
-				_('%s of %s left').format(gb(Math.max(0, device.quota.limit_bytes - device.quota.used_bytes)), gb(device.quota.limit_bytes))) :
-			traffic.day && typeof traffic.day.rx_bytes === 'number' ? _('Today %s').format(bytes(traffic.day.rx_bytes + traffic.day.tx_bytes)) : '',
+				_('%s of %s left').format(gb(Math.max(0, device.quota.limit_bytes - device.quota.used_bytes)), gb(device.quota.limit_bytes))) : '',
+			traffic.day && typeof traffic.day.rx_bytes === 'number' ? _('Today %s').format(bytes(traffic.day.rx_bytes + traffic.day.tx_bytes)) : '']
+			.filter(Boolean).join(' · '),
 		usage_pct: device.quota && typeof device.quota.percent === 'number' ? Math.min(100, device.quota.percent) : null,
 		usage_tone: device.quota ? device.quota.state : '',
 		sim: device.sim_label ? [words(device.sim_label.description), words(device.sim_label.number) && privacy() ? _('number hidden') :
@@ -557,7 +556,10 @@ function describe(device, status) {
 		phone: phone,
 		network: phone ? (sharing ? _('The phone shares its internet over USB') : _('Phone over USB')) :
 			readingPending ? _('Reading the modem\'s data…') : present && mmFresh ? [words(mm.operator), techWords(mm.access_tech)].filter(Boolean).join(' · ') ||
-			(denied ? _('registration refused') : unregistered ? _('not registered in a network') : _('The operator is not known yet')) :
+			(denied ? _('registration refused') :
+			 /* no registration at all (ModemManager «disabled», a T99W175 on the owner's OPIZ3, 2026-12-14) is no
+			  * «operator not known yet»: that is for a modem in a network whose name has not come */
+			 unregistered || ['home', 'roaming'].indexOf(mm.registration) < 0 ? _('not registered in a network') : _('The operator is not known yet')) :
 			!present ? _('Modem disconnected from USB') :
 			owner.control === 'qmodem' ? _('QModem telemetry is unavailable') : _('The operator\'s data is unavailable'),
 		readingPending: readingPending,
@@ -593,7 +595,7 @@ function describe(device, status) {
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r50';
+var VIEW_VERSION = '0.16.0-alpha1-r60';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -955,7 +957,7 @@ return view.extend({
 					kv.push(E('tr', {}, [E('th', {}, dt.textContent), E('td', {}, dd.textContent)]));
 				}
 				/* the card's lines above its details: the radio (cells, bands), the SIM and APN, the limit's bar, its notes */
-				var lines = [card.sub, card.sim, card.usage, card.freshness, card.firstNote, card.known, card.goneNote, card.ownerTag]
+				var lines = [card.sub, card.sim, card.usage, card.freshness, card.firstNote, card.known, card.ownerTag]
 					.map(shown).filter(Boolean);
 				rows.push(E('tr', { 'class': 'mm-table-more' }, E('td', { colspan: '8' }, [E('div', { 'class': 'mm-table-lines' }, lines),
 					kv.length ? E('table', { 'class': 'mm-table mm-kvtable' }, E('tbody', {}, kv)) :
@@ -1197,6 +1199,7 @@ return view.extend({
 			refs.pause.disabled = true;
 			return connect(id, up, 'LuCI').then(function(r) {
 				if (r && r.result !== 'done') window.alert((up ? _('Not activated: %s') : _('Not deactivated: %s')).format(PAUSE_WHY[r.reason] || r.reason || r.result));
+				else if (typeof mmc.unsavedWords === 'function' && mmc.unsavedWords(r)) window.alert(mmc.unsavedWords(r));
 			}, function() { window.alert(_('The MedveModem service does not answer.')); })
 				.finally(function() { refs.pause.disabled = false; return self.update(); });
 		}) });
@@ -1244,6 +1247,7 @@ return view.extend({
 				if (r.result !== 'done' && r.result !== 'unchanged') window.alert((on ? _('Management not paused: %s') : _('Management not resumed: %s')).format(PAUSE_WHY[r.reason] || r.reason || r.result));
 				else if (r.qmodem_warning) window.alert(on ? _('Management paused, but QModem dialing is still active (QModem busy; retry in a minute).') :
 					_('The modem management is resumed, but QModem\'s dialling is not switched on: QModem is busy, try again in a minute.'));
+				if ((r.result === 'done') && typeof mmc.unsavedWords === 'function' && mmc.unsavedWords(r)) window.alert(mmc.unsavedWords(r));
 			}, function() { window.alert(_('MedveModem service is not responding or does not support pausing.')); })
 				.finally(function() { refs.freeze.disabled = false; return self.update(); });
 		}) });
@@ -1257,6 +1261,10 @@ return view.extend({
 			refs.speed.disabled = true;
 			self.speedRes[id] = { running: true };
 			self.update();
+			/* the levels, the antennas and the carriers every 3 s while it measures (the owner, 2026-12-15): a chain that
+			 * falls off under load shows */
+			var fr = mmc.fastRead(aimCall, id, function() { return self.update(); });
+			fr.start(150);
 			return mm.execLong(fs, 'speedtest', '/usr/libexec/medvemodem/speedtest', [dev], 120000).then(function(r) {
 				var j = null;
 				try { j = JSON.parse((r && r.stdout) || ''); } catch (e) {}
@@ -1268,7 +1276,7 @@ return view.extend({
 					note: j.error ? mmc.speedErr(j) : '' };
 			}).catch(function(e) {
 				self.speedRes[id] = { error: (e && e.message) || String(e) };
-			}).finally(function() { refs.speed.disabled = false; return self.update(); });
+			}).finally(function() { refs.speed.disabled = false; fr.stop(); return self.update(); });
 		}) }, _('Measure the speed'));
 		refs.speedSaid = E('span', { 'class': 'mm-mono mm-faint mm-speed-said', hidden: true });
 		/* the rest of the modem page's menu, so both say the same (the owner, 2026-12-06; the rule: mm.modemMenu) */
@@ -1296,15 +1304,18 @@ return view.extend({
 			}, function() { window.alert(_('The MedveModem service does not answer.')); }).finally(function() { return self.update(); });
 		}) }, mmc.forgetWords(/^usb-(port|path):/.test(id)).label);
 		refs.morePop.append(refs.reconnect, refs.main, refs.pin, refs.pause, refs.freeze, refs.speed, refs.steps, refs.portForget);
-		/* a modem pulled out of USB: nothing to fix, it can only be taken off the list (the owner, 2026-10-31). The engine keeps
-		 * it until the router or the service restarts, so its name and settings come back with it; here it is hidden in this
-		 * browser until it is plugged in again */
-		refs.goneNote = E('p', { 'class': 'mm-faint mm-gone-note', hidden: '' },
-			_('Unplugged modems remain listed until the router or MedveModem restarts, preserving their name and settings when reconnected.'));
+		/* a modem pulled out of USB: nothing to fix, it can only be taken off the list (the owner, 2026-10-31). The engine drops
+		 * its card, keeping its name and settings for its return: hidden in this browser alone, it stayed in the table and on
+		 * the overview (the owner's OPIZ3, 2026-12-14) */
 		refs.forget = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-forget', hidden: '', click: function() {
-			hiddenGone(id, true);
-			refs.node.hidden = true;
-			mm.toast('gone-' + id, _('Modem removed from the list. It will reappear automatically when reconnected.'), 'ok', 6000);
+			return dropCard(id).then(function(r) {
+				r = r || {};
+				if (r.result === 'done') {
+					refs.node.hidden = true;
+					mm.toast('gone-' + id, _('Modem removed from the list. It will reappear automatically when reconnected.'), 'ok', 6000);
+				} else
+					window.alert(_('It did not work: %s.').format(REASONS[r.reason] || r.reason || r.result));
+			}, function() { window.alert(_('The MedveModem service does not answer.')); }).finally(function() { return self.update(); });
 		} }, _('Remove from the list'));
 		refs.titleLink = E('a', { href: href });
 		refs.title.appendChild(refs.titleLink);
@@ -1317,7 +1328,7 @@ return view.extend({
 				title: _('Network and signal: cells, bands') }, refs.icon), refs.badge, refs.network]),
 			refs.sub = E('a', { 'class': 'mm-sum-sub mm-pairs mm-to-radio', href: href.replace('#', '#radio:'), title: _('Network and signal: cells, bands') }),
 			refs.health, refs.firstNote, refs.sim, refs.usage,
-			refs.recovering, refs.actLine, refs.problem, refs.why, refs.autofix, refs.freshness, refs.known, refs.details, refs.goneNote,
+			refs.recovering, refs.actLine, refs.problem, refs.why, refs.autofix, refs.freshness, refs.known, refs.details,
 			E('div', { 'class': 'mm-actions' }, [refs.connect, refs.fix, refs.checkBtn, refs.forget, refs.link, refs.more]),
 			refs.ownerTag
 		]);
@@ -1590,10 +1601,7 @@ return view.extend({
 			/* the check beside «Исправить», not instead: a step that acts stays the one primary action */
 			card.checkBtn.hidden = !data.connected || data.frozen || !!card.need || (device.recovery || {}).state === 'running' ||
 				['no_internet', 'backup_not_ready', 'backup_stale'].indexOf(data.roleKey) < 0;
-			card.forget.hidden = card.goneNote.hidden = !!data.present;
-			/* taken off the list while away; back by itself once plugged in */
-			if (data.present) hiddenGone(id, false);
-			card.node.hidden = !data.present && hiddenGone(id);
+			card.forget.hidden = !!data.present;
 			text(card.recovering, data.recovering); card.recovering.hidden = !data.recovering;
 			text(card.freshness, data.freshness); card.freshness.hidden = !data.freshness;
 			/* the operator, the signal and the rest of a stale reading are dimmed: what was, not what is */
@@ -1893,8 +1901,9 @@ return view.extend({
 		var devs = function(f) { return routes.filter(f).map(function(r) { return r.device; }).filter(function(d, i, a) { return a.indexOf(d) === i; }); };
 		var idOf = function(dev) { var p = paths.filter(function(x) { return x.device === dev && x.device_id; })[0]; return p && p.device_id; };
 		var resting = function(dev) { var d = byId[idOf(dev)] || {}; return !!(d.frozen || (d.connection || {}).deactivated); };
-		/* steered away from a modem the operator froze or took down: that is the operator's doing, not a failure */
-		var away = devs(function(r) { return !r.manual && !r.demoted && !r.quota && !resting(r.device); }), kept = devs(function(r) { return r.demoted && !r.manual; });
+		/* steered away from a modem the operator froze or took down, or put behind a pinned one (by_pin: the WBR3000's wired
+		 * WAN, 2026-12-10, said «no internet» while it had it): the operator's doing, not a failure */
+		var away = devs(function(r) { return !r.manual && !r.demoted && !r.quota && !r.by_pin && !resting(r.device); }), kept = devs(function(r) { return r.demoted && !r.manual; });
 		var spent = devs(function(r) { return r.quota && !r.manual; });
 		var name = function(dev) {
 			var p = paths.filter(function(x) { return x.device === dev && x.device_id; })[0];
@@ -1911,10 +1920,17 @@ return view.extend({
 		if (away.length) said.push(_('no internet via %s; traffic routed via backup uplink.').format(away.map(cause).join(', ')));
 		if (kept.length) said.push(_('%s is back online, kept as lowest priority per settings.').format(kept.map(name).join(', ')));
 		if (spent.length) said.push(_('%s reached its SIM data cap; kept as fallback.').format(spent.map(name).join(', ')));
-		this.failover.hidden = !(fo && fo.enabled && (said.length || !fo.active));
-		text(this.foText, !fo || !fo.enabled ? '' : !fo.active ? _('Failover unavailable: %s.').format(/mwan3/.test(fo.why || '') ? _('mwan3 manages the routes') : words(fo.why) || _('unknown error')) :
-			said.length ? _('Switching: %s').format(said.join(' ')) : '');
-		this.foBack.hidden = !(fo && fo.active && kept.length);
+		/* the r55 audit: a route a whole number of penalties over netifd's metric, found with no journal of failover: maybe
+		 * an older version's penalty, maybe another service's route; given back on the operator's word only, failover on or off */
+		var older = list(fo && fo.routes).filter(function(r) { return r && r.older_penalty; });
+		var olderSaid = older.map(function(r) {
+			return _('The priority of %s is lower than the router sets (metric %s instead of %s): perhaps left so by an older version of MedveModem.')
+				.format(name(r.device) + (r.ipv6 ? ' (IPv6)' : ''), mm.num(r.metric), mm.num(r.older_penalty));
+		}).join(' ');
+		this.failover.hidden = !(fo && ((fo.enabled && (said.length || !fo.active)) || older.length));
+		text(this.foText, [!fo || !fo.enabled ? '' : !fo.active ? _('Failover unavailable: %s.').format(/mwan3/.test(fo.why || '') ? _('mwan3 manages the routes') : words(fo.why) || _('unknown error')) :
+			said.length ? _('Switching: %s').format(said.join(' ')) : '', olderSaid].filter(Boolean).join(' '));
+		this.foBack.hidden = !(fo && ((fo.active && kept.length) || older.length));
 		var dead = paths.filter(function(p) { return p.role === 'no_internet'; })[0], alive = paths.filter(function(p) { return p.role === 'backup_ready'; })[0];
 		var wl = (uplink && uplink.wlmode) || {}, wlWhat = [];
 		/* asked but refused (the direct section's guard, or a site seen in the tunnel): not said as routed */
@@ -2035,7 +2051,9 @@ return view.extend({
 				E('td', { 'class': 'num mm-chan-peak' }, peakText(p.peak)),
 				E('td', {}, reach), E('td', {}, moves)];
 			cells.forEach(function(c, k) { c.setAttribute('data-label', self.chanHeads[k]); });
-			return E('tr', { 'class': p.role === 'carrying' ? 'is-carrying' : '' }, cells);
+			/* the computed role, as the words say (the r50 audit): under a whitelist with the tunnel up, the main channel */
+			var r = roleOf(p);
+			return E('tr', { 'class': r === 'carrying' || r === 'limited_tunnel' ? 'is-carrying' : '' }, cells);
 		}));
 		var counted = rows.filter(function(p) { return typeof p.today_bytes === 'number'; });
 		var from = counted.map(function(p) { return p.today_from; }).filter(function(v) { return typeof v === 'number'; });

@@ -304,7 +304,10 @@ json_object *mm_roles_resolve(json_object *rec, json_object *mm, const char *mm_
 	}
 	for (i = 0; ifaces && i < json_object_array_length(ifaces); i++) {
 		const char *d = str(json_object_array_get_idx(ifaces, i), "driver");
-		if (is(d, "cdc_ether") || is(d, "rndis_host") || is(d, "ipheth"))
+		/* NCM is a modem's data path as often as a router's: a router only by a profile whose only mode is its router
+		 * (an OpenWrt stick over a USB gadget, a phone; public issue #23, 2026-12-14: 1d6b:0104 got no interface) */
+		if (is(d, "cdc_ether") || is(d, "rndis_host") || is(d, "ipheth") ||
+		    (is(d, "cdc_ncm") && is(str(prof, "prefer_owner"), "hilink") && is(str(prof, "router_mode"), "only")))
 			router = true;
 	}
 	/* a removed modem keeps its interfaces but its ports are {} (registry.c): no "control" array, not an empty one

@@ -1,6 +1,7 @@
 #ifndef MEDVEMODEM_WATCH_H
 #define MEDVEMODEM_WATCH_H
 
+#include <stdbool.h>
 #include <json-c/json.h>
 
 /*
@@ -48,6 +49,7 @@ json_object *mm_watch_step(json_object *srv, json_object *state, long long now_m
 /* The daemon tried a level for the current episode (started it) and when it finished. */
 void mm_watch_tried(json_object *state, int level, long long now_ms);
 void mm_watch_finished(json_object *state, long long now_ms);
+bool mm_watch_new_attachment(json_object *state, long long now_ms, long long own_ms);
 /* A level the gate refused for this episode: not tried again, why kept for the view. */
 void mm_watch_skip(json_object *state, int level, const char *why);
 

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "quectel-rm520n-gl-usb",
+  "extends": "quectel",
+  "description": "Quectel RM520N-GL in USB QMI/MBIM modem mode, confirmed by its ModemManager model. 2c7c:0801 is also used by RG520N-EU; this is not the PCIe/MHI-only GLAP profile or an RM521F approval. Inherit the Quectel owner and AT policy unchanged. Reference only, no MedveModem hardware acceptance. Source: another modem manager 4.1.19 (11a9619a), docs/modems/quectel.md, 2c7c0801.",
+  "match": {
+    "bus": "usb",
+    "vid": "2c7c",
+    "pid": "0801",
+    "drivers_any": [
+      "qmi_wwan",
+      "cdc_mbim"
+    ],
+    "mm_model_contains": [
+      "RM520N-GL",
+      "RM520NGL"
+    ]
+  },
+  "hints": {
+    "telemetry": {
+      "firmware": "QGMR? returns the full build; plain GMR may omit the suffix.",
+      "sinr": "PCC SINR in QCAINFO can be valid when QENG serving SINR reports zero; use only with validated parsing."
+    }
+  }
+}

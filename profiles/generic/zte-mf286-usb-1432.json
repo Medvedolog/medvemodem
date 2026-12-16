@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "zte-mf286-usb-1432",
+  "extends": "zte",
+  "description": "ZTE MF286/MF286A/MF287+ USB modem composition 19d2:1432. Match the attached USB modem and a positive ModemManager model, not only the vendor/PID. Retain the ZTE family ModemManager owner and policy; no native AT dialect, driver changes, or recovery levels added. Reference only, no MedveModem hardware acceptance. Source: another modem manager 4.1.19 (11a9619a), docs/modems/zte-tenda.md. ",
+  "match": {
+    "bus": "usb",
+    "vid": "19d2",
+    "pid": "1432",
+    "drivers_any": [
+      "option",
+      "qmi_wwan",
+      "cdc_ncm",
+      "cdc_mbim",
+      "cdc_acm"
+    ],
+    "mm_model_contains": [
+      "MF286",
+      "MF287+"
+    ]
+  },
+  "hints": {
+    "telemetry": {
+      "ca": "On the observed QMI variant ZCAINFO returns at most one secondary; the modem's own QMI NAS CA data can report all active carriers. Never open a competing control client."
+    }
+  }
+}

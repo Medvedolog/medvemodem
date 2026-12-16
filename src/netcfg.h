@@ -52,6 +52,9 @@ void mm_netcfg_qmodem_name(json_object *rec, char *out, size_t size);
 
 /* The existing QModem modem-device section for this modem, or NULL. */
 const char *mm_netcfg_qmodem_section(json_object *current, json_object *rec);
+/* a model that works only under ModemManager: its profile names it the only owner and protocol, with no native
+ * QMI and no AT dial (the T77: uqmi hangs on it after a SIM error, the owner's bench 2026-12-12) */
+bool mm_netcfg_mm_only(json_object *profile);
 
 /* The operator's device section for this device_id, or NULL. */
 json_object *mm_netcfg_decision(json_object *current, const char *device_id);

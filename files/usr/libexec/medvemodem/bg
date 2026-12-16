@@ -2,6 +2,7 @@
 # A long check for LuCI, in the background: rpcd gives a page's call about 20 s and the page showed «XHR request
 # timed out» while the check went on (the service tester, the DNS check, the network check, a diagnostic report).
 #   bg start <key> <command> [args...]   start it, answer at once (LuCI makes each key unique per start)
+#   bg speedtest <key> <netdev> [down_s] [up_s]   the speed test only (an app's ACL names this form)
 #   bg get <key>                         "running", or "done <exit code> <stderr bytes>", then the output and the
 #                                        error output after it
 # Only the commands below run (the speed test too: it was refused and ran as a plain call, «XHR request timed out»,
@@ -30,15 +31,7 @@ case "$2" in ''|*[!a-z0-9-]*) echo "bg: bad key" >&2; exit 2 ;; esac
 [ "${#2}" -le 32 ] || { echo "bg: bad key" >&2; exit 2; }
 key=$2
 
-case "$1" in
-start)
-	shift 2
-	case "$1 $2" in
-		"/usr/sbin/medvemodem channels"|"/usr/sbin/medvemodem dns-check"|"/usr/sbin/medvemodem diag"|\
-		"/usr/libexec/medvemodem/apn-update update"|"/usr/libexec/medvemodem/feed subscribe"|\
-		"/usr/libexec/medvemodem/feed unsubscribe") ;;
-		*) case "$1" in /usr/libexec/medvemodem/netcheck|/usr/libexec/medvemodem/speedtest) ;; *) echo "bg: not allowed" >&2; exit 2 ;; esac ;;
-	esac
+launch() {
 	mkdir -p "$D" && chmod 0700 "$D" || exit 1
 	# each start has a key of its own now: what a closed page never asked for goes after an hour (a day where find
 	# has no -mmin)
@@ -49,6 +42,26 @@ start)
 	# its own session and no descriptor of rpcd's: the call returns now
 	( "$@" >"$D/$key.out" 2>"$D/$key.err"; echo $? >"$D/$key.rc" ) </dev/null >/dev/null 2>&1 &
 	echo started
+}
+
+case "$1" in
+start)
+	shift 2
+	case "$1 $2" in
+		"/usr/sbin/medvemodem channels"|"/usr/sbin/medvemodem dns-check"|"/usr/sbin/medvemodem diag"|\
+		"/usr/libexec/medvemodem/apn-update update"|"/usr/libexec/medvemodem/feed subscribe"|\
+		"/usr/libexec/medvemodem/feed unsubscribe") ;;
+		*) case "$1" in /usr/libexec/medvemodem/netcheck|/usr/libexec/medvemodem/speedtest) ;; *) echo "bg: not allowed" >&2; exit 2 ;; esac ;;
+	esac
+	launch "$@"
+	;;
+# the speed test alone, for an app's login (the r58 audit): rpcd matches `file exec` with fnmatch, where a `*` spans
+# spaces, so «bg start * …/speedtest *» let an app start any check above with the speed test's path as a later argument.
+# Here the program is fixed and the arguments are at most the device and the two durations (speedtest checks them)
+speedtest)
+	[ $# -ge 3 ] && [ $# -le 5 ] || { echo "bg: usage: bg speedtest <key> <netdev> [down_s] [up_s]" >&2; exit 2; }
+	shift 2
+	launch /usr/libexec/medvemodem/speedtest "$@"
 	;;
 get)
 	if [ -f "$D/$key.rc" ]; then

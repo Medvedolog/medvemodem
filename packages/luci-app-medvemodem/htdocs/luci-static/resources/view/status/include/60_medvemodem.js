@@ -39,7 +39,15 @@ var ROLE = { carrying: [_('Primary uplink'), 'is-ok'], backup_ready: [_('Backup,
 	backup_not_ready: [_('Backup, not ready'), 'is-warn', _('Backup %d, not ready')],
 	backup_limited: [_('Backup, limited access'), 'is-warn', _('Backup #%d (whitelist)')], limited: [_('Whitelist only'), 'is-warn'],
 	no_internet: [_('No internet'), 'is-warn'], checking: [_('being checked'), 'is-off'], standby: [_('Standing by'), 'is-off'],
-	down: [_('Not connected'), 'is-off'] };
+	down: [_('Not connected'), 'is-off'],
+	/* the dashboard's keys too (the r54 audit: a whitelist with the tunnel carrying the rest, a backup not checked lately) */
+	limited_tunnel: [_('Whitelisted; internet via tunnel'), 'is-ok'], backup_stale: [_('Backup, not checked lately'), 'is-off', _('Backup %d, not checked lately')] };
+/* the role's key as the dashboard and the modem page find it (mm.roleKey); a wired channel's tunnel is the router's */
+function roleKeyOf(up, tunnel) {
+	up = up || {};
+	if (up.role === 'limited' && (tunnel || (up.tunnel || {}).ok === true)) return 'limited_tunnel';
+	return typeof mm.roleKey === 'function' ? mm.roleKey(up) : up.role;
+}
 function words(v) { return typeof v === 'string' && v !== '--' ? v : ''; }
 function list(v) { return Array.isArray(v) ? v : []; }
 
@@ -74,9 +82,7 @@ function stateOf(d, mmFresh) {
 	var mmd = d.modemmanager || {}, session = d.session || {}, uplink = d.uplink || {};
 	if (d.present !== true) return [_('Disconnected from USB'), 'is-off'];
 	if ((d.recovery || {}).state === 'running') return [_('Recovery…'), 'is-run'];
-	if (session.state === 'connected' && uplink.role === 'limited' && (uplink.tunnel || {}).ok === true)
-		return [_('Whitelisted; internet via tunnel'), 'is-ok'];
-	if (session.state === 'connected') return ROLE[uplink.role] || [_('Connected'), 'is-ok'];
+	if (session.state === 'connected') return ROLE[roleKeyOf(uplink)] || [_('Connected'), 'is-ok'];
 	if (mmFresh && mmd.failed_reason === 'sim-missing') return [_('No SIM card'), 'is-err'];
 	if ((d.connection || {}).deactivated) return [_('Deactivated'), 'is-paused'];
 	if (session.state === 'connecting') return [_('Connecting…'), 'is-run'];
@@ -143,7 +149,7 @@ return baseclass.extend({
 		 * других таблицах должен быть wan или pppoe или l2tp») */
 		list((data[2] || {}).paths).forEach(function(w) {
 			if (!w || w.device_id || !words(w.interface)) return;
-			var st = ROLE[w.role] || [words(w.role) || '—', 'is-off'], addrText = words(w.address);
+			var st = ROLE[roleKeyOf(w, ((data[2] || {}).tunnel || {}).ok === true)] || [words(w.role) || '—', 'is-off'], addrText = words(w.address);
 			var addr = E('td', { 'class': 'td left mm-mono' + (addrText ? '' : ' mm-empty'), 'data-title': _('Address') });
 			mm.secret(addr, addrText || '—');
 			var carrying = w.role === 'carrying' || (!!words(w.device) && ((data[2] || {}).carrier || {}).device === w.device && !((data[2] || {}).carrier || {}).device_id);

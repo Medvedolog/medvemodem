@@ -83,9 +83,30 @@ bool mm_identity_shared(json_object *present, json_object *shared);
  * a section only: `sims` ({device_id: SIM key} of the modems present), `present_ids` (every device present). A
  * section of a modem present gets its modem's SIM key (sim_key); a section of a modem away goes to the one present
  * modem with its SIM key that has no section of that kind yet. A new SIM in the same modem changes the key and moves
- * nothing; a section is never parked by it. Set ops, a new array.
+ * nothing; a section is never parked by it. `keys` and `shared` (id-keys.json and the shared IMEIs, as
+ * mm_identity_moved takes them; NULL: no veto) keep a section where it is when the two records are two units by those
+ * rules: records seen side by side, known hardware keys that differ, or one known and the other not (the r54 audit: a
+ * SIM moved into another stick of one model gave that stick the pulled one's settings). One away section of the kind with
+ * the key, too. Set ops, a new array.
  */
-json_object *mm_identity_follow_sim(json_object *img, json_object *sims, json_object *present_ids);
+json_object *mm_identity_follow_sim(json_object *img, json_object *sims, json_object *present_ids, json_object *keys,
+				    json_object *shared);
+
+/*
+ * Which absent records are modems now present in another port (the owner's T77, 2026-12-14; HiLink and router sticks
+ * the same day). `keys`: {device_id: {"vidpid", "hw": [...], "sim": [...], "with": [...]}}, what id-keys.json keeps of
+ * each port- or path-keyed record: its hardware keys (IMEI from ModemManager or its web, salted), its SIM keys, and the
+ * ids of the records of its VID:PID present beside it. `absent` and `present`: arrays of ids. Keys in `shared` (an IMEI
+ * on two modems) count for nothing. An absent record is the present one when (r54 audit):
+ *  - both have hardware keys and one of them meets: a known IMEI on either side that does not meet is another unit,
+ *    whatever SIM is in it;
+ *  - neither has one, a SIM key meets, and they were never present side by side: the SIM key of a modem with no IMEI
+ *    holds only its model and its SIM, and a SIM moved into another stick of the model gives that stick the same key;
+ *  - one has a hardware key and the other none: nothing yet.
+ * And only one each way: one present modem for the absent record, one absent record for the present modem. A new array
+ * of {"from", "to"}.
+ */
+json_object *mm_identity_moved(json_object *keys, json_object *absent, json_object *present, json_object *shared);
 
 /*
  * A SIM's label (config sim: number, description, SMS centre, data limit) is keyed by a salted hash of its ICCID, never

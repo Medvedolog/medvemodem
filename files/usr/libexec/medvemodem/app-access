@@ -1,0 +1,140 @@
+#!/bin/sh
+# An app's own login to the router (the owner, 2026-12-16: «пользователя ради андроид приложения никто из людей не
+# будет руками прописывать на роутере в консоли»): LuCI's «Phone app» card makes it with one press and shows a QR code.
+#   app-access status          {"present":bool,"at":bool}
+#   app-access create [--at]   a new password; {"ok":true,"user":"…","password":"…","at":bool}; the old login goes
+#   app-access revoke          {"ok":true}
+# The login is an rpcd one (/etc/config/rpcd, a `login` section marked medvemodem_app), not a system user: no package of
+# ours makes one (2026-10-31). Its groups are the engine package's medvemodem-app, and medvemodem-app-at with --at
+# (/usr/share/rpcd/acl.d/medvemodem-app.json): no shell, no files, no network reload. rpcd reads its logins and ACLs at
+# each login, so nothing is restarted. The password is shown once, here, and kept only as a crypt hash.
+# The file is edited alone, as config-reload does: another program's unsaved change of rpcd is not saved along.
+USER_NAME=medvemodem-app
+CONF=${MEDVEMODEM_UCI_CONFDIR:-/etc/config}
+ALONE_DIR=
+ALONE=
+
+out() { printf '%s\n' "$1"; }
+fail() { out "{\"ok\":false,\"error\":\"$1\"}"; exit 1; }
+
+alone_open() {
+	ALONE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/medvemodem-app.XXXXXX") || return 1
+	mkdir "$ALONE_DIR/conf" "$ALONE_DIR/delta" || return 1
+	trap 'rm -rf "$ALONE_DIR"' EXIT
+	ALONE="uci -c $ALONE_DIR/conf -t $ALONE_DIR/delta"
+	if [ -f "$CONF/rpcd" ]; then
+		cp "$CONF/rpcd" "$ALONE_DIR/conf/mm_rpcd"
+	else
+		: > "$ALONE_DIR/conf/mm_rpcd"
+	fi
+}
+alone_close() {
+	local dst="$CONF/rpcd" tmp
+	$ALONE -q commit mm_rpcd || return 1
+	[ -f "$dst" ] && cmp -s "$dst" "$ALONE_DIR/conf/mm_rpcd" && return 0
+	if [ -L "$dst" ]; then
+		dst=$(readlink -f "$dst") && [ -f "$dst" ] || return 1
+	fi
+	# a name of this run's own; the file 0600 whatever it was: it holds the app's password hash now
+	tmp="${dst%/*}/.${dst##*/}.medvemodem.$$"
+	{ [ -f "$dst" ] && cp -p "$dst" "$tmp" || : > "$tmp"; } && chmod 600 "$tmp" &&
+		cat "$ALONE_DIR/conf/mm_rpcd" > "$tmp" && mv -f "$tmp" "$dst" && return 0
+	rm -f "$tmp"
+	return 1
+}
+# ours: the login sections this script made (by the mark, or by the name if the mark was lost)
+ours() {
+	$ALONE -q show mm_rpcd 2>/dev/null | sed -n "s/^mm_rpcd\.\([^.=]*\)=login$/\1/p" | while read -r s; do
+		if [ "$($ALONE -q get "mm_rpcd.$s.medvemodem_app")" = 1 ] || [ "$($ALONE -q get "mm_rpcd.$s.username")" = "$USER_NAME" ]; then
+			echo "$s"
+		fi
+	done
+}
+# one at a time, the list read again after each: the sections are anonymous (@login[N]) and a delete shifts the ones
+# after it, so deleting a list taken once deleted root's login next (the r58 audit)
+drop_ours() {
+	local s n=0
+	while s=$(ours | head -n 1); [ -n "$s" ]; do
+		$ALONE -q delete "mm_rpcd.$s" || return 1
+		n=$((n + 1))
+		[ "$n" -lt 100 ] || return 1
+	done
+}
+# openssl first: it reads the password on its input, where uhttpd -m has it in its arguments, seen in ps meanwhile
+hash_of() {
+	if command -v openssl >/dev/null 2>&1 && h=$(printf '%s' "$1" | openssl passwd -1 -stdin 2>/dev/null) && [ -n "$h" ]; then
+		echo "$h"
+	elif command -v uhttpd >/dev/null 2>&1 && h=$(uhttpd -m "$1" 2>/dev/null) && [ -n "$h" ]; then
+		echo "$h"
+	else
+		return 1
+	fi
+}
+# the app's live sessions ended: a removed login or a changed password stops a polling app at once, not at its token's
+# idle timeout, which each call renews (rpcd keeps a session whose login is gone). rpcd answers `session list` with one
+# object a session; ours are those whose data names our user
+end_sessions() {
+	command -v ubus >/dev/null 2>&1 || return 0
+	ubus -t 5 call session list 2>/dev/null | tr -d '\n\t ' | awk -v u="\"username\":\"$USER_NAME\"" '
+		{ n = split($0, a, /\{"ubus_rpc_session":"/)
+		  for (i = 2; i <= n; i++) if (index(a[i], u)) { sid = a[i]; sub(/".*/, "", sid); print sid } }' | while read -r sid; do
+		case "$sid" in ''|*[!0-9a-f]*) continue ;; esac
+		ubus -t 5 call session destroy "{\"ubus_rpc_session\":\"$sid\"}" >/dev/null 2>&1
+	done
+	return 0
+}
+# 16 letters and digits from the kernel's random source, without the look-alikes (0/O, 1/l/I): typed by hand too
+new_password() {
+	tr -dc 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789' </dev/urandom 2>/dev/null | head -c 16
+}
+
+case "$1" in
+status)
+	alone_open || fail "cannot read the rpcd settings"
+	s=$(ours | head -n 1)
+	if [ -z "$s" ]; then
+		out '{"present":false,"at":false}'
+		exit 0
+	fi
+	at=false
+	$ALONE -q get "mm_rpcd.$s.write" 2>/dev/null | grep -qw medvemodem-app-at && at=true
+	out "{\"present\":true,\"at\":$at}"
+	;;
+create)
+	at=false
+	[ "$2" = --at ] && at=true
+	command -v uci >/dev/null 2>&1 || fail "uci is not installed"
+	pw=$(new_password)
+	[ ${#pw} -eq 16 ] || fail "no random source"
+	h=$(hash_of "$pw") || fail "no tool to hash a password (uhttpd or openssl)"
+	alone_open || fail "cannot read the rpcd settings"
+	drop_ours || fail "cannot change the rpcd settings"
+	s=$($ALONE -q add mm_rpcd login) || fail "cannot change the rpcd settings"
+	$ALONE -q set "mm_rpcd.$s.username=$USER_NAME" &&
+		$ALONE -q set "mm_rpcd.$s.password=$h" &&
+		$ALONE -q set "mm_rpcd.$s.timeout=300" &&
+		$ALONE -q set "mm_rpcd.$s.medvemodem_app=1" &&
+		$ALONE -q add_list "mm_rpcd.$s.read=medvemodem-app" &&
+		$ALONE -q add_list "mm_rpcd.$s.write=medvemodem-app" || fail "cannot change the rpcd settings"
+	if [ "$at" = true ]; then
+		$ALONE -q add_list "mm_rpcd.$s.read=medvemodem-app-at" &&
+			$ALONE -q add_list "mm_rpcd.$s.write=medvemodem-app-at" || fail "cannot change the rpcd settings"
+	fi
+	alone_close || fail "cannot save the rpcd settings"
+	end_sessions
+	logger -t medvemodem "app access: a login for a phone app made$([ "$at" = true ] && echo ', with AT commands')" 2>/dev/null
+	out "{\"ok\":true,\"user\":\"$USER_NAME\",\"password\":\"$pw\",\"at\":$at}"
+	;;
+revoke)
+	alone_open || fail "cannot read the rpcd settings"
+	drop_ours || fail "cannot change the rpcd settings"
+	alone_close || fail "cannot save the rpcd settings"
+	end_sessions
+	logger -t medvemodem "app access: the phone app's login removed" 2>/dev/null
+	out '{"ok":true}'
+	;;
+*)
+	echo "usage: app-access status | create [--at] | revoke" >&2
+	exit 2
+	;;
+esac

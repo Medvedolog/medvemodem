@@ -346,6 +346,8 @@ static int cmd_run(int argc, char **argv)
 		execv(argv[optind], argv + optind);
 		_exit(127);
 	}
+	/* a stop of the operation (SIGTERM to the group) ends lpac; the bridge stays to close the channel lpac left open */
+	signal(SIGTERM, SIG_IGN);
 	close(to_lpac[0]);
 	close(from_lpac[1]);
 	from = fdopen(from_lpac[0], "r");

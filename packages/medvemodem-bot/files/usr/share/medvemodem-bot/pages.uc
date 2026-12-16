@@ -19,6 +19,7 @@ import * as update from './update.uc';
 import * as quotaedit from './quotaedit.uc';
 import * as chan from './chan.uc';
 import * as power from './power.uc';
+import * as usb from './usb.uc';
 
 // what the admin did, one syslog line each (the owner 2026-11-02): a name from the
 // bot's closed lists only, never the text that came with it (an SMS or USSD answer, a PIN, a proxy link). The admin is
@@ -41,7 +42,7 @@ function pressName(p) {
 
 function onButton(cq, m) {
     if (type(cq.id) != 'string' || !match(cq.id, /^[A-Za-z0-9_-]{1,64}$/)) return;
-    let pressed = settings.parse(cq.data) || chan.parse(cq.data) || power.parse(cq.data) || ui.parseCallback(cq.data);
+    let pressed = settings.parse(cq.data) || chan.parse(cq.data) || power.parse(cq.data) || usb.parse(cq.data) || ui.parseCallback(cq.data);
     audit(pressName(pressed));
     let answer = (text) => enqueue(text || '', 'info', {method:'answerCallbackQuery', cb:cq.id, urgent:true});
     let edit = (page) => enqueue(page.text, 'info', {method:'editMessageText', edit:m.message_id, markup:page.markup, html:true, urgent:true});
@@ -69,6 +70,7 @@ function onButton(cq, m) {
     if (index(pressed.kind, 'update_') == 0) { update.onPress(pressed, answer, edit); return; }
     if (index(pressed.kind, 'chan_') == 0) { chan.onPress(pressed, answer, edit, m.message_id); return; }
     if (index(pressed.kind, 'power_') == 0) { power.onPress(pressed, answer, edit); return; }
+    if (index(pressed.kind, 'usb_') == 0) { usb.onPress(pressed, answer, edit); return; }
     let id = pressed.key ? idByKey(pressed.key) : null;
     if (pressed.kind == 'list' || !id) {
         answer(pressed.kind != 'list' ? lang.T('Modem not found — list refreshed', 'Модем не найден, список обновлён') : '');

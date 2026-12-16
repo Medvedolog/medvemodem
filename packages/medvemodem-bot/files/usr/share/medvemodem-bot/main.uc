@@ -173,6 +173,10 @@ function writeSnapshot() {
 }
 uloop.interval(max(1,int(live.cfg.snapshot_minutes || 15)) * 60000, writeSnapshot);
 uloop.interval(REFRESH_SECONDS == 60 ? 5000 : 1000, tick);
+// ucode frees a value when its last reference goes, but a cycle (a task's callback holding the scope that holds the task)
+// only by its mark-and-sweep, which the `ucode` command starts only with -g: never in the bot, whose RSS grew evenly
+// for days (the owner's OPIZ3, 2026-12; the r54 audit). Once a minute
+uloop.interval(60000, () => gc());
 // procd SIGTERM: stop workers before releasing the singleton and ubus object.
 function shutdown() {
     cancelFollower();

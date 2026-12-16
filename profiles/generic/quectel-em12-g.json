@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "quectel-em12-g",
+  "extends": "quectel",
+  "description": "Quectel EM12-G LTE in USB QMI/MBIM modem mode. USB 2c7c:0512 is shared by EM12-G, EM160R-GL and EG18-EA, so this identity also needs the matching ModemManager model. Inherit the Quectel owner and AT policy unchanged. No new dial, lock or reset recipe; reference only, no MedveModem hardware acceptance. Source: another modem manager 4.1.19 (11a9619a), docs/modems/quectel.md, 2c7c0512.",
+  "match": {
+    "bus": "usb",
+    "vid": "2c7c",
+    "pid": "0512",
+    "drivers_any": [
+      "qmi_wwan",
+      "cdc_mbim"
+    ],
+    "mm_model_contains": [
+      "EM12-G",
+      "EM12G"
+    ]
+  },
+  "hints": {
+    "telemetry": {
+      "ca": "QCAINFO readout; legacy LTE QCFG masks are firmware specific, not 5G QNWPREFCFG."
+    }
+  }
+}

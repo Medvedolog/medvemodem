@@ -18,6 +18,54 @@ if [ "$1" = fw-check ]; then
 	exit 3
 fi
 UCI="uci${MEDVEMODEM_UCI_CONFDIR:+ -c $MEDVEMODEM_UCI_CONFDIR}"
+CONF=${MEDVEMODEM_UCI_CONFDIR:-/etc/config}
+# alone_open <pkg> ... alone_close <pkg>: an edit of the committed file alone. `uci commit <pkg>` saves every pending
+# change of the package, another program's too, and libuci reads the changes of /tmp/.uci whatever savedir it is given:
+# podkop-exp 0.8.25+ keeps its dnsmasq redirect there on purpose, never committed, and our commit of dhcp wrote it to the
+# flash (on a full flash a commit may leave /etc/config/dhcp empty: no DNS or DHCP after a reboot); a user's unsaved LuCI
+# changes of network and firewall went along too. The file is edited as a copy under another package name ($ALONE,
+# packages mm_<pkg>), which no pending change names, and put back whole (written beside it, then renamed) only when
+# it changed.
+ALONE_DIR=
+ALONE=
+alone_open() {
+	if [ -z "$ALONE_DIR" ]; then
+		ALONE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/medvemodem-uci.XXXXXX") || return 1
+		mkdir "$ALONE_DIR/conf" "$ALONE_DIR/delta" || return 1
+		trap 'rm -rf "$ALONE_DIR"' EXIT
+		ALONE="uci -c $ALONE_DIR/conf -t $ALONE_DIR/delta"
+	fi
+	[ -f "$CONF/$1" ] || return 1
+	cp "$CONF/$1" "$ALONE_DIR/conf/mm_$1"
+}
+# A symlinked /etc/config/<pkg> (kept on another disk) is written where it points, the link left (the r56 audit).
+alone_close() {
+	local dst="$CONF/$1" tmp
+	$ALONE -q commit "mm_$1" || return 1
+	cmp -s "$dst" "$ALONE_DIR/conf/mm_$1" && return 0
+	if [ -L "$dst" ]; then
+		dst=$(readlink -f "$dst") && [ -f "$dst" ] || return 1
+	fi
+	tmp="${dst%/*}/.${dst##*/}.medvemodem"
+	cp -p "$dst" "$tmp" && cat "$ALONE_DIR/conf/mm_$1" > "$tmp" && mv -f "$tmp" "$dst" && return 0
+	rm -f "$tmp"
+	return 1
+}
+# cget <pkg.section[.option]>: a value as committed, without the pending changes of /tmp/.uci (the r56 audit: a guard that
+# read LuCI's unsaved enable_dial 0 took a frozen modem's dial for switched off and wrote nothing)
+cget() {
+	alone_open "${1%%.*}" 2>/dev/null && $ALONE -q get "mm_$1"
+}
+# qm_set <section.option=value>...: QModem's own options set and saved alone, the same way (a user's unsaved LuCI change
+# of QModem's settings stays unsaved); the file is left as it is when nothing changed.
+qm_set() {
+	alone_open qmodem || return 1
+	while [ $# -gt 0 ]; do
+		$ALONE -q set "mm_qmodem.$1" || return 1
+		shift
+	done
+	alone_close qmodem
+}
 INITD=${MEDVEMODEM_INITD:-/etc/init.d}
 # qmodem-stale <section>... -- <interface>...: QModem modem-device sections of
 # modems the engine no longer hands to QModem (gone, or at another USB path
@@ -31,36 +79,43 @@ INITD=${MEDVEMODEM_INITD:-/etc/init.d}
 # (the owner's FM350, 2026-10-21: «Исправить» turned it on, the next reset turned it off, nobody dialled).
 if [ "$1" = qmodem-stale ]; then
 	shift
+	alone_open qmodem || exit 1
 	while [ $# -gt 0 ] && [ "$1" != -- ]; do
 		case "$1" in
-		+*) $UCI -q set "qmodem.${1#+}.state=enabled" ;;
-		*) $UCI -q set "qmodem.$1.state=disabled" ;;
+		+*) $ALONE -q set "mm_qmodem.${1#+}.state=enabled" ;;
+		*) $ALONE -q set "mm_qmodem.$1.state=disabled" ;;
 		esac
 		shift
 	done
 	[ "$1" = -- ] && shift
-	$UCI -q commit qmodem || exit 1
-	if [ $# -gt 0 ]; then
-		zones=$($UCI -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p')
+	alone_close qmodem || exit 1
+	rc=0
+	if [ $# -gt 0 ] && alone_open network; then
+		dhcp=; fw=
+		alone_open dhcp && dhcp=1
+		alone_open firewall && fw=1
+		zones=
+		[ -n "$fw" ] && zones=$($ALONE -q show mm_firewall | sed -n 's/^mm_firewall\.\([^.=]*\)=zone$/\1/p')
 		for i in "$@"; do
-			[ "$($UCI -q get "network.$i.modem_config")" ] || continue	# QModem's only
+			[ "$($ALONE -q get "mm_network.$i.modem_config")" ] || continue	# QModem's only
 			# down through netifd's object: /sbin/ifdown reloads the whole network on 25.12
 			ubus call "network.interface.$i" down >/dev/null 2>&1
-			$UCI -q delete "network.$i"
-			$UCI -q delete "dhcp.$i"
+			$ALONE -q delete "mm_network.$i"
+			[ -n "$dhcp" ] && $ALONE -q delete "mm_dhcp.$i"
 			for z in $zones; do
-				$UCI -q del_list "firewall.$z.network=$i"
+				$ALONE -q del_list "mm_firewall.$z.network=$i"
 			done
 		done
-		$UCI -q commit network
-		$UCI -q commit dhcp
-		$UCI -q commit firewall
+		alone_close network || rc=1
+		[ -n "$dhcp" ] && { alone_close dhcp || rc=1; }
+		[ -n "$fw" ] && { alone_close firewall || rc=1; }
 		# no network reload (the project's rule; an external audit of r18): the interfaces are down, netifd drops
 		# their removed sections at its next config reload, whoever makes it
 		[ -x "$INITD/firewall" ] && "$INITD/firewall" reload >/dev/null 2>&1
 	fi
 	[ -x "$INITD/qmodem_network" ] && "$INITD/qmodem_network" reload >/dev/null 2>&1
-	exit 0
+	# a file that could not be written leaves the leftover in place: said to the engine (the r56 audit)
+	exit $rc
 fi
 # qmodem-port <section> <node>: the modem's own AT port into QModem's section (it named
 # another modem's port after the sticks were moved, field 2026-10-20; QModem's boot scan,
@@ -72,8 +127,8 @@ if [ "$1" = qmodem-port ]; then
 	case "$2" in ''|*[!A-Za-z0-9_]*) exit 2 ;; esac
 	case "$3" in /dev/tty[A-Za-z]*) ;; *) exit 2 ;; esac
 	case "$3" in *[!A-Za-z0-9/_.-]*|*..*) exit 2 ;; esac
-	[ "$($UCI -q get "qmodem.$2")" = modem-device ] || exit 2
-	$UCI -q set "qmodem.$2.at_port=$3" && $UCI -q commit qmodem || exit 1
+	[ "$(cget "qmodem.$2")" = modem-device ] || exit 2
+	qm_set "$2.at_port=$3" || exit 1
 	[ -x "$INITD/qmodem_network" ] && "$INITD/qmodem_network" reload >/dev/null 2>&1
 	exit 0
 fi
@@ -89,13 +144,12 @@ qm_inherit_metric() {
 	local section="$1" iface="$2" metric current
 	[ -n "$iface" ] || return 0
 	case "$section$iface" in *[!A-Za-z0-9_]*) return 2 ;; esac
-	metric=$($UCI -q get "network.$iface.metric" 2>/dev/null) || return 0
+	metric=$(cget "network.$iface.metric") || return 0
 	case "$metric" in ''|*[!0-9]*) return 0 ;; esac
 	[ "$metric" -le 9999 ] || return 0
-	current=$($UCI -q get "qmodem.$section.metric" 2>/dev/null) || current=
+	current=$(cget "qmodem.$section.metric") || current=
 	[ "$current" = "$metric" ] && return 0
-	$UCI -q set "qmodem.$section.metric=$metric" &&
-		$UCI -q commit qmodem || return 1
+	qm_set "$section.metric=$metric" || return 1
 	logger -t medvemodem "QModem $section inherits metric $metric from $iface"
 }
 # QModem's hang() can wait forever on event.lock, procd_kill or the
@@ -140,11 +194,17 @@ qm_dial_process_exists() {
 qm_instance_exists() {
 	local section="$1" state
 	state=$(ubus -t 3 call service list '{"name":"qmodem_network","verbose":true}' 2>/dev/null) || return 2
-	printf '%s\n' "$state" | jq -e --arg section "modem_$section" '.qmodem_network.instances[$section] != null' >/dev/null 2>&1
+	# an empty answer tells nothing (jq 1.6 takes it for true: the r56 audit)
+	[ -n "$state" ] || return 2
+	if command -v jsonfilter >/dev/null 2>&1; then
+		[ -n "$(printf '%s\n' "$state" | jsonfilter -e "@.qmodem_network.instances['modem_$section']" 2>/dev/null)" ]
+	else
+		printf '%s\n' "$state" | jq -e --arg section "modem_$section" '.qmodem_network.instances[$section] != null' >/dev/null 2>&1
+	fi
 }
 qm_verify_dial() {
 	local section="$1" want="$2" attempt=0 registered=1 procs=1
-	command -v jq >/dev/null 2>&1 || return 127
+	command -v jsonfilter >/dev/null 2>&1 || command -v jq >/dev/null 2>&1 || return 127
 	while [ "$attempt" -lt 3 ]; do
 		qm_instance_exists "$section"; registered=$?
 		[ "$registered" -eq 2 ] && return 2
@@ -171,9 +231,9 @@ qm_verify_dial() {
 if [ "$1" = qmodem-dial ]; then
 	case "$2" in ''|*[!A-Za-z0-9_]*) exit 2 ;; esac
 	case "$3" in ''|0|1) ;; *) exit 2 ;; esac
-	[ "$($UCI -q get "qmodem.$2")" = modem-device ] || exit 2
+	[ "$(cget "qmodem.$2")" = modem-device ] || exit 2
 	# Keep the metric after a later single-modem reconfigure too.
-	alias=$($UCI -q get "qmodem.$2.alias" 2>/dev/null) || alias=
+	alias=$(cget "qmodem.$2.alias") || alias=
 	[ "$alias" = "-" ] && alias=
 	if [ -n "$alias" ]; then
 		qm_inherit_metric "$2" "$alias" || exit 1
@@ -181,9 +241,9 @@ if [ "$1" = qmodem-dial ]; then
 	if [ -n "$3" ]; then
 		# A no-op UCI commit causes QModem's *global* config.change reload.
 		# Avoid disturbing other modems when the dial flag is unchanged.
-		current=$($UCI -q get "qmodem.$2.enable_dial" 2>/dev/null) || current=
+		current=$(cget "qmodem.$2.enable_dial") || current=
 		if [ "$current" != "$3" ]; then
-			$UCI -q set "qmodem.$2.enable_dial=$3" && $UCI -q commit qmodem || exit 1
+			qm_set "$2.enable_dial=$3" || exit 1
 		fi
 		[ "$3" = 0 ] && ! qm_reconfigure && ubus call service delete "{\"name\":\"qmodem_network\",\"instance\":\"modem_$2\"}" >/dev/null 2>&1
 	fi
@@ -206,14 +266,16 @@ if [ "$1" = qmodem-alias ]; then
 	# metric into its own section; otherwise it can briefly seize the
 	# default route despite being a lower-priority backup.
 	qm_inherit_metric "$2" "$3" || exit 1
-	$UCI -q set "qmodem.$2.alias=$3" && $UCI -q commit qmodem || exit 1
+	qm_set "$2.alias=$3" || exit 1
 	qm_reconfigure || ubus call service delete "{\"name\":\"qmodem_network\",\"instance\":\"modem_$2\"}" >/dev/null 2>&1
 	qm_apply "$2"
 	exit $?
 fi
 # A committed transaction that changed the network package: netifd learns a new, changed or removed interface section
 # only from a config reload (/sbin/ifup makes the same one on 25.12). The one place the engine reloads it, and only when
-# its own interface's section was written (QModem 3.3.0 does the same); recovery, failover and «Сделать основным» never.
+# its own interface's section was written (QModem 3.3.0 does the same): the operator's apply, a release, and the automatic
+# repair of a broken section of ours (iface_rebuild) or the removal of a gone modem's one. Recovery steps, failover and
+# «Сделать основным» never reload it (the r53 audit: «never» was said of recovery as a whole).
 rc=0
 for pkg in "$@"; do
 	case "$pkg" in

@@ -54,6 +54,8 @@ bool mm_recovery_reason_valid(const char *reason);
  * else why not.
  */
 const char *mm_recovery_support(json_object *profile, const char *owner, int level, bool automatic);
+/* the profile's word against an operator's level it no longer refuses, or NULL */
+const char *mm_recovery_against(json_object *profile, const char *owner, int level);
 
 /* [{level, name, supported, why?}] for all levels. New array. */
 json_object *mm_recovery_levels(json_object *profile, const char *owner, bool automatic);

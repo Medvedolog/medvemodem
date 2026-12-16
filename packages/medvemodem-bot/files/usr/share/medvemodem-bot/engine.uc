@@ -111,6 +111,7 @@ function refreshDevices() {
     state.engine = 'ok'; state.engineError = null; state.busErrorLogged = null;
     let ids = [], projected = {}, rawMap = {}, rank = {};
     let priorEvents = state.lastEventMarkers || {};
+    let blips = [];
     let nextEvents = {};
     for (let d in (response.devices || [])) {
         if (length(ids) >= 32) break;
@@ -137,12 +138,36 @@ function refreshDevices() {
         // and was then told as a backup or not at all (the owner, 2026-11-16: «бот вообще молчал о происходящем»)
         if (d.uplink?.role == 'carrying') state.carried[id] = time();
         // Retain ONLY state machine attributes in memory; no MM object/ICCID.
+        // the engine's USB counters and its watch's state: a drop shorter than a poll and a recovery that ran out of steps
+        // (a field report, 2026-12-12: a hub's 1 s drops and 16 h without a connection, both unsaid)
+        let st = d.stability || {}, hs = d.health?.state;
         rawMap[id] = {present:safe.present, session:safe.session.state,
-                      reach:safe.uplink.reach, quota:safe.quota.state};
+                      reach:safe.uplink.reach, quota:safe.quota.state,
+                      drops:(type(st.physical_disconnects) == 'int' ? st.physical_disconnects : 0) +
+                            (type(st.usb_reenumerations) == 'int' ? st.usb_reenumerations : 0),
+                      gen:type(d.generation) == 'int' ? d.generation : null,
+                      health:type(hs) == 'string' && match(hs, /^[a-z]{1,16}$/) ? hs : null};
         let before = state.previous[id];
         if (before) {
             for (let field, kind in {present:'present',session:'session',reach:'reach',quota:'quota'})
                 if (before[field] != rawMap[id][field]) report(kind,id,before[field],rawMap[id][field]);
+            // gone and back between two polls: the present episode never saw it
+            // by the attach number first: the drop counters are a sliding window, an old drop leaving it as a new one
+            // comes keeps the sum (the r52 audit)
+            if (before.present && rawMap[id].present &&
+                (type(before.gen) == 'int' && type(rawMap[id].gen) == 'int' ? rawMap[id].gen > before.gen :
+                 type(before.drops) == 'int' && rawMap[id].drops > before.drops))
+                push(blips, id);
+            // a recovery that ran out of steps is said once, and its end once the modem is fine again, through
+            // «watching» too (the r52 audit: stalled → watching → ok said nothing)
+            if (!state.stalledOpen) state.stalledOpen = {};
+            if (rawMap[id].health == 'stalled' && before.health != 'stalled') {
+                state.stalledOpen[id] = true;
+                report('stalled', id, before.health, 'stalled');
+            } else if (rawMap[id].health == 'ok' && state.stalledOpen[id]) {
+                delete state.stalledOpen[id];
+                report('stalled', id, before.health, 'ok');
+            }
             // a modem gone from USB is a failure of the day too («За сутки»), whatever the notices say
             if (before.present && !rawMap[id].present && state.baseline) dayNote('usb', 'gone');
         }
@@ -184,17 +209,17 @@ function refreshDevices() {
     }
     state.deviceIds = ids;
     state.deviceSafe = projected;
+    // several modems at once (a hub, its power): one message
+    if (length(blips)) report('usbblip', null, null, blips);
     state.devicesReadAt = time();
     state.previous = rawMap;
     state.lastEventMarkers = nextEvents;
-    // Avoid unbounded growth across repeated USB re-enumerations.
-    for (let id in keys(state.last.events))
-        if (!projected[id]) delete state.last.events[id];
-    // and the first-read marks of modems gone (audit 13.5)
-    for (let id in keys(state.historyReady))
-        if (!projected[id]) delete state.historyReady[id];
-    for (let id in keys(state.carried))
-        if (!projected[id]) delete state.carried[id];
+    // Avoid unbounded growth across repeated USB re-enumerations: every map keyed by modem drops the modems gone (the
+    // first-read marks, audit 13.5; the reads due and their floors, the r54 audit: a modem gone before its journal was
+    // read kept its slot of the 64, and after 64 such no new modem's journal was read)
+    for (let m in [state.last.events, state.historyReady, state.carried, state.stalledOpen, state.pendingIds, state.eventFloors])
+        for (let id in keys(m || {}))
+            if (!projected[id]) delete m[id];
     state.baseline = true;
 }
 function refreshUplink() {
@@ -309,7 +334,12 @@ function refreshEvents() {
             }
             state.historyReady[id] = true;
             if (state.eventFloors) delete state.eventFloors[id];
-        } catch (e) { engineFailure(e, 'events'); break; }
+        } catch (e) {
+            // read again on a later tick: dropped, its events waited for the next change of its marker (the r54 audit)
+            state.pendingIds[id] = true;
+            engineFailure(e, 'events');
+            break;
+        }
     }
     // Compact bounded dedupe window; flash snapshot stores only opaque keys.
     for (let keyName, at in state.seen)

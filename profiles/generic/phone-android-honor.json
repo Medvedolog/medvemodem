@@ -13,7 +13,7 @@
     ]
   },
   "hints": {
-    "title": "Телефон Android (режим модема)",
+    "title": "Android phone (USB tethering)",
     "router_mode": "only"
   }
 }

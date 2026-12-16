@@ -24,6 +24,7 @@ struct mm_facts {
 	json_object *modeswitch;	/* usb-mode.json devices[vid:pid], or NULL */
 	bool modeswitch_rules;		/* usb-mode.json was read (usb-modeswitch is installed) */
 	bool mm_held;			/* ModemManager holds a modem on this device */
+	bool forced;			/* the admin marked the device a modem (force_modem) */
 };
 
 bool mm_array_nonempty(json_object *arr);

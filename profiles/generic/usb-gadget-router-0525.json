@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "usb-gadget-router-0525",
+  "extends": "usb-gadget-router",
+  "description": "The same router over USB by the vendor ID of the classic g_ether gadget (0525, Netchip): see usb-gadget-router",
+  "match": {
+    "bus": "usb",
+    "vid": "0525",
+    "drivers_any": [
+      "cdc_ncm",
+      "cdc_ether",
+      "rndis_host"
+    ]
+  },
+  "hints": {
+    "title": "Router over USB (OpenWrt stick)",
+    "router_mode": "only"
+  }
+}

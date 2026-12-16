@@ -35,7 +35,7 @@
 static const char *esim_backend = MM_ESIM_BACKEND;
 static int esim_timeout_ms = MM_ESIM_ACTION_MS;	/* -G, for tests */
 static struct esim_job {
-	bool active, deferred, status_mode, killed;
+	bool active, deferred, status_mode, killed, term_sent;
 	char device_id[160], action[16], lease_id[24];
 	char iccid[24];		/* enable: the profile to switch to; never logged, never in a reply */
 	long long generation, started;
@@ -184,15 +184,71 @@ static void esim_readable(struct uloop_fd *u, unsigned int events)
 		esim_close_out(j);
 }
 
+#define ESIM_TERM_GRACE_MS 5000
+
 static void esim_kill_fired(struct uloop_timeout *t)
 {
 	struct esim_job *j = container_of(t, struct esim_job, kill);
 
-	/* only this job's process group: never another modem's lpac */
+	/* only this job's process group: never another modem's lpac. SIGTERM first: the AT bridge outlives lpac and closes
+	 * the logical channel it left open (AT+CCHC), which a SIGKILL of the whole group left taken on the card; whatever
+	 * still runs after the grace is killed */
 	if (j->proc.pid > 0) {
 		j->killed = true;
+		if (!j->term_sent) {
+			j->term_sent = true;
+			kill(-j->proc.pid, SIGTERM);
+			uloop_timeout_set(&j->kill, ESIM_TERM_GRACE_MS);
+			return;
+		}
 		kill(-j->proc.pid, SIGKILL);
 	}
+}
+
+/*
+ * The slot the modem has active: the vendor's AT reading, else ModemManager's primary slot; kept per modem and attachment,
+ * since ModemManager lists no modem it let go of for the eSIM (the takeover) and its slot is gone with it. 0: not known.
+ */
+static json_object *esim_slots;	/* device_id -> {generation, slot, until?} */
+#define ESIM_SLOT_SWITCHED_MS 60000
+
+/* a slot ModemManager was just told to use: its own reading lags while it probes the modem again (the r57 audit), and an
+ * eSIM read then went to the slot before */
+void esim_slot_switched(const char *id, long long generation, int slot)
+{
+	json_object *v = json_object_new_object();
+
+	if (!esim_slots)
+		esim_slots = json_object_new_object();
+	json_object_object_add(v, "generation", json_object_new_int64(generation));
+	json_object_object_add(v, "slot", json_object_new_int(slot));
+	json_object_object_add(v, "until", json_object_new_int64(now_mono_ms() + ESIM_SLOT_SWITCHED_MS));
+	json_object_object_add(esim_slots, id, v);
+}
+
+static int esim_active_slot(const char *id, long long gen, json_object *srv)
+{
+	json_object *k = esim_slots ? json_object_object_get(esim_slots, id) : NULL;
+	int act = simslot_active(id, gen);
+
+	if (act <= 0 && k && json_object_get_int64(json_object_object_get(k, "generation")) == gen &&
+	    json_object_get_int64(json_object_object_get(k, "until")) > now_mono_ms())
+		return json_object_get_int(json_object_object_get(k, "slot"));
+	if (act <= 0)
+		act = json_object_get_int(json_object_object_get(json_object_object_get(srv, "modemmanager"), "primary_sim_slot"));
+	if (act > 0) {
+		json_object *v = json_object_new_object();
+
+		if (!esim_slots)
+			esim_slots = json_object_new_object();
+		json_object_object_add(v, "generation", json_object_new_int64(gen));
+		json_object_object_add(v, "slot", json_object_new_int(act));
+		json_object_object_add(esim_slots, id, v);
+		return act;
+	}
+	if (k && json_object_get_int64(json_object_object_get(k, "generation")) == gen)
+		return json_object_get_int(json_object_object_get(k, "slot"));
+	return 0;
 }
 
 static void esim_exited(struct uloop_process *p, int ret);
@@ -271,6 +327,7 @@ static bool esim_spawn(struct esim_job *j, const char *action, int timeout_ms)
 	if (j->buf)
 		j->buf[0] = '\0';	/* a step that prints nothing must not read the previous step's answer */
 	j->killed = false;
+	j->term_sent = false;
 	j->out.fd = fds[0];
 	j->out.cb = esim_readable;
 	uloop_fd_add(&j->out, ULOOP_READ);
@@ -388,6 +445,54 @@ static bool esim_restart_after_switch(const char *vidpid)
 }
 
 /* the answer to the operation from a normalized result r (taken) */
+/*
+ * After a profile switch (the owner, 2026-12-15: «переключение профиля не должно подвешивать определение типа сим
+ * вставленного и оператора, как минимум надо инициировать перерегистрацию»): a modem ModemManager let go of for the
+ * eSIM is given back at once, and ModemManager probes it anew with the new profile; one it holds is asked to register
+ * again a few seconds later, once the chip has refreshed. A paused modem is left as it is.
+ */
+static json_object *esim_until;	/* device_id -> monotonic ms its hold ends */
+static json_object *esim_rereg;	/* device_id -> true: to register again */
+static struct uloop_timeout esim_rereg_timer, esim_hold_timer;
+#ifndef ESIM_REREG_MS
+#define ESIM_REREG_MS 5000
+#endif
+
+static void esim_rereg_fired(struct uloop_timeout *t)
+{
+	(void)t;
+	if (!esim_rereg)
+		return;
+	json_object_object_foreach(esim_rereg, id, v) {
+		(void)v;
+		sim_reregister_auto(id);
+	}
+	json_object_put(esim_rereg);
+	esim_rereg = NULL;
+}
+
+static void esim_after_switch(const char *id)
+{
+	if (frozen(id))
+		return;
+	if (esim_until && json_object_object_get(esim_until, id)) {
+		json_object_object_add(esim_until, id, json_object_new_int64(now_mono_ms()));	/* given back at the next look */
+		uloop_timeout_set(&esim_hold_timer, 1000);
+		return;
+	}
+	if (!esim_rereg)
+		esim_rereg = json_object_new_object();
+	json_object_object_add(esim_rereg, id, json_object_new_boolean(1));
+	esim_rereg_timer.cb = esim_rereg_fired;
+	uloop_timeout_set(&esim_rereg_timer, ESIM_REREG_MS);
+}
+
+/* ModemManager let go of the modem for its eSIM: the card says so, not «no connection» (the owner, 2026-12-15) */
+bool esim_hold_on(const char *id)
+{
+	return id && esim_until && json_object_object_get(esim_until, id);
+}
+
 static void esim_conclude(struct esim_job *j, json_object *r)
 {
 	json_object *o;
@@ -415,9 +520,13 @@ static void esim_conclude(struct esim_job *j, json_object *r)
 
 			json_object_object_add(o, "restart_advised",
 					       json_object_new_boolean(esim_restart_after_switch(jstr(rec, "vidpid"))));
-			daemon_sim_reread(j->device_id);
+			/* a paused modem is read by no one after the switch either (the r57 audit): no reread, no watch */
+			if (!frozen(j->device_id))
+				daemon_sim_reread(j->device_id);
+			esim_after_switch(j->device_id);
 			mm_history_add(&history, j->device_id, (long long)time(NULL), now_mono_ms(), "esim-switch", NULL);
-			simwatch_begin(j->device_id, "esim", NULL, NULL);	/* r33: how the modem comes back on it */
+			if (!frozen(j->device_id))
+				simwatch_begin(j->device_id, "esim", NULL, NULL);	/* r33: how the modem comes back on it */
 		}
 	}
 	json_object_put(r);
@@ -593,9 +702,20 @@ static void esim_exited(struct uloop_process *p, int ret)
 			char detail[160];
 			const char *why;
 
-			if (esim_held(j->device_id)) {
+			if (esim_held(j->device_id) && !frozen(j->device_id)) {
 				json_object_object_add(srv, "esim_hold", json_object_new_boolean(1));
 				esim_take(j->device_id);	/* each use keeps the hold */
+			}
+			/*
+			 * r57: the chip is asked in the slot the modem has active, not always slot 1 (the owner's T77 with its
+			 * eUICC in slot 2, 2026-12-15; a field-tested way: the active slot's number for the QMI/MBIM UIM slot).
+			 * The vendor's AT reading first, then ModemManager's primary slot; a slot the operator set wins.
+			 */
+			{
+				int act = esim_active_slot(j->device_id, j->generation, srv);
+
+				if (act > 0)
+					json_object_object_add(srv, "active_sim_slot", json_object_new_int(act));
 			}
 			j->target = mm_esim_target(srv, j->probe, settings);
 			json_object_put(srv);
@@ -657,13 +777,50 @@ const struct blobmsg_policy esim_policy[__ES_MAX] = {
 #ifndef ESIM_HOLD_MS
 #define ESIM_HOLD_MS 90000
 #endif
-static json_object *esim_until;	/* device_id -> monotonic ms its hold ends */
-static struct uloop_timeout esim_hold_timer;
+static json_object *esim_back;	/* device_id -> monotonic ms it was given back: ModemManager has not listed it again yet */
+#ifndef ESIM_BACK_MS
+#define ESIM_BACK_MS 180000	/* how long ModemManager may take to probe the modem it was given back */
+#endif
 
 static void esim_hold_fired(struct uloop_timeout *t)
 {
 	long long now = now_mono_ms();
 	bool left = false;
+
+	/* given back is not had back: ModemManager probes the modem again first, or never takes it (the r54 audit: «has the
+	 * modem again» was said as the hold ended) */
+	if (esim_back) {
+		json_object *done = json_object_new_array();
+
+		json_object_object_foreach(esim_back, bid, bv) {
+			const char *what = NULL;
+
+			/* frozen since: nobody waits for ModemManager on it, nothing said (the r55 audit) */
+			if (frozen(bid)) {
+				json_object_array_add(done, json_object_new_string(bid));
+				continue;
+			}
+			/* listed by a reading of ModemManager taken after the release, not one left from before it */
+			if (mm_devices && mm_devices_at > json_object_get_int64(bv) && json_object_object_get(mm_devices, bid))
+				what = "ModemManager has the modem again";
+			else if (now - json_object_get_int64(bv) >= ESIM_BACK_MS)
+				what = "ModemManager did not take the modem back";
+			if (!what) {
+				left = true;
+				continue;
+			}
+			mm_history_add(&history, bid, (long long)time(NULL), now, "esim-takeover", what);
+			history_dirty = true;
+			if (strstr(what, "did not"))
+				ULOG_WARN("esim %s: %s in %d s\n", bid, what, ESIM_BACK_MS / 1000);
+			else
+				ULOG_INFO("esim %s: %s\n", bid, what);
+			json_object_array_add(done, json_object_new_string(bid));
+		}
+		for (size_t i = 0; i < json_object_array_length(done); i++)
+			json_object_object_del(esim_back, json_object_get_string(json_object_array_get_idx(done, i)));
+		json_object_put(done);
+	}
 
 	if (esim_until) {
 		json_object_object_foreach(esim_until, id, v) {
@@ -680,9 +837,15 @@ static void esim_hold_fired(struct uloop_timeout *t)
 				continue;
 			}
 			esim_hold(id, false);
-			mm_history_add(&history, id, (long long)time(NULL), now, "esim-takeover", "ModemManager has the modem again");
+			mm_history_add(&history, id, (long long)time(NULL), now, "esim-takeover", "the modem given back to ModemManager");
 			history_dirty = true;
-			ULOG_INFO("esim %s: ModemManager has the modem again\n", id);
+			ULOG_INFO("esim %s: the modem given back to ModemManager\n", id);
+			if (!frozen(id)) {
+				if (!esim_back)
+					esim_back = json_object_new_object();
+				json_object_object_add(esim_back, id, json_object_new_int64(now));
+				left = true;
+			}
 			json_object_object_del(esim_until, id);
 		}
 	}
@@ -695,6 +858,10 @@ static bool esim_take(const char *id)
 {
 	if (!esim_until)
 		esim_until = json_object_new_object();
+	/* held again: the wait for ModemManager after the last hold is over (the r55 audit: it went on and said «did not
+	 * take the modem back» in the middle of the new hold) */
+	if (esim_back)
+		json_object_object_del(esim_back, id);
 	if (!json_object_object_get(esim_until, id)) {
 		esim_hold(id, true);
 		mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "esim-takeover", "ModemManager let go of the modem for its eSIM");
@@ -703,7 +870,10 @@ static bool esim_take(const char *id)
 	}
 	json_object_object_add(esim_until, id, json_object_new_int64(now_mono_ms() + ESIM_HOLD_MS));
 	esim_hold_timer.cb = esim_hold_fired;
-	uloop_timeout_set(&esim_hold_timer, 5000);
+	/* one timer for every modem: a hold of another modem must not put off one given back sooner after its switch (the
+	 * r57 audit: up to 4 s later) */
+	if (!esim_hold_timer.pending || uloop_timeout_remaining64(&esim_hold_timer) > 5000)
+		uloop_timeout_set(&esim_hold_timer, 5000);
 	return mm_kept_off(id);
 }
 
@@ -728,6 +898,7 @@ static int esim_begin(struct ubus_context *ctx, struct ubus_request_data *req, s
 	json_object *rec, *o;
 	struct esim_job *j = NULL;
 	const char *action, *id;
+	bool paused;
 	int i, rc;
 
 	blobmsg_parse(esim_policy, __ES_MAX, tb, blob_data(msg), blob_len(msg));
@@ -753,13 +924,13 @@ static int esim_begin(struct ubus_context *ctx, struct ubus_request_data *req, s
 		json_object_object_add(o, "detail", json_object_new_string("enable needs the ICCID of a profile on the chip"));
 		goto reply;
 	}
-	/* «Заморозить»: nobody touches the modem, so no probe, chip or profile read either (logical channels on its AT
-	 * port, APDUs over its control port: an external audit of r18); lpac's own version touches no device */
-	if (strcmp(action, "version") && frozen(id)) {
-		json_object_object_add(o, "error", json_object_new_string("frozen"));
-		json_object_object_add(o, "detail", json_object_new_string("the modem is frozen by the operator"));
-		goto reply;
-	}
+	/*
+	 * «Приостановить управление»: no service of the engine touches the modem (an external audit of r18 refused the eSIM
+	 * reads too). The owner, 2026-12-15: «когда вручную модем приостановлен надо как раз без проблем читать есим, для
+	 * того и остановил»: a read or a switch the operator asks on the page is his own work by hand; ModemManager has let
+	 * go of a paused modem already, so it is never taken over (nor given back) for it.
+	 */
+	paused = frozen(id);
 	if (esim_reserved(id)) {
 		json_object_object_add(o, "error", json_object_new_string("operation_busy"));
 		goto reply;
@@ -778,7 +949,14 @@ static int esim_begin(struct ubus_context *ctx, struct ubus_request_data *req, s
 		json_object_object_add(o, "detail", json_object_new_string("too many eSIM operations are running"));
 		goto reply;
 	}
-	if (tb[ES_TAKEOVER] && blobmsg_get_bool(tb[ES_TAKEOVER]) && !esim_take(id)) {
+	/* the slot known while ModemManager still lists the modem, for the read after it let go */
+	{
+		json_object *srv = served(rec);
+
+		esim_active_slot(id, json_object_get_int64(json_object_object_get(rec, "generation")), srv);
+		json_object_put(srv);
+	}
+	if (!paused && tb[ES_TAKEOVER] && blobmsg_get_bool(tb[ES_TAKEOVER]) && !esim_take(id)) {
 		json_object_object_add(o, "error", json_object_new_string("taking_over"));
 		json_object_object_add(o, "detail", json_object_new_string("ModemManager is letting go of the modem; ask again in a few seconds"));
 		goto reply;
@@ -846,6 +1024,13 @@ void esim_mgr_stop(void)
 	uloop_timeout_cancel(&esim_hold_timer);
 	json_object_put(esim_until);	/* the inhibitions end with the engine */
 	esim_until = NULL;
+	json_object_put(esim_back);
+	esim_back = NULL;
+	json_object_put(esim_slots);
+	esim_slots = NULL;
+	uloop_timeout_cancel(&esim_rereg_timer);
+	json_object_put(esim_rereg);
+	esim_rereg = NULL;
 	for (int k = 0; k < MM_ESIM_JOBS; k++)
 		if (esim_jobs[k].active) {
 			if (esim_jobs[k].proc.pid > 0)

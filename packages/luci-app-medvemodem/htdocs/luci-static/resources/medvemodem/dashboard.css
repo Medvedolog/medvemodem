@@ -925,6 +925,9 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-table-acts { gap: 6px; flex-wrap: nowrap; justify-content: flex-end; }
 .mm-table-acts .mm-btn { white-space: nowrap; }
 .mm-fleet-table .mm-table td:last-child { width: 1%; }
+/* ... the actions column's, not the details' values: it squeezed them far from their names (the owner's OPIZ3,
+ * 2026-12-14: «разрыв между названиями и значениями съехал») */
+.mm-fleet-table .mm-table .mm-kvtable td:last-child { width: auto; }
 .mm-prob-more { font: inherit; font-weight: 700; color: var(--primary-color-medium, #0969da); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .mm-fleet-table .mm-pill { white-space: nowrap; }
 
@@ -957,6 +960,8 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-fleet-table .mm-table-speed { color: var(--text-color-medium, #6b7280); }
 .mm-table-lines { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
 .mm-table-lines:empty { display: none; }
+/* a tag (MedveModem's «MV», the operator's limit) keeps its own width in the column, not the row's (the same report) */
+.mm-table-lines > .mm-owner-tag { align-self: flex-start; }
 .mm-light-net { font-weight: 500; }
 /* «Белые списки» (r185): the state words wrap on a phone; the service × channel table scrolls inside its card */
 .mm-wl-now { width: 100%; }
@@ -974,16 +979,17 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-row-toggle { flex: none; }
 .mm-table-op, .mm-table-sig { display: inline-flex; vertical-align: middle; }
 /* a phone (mobile audit r117): the operator wraps by words instead of running past the edge; the checkbox, the number
- * and the modem's name share the row's first line */
+ * and the modem's name share the row's first line. The outer rows alone: the opened row's details are a table of their
+ * own, and their values took the number's dot (the r54 audit) */
 @container (max-width: 560px) {
   .mm-fleet-table .mm-table-op { flex-wrap: wrap; white-space: normal; max-width: 100%; min-width: 0; }
-  .mm-fleet-table .mm-cards tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr); column-gap: 8px; align-items: baseline; }
-  .mm-fleet-table .mm-cards tr > td { grid-column: 1 / -1; }
-  .mm-fleet-table .mm-cards tr > td:nth-child(-n+3) { grid-column: auto; }
-  .mm-fleet-table .mm-cards tr > td:nth-child(2)::before, .mm-fleet-table .mm-cards tr > td:nth-child(3)::before { content: none; }
-  .mm-fleet-table .mm-cards tr > td:nth-child(2)::after { content: "."; }
-  .mm-fleet-table .mm-cards tr > td:nth-child(3) { font-weight: 700; }
-  .mm-fleet-table .mm-cards tr.mm-table-more { display: block; }
+  .mm-fleet-table .mm-cards > tbody > tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr); column-gap: 8px; align-items: baseline; }
+  .mm-fleet-table .mm-cards > tbody > tr > td { grid-column: 1 / -1; }
+  .mm-fleet-table .mm-cards > tbody > tr > td:nth-child(-n+3) { grid-column: auto; }
+  .mm-fleet-table .mm-cards > tbody > tr > td:nth-child(2)::before, .mm-fleet-table .mm-cards > tbody > tr > td:nth-child(3)::before { content: none; }
+  .mm-fleet-table .mm-cards > tbody > tr > td:nth-child(2)::after { content: "."; }
+  .mm-fleet-table .mm-cards > tbody > tr > td:nth-child(3) { font-weight: 700; }
+  .mm-fleet-table .mm-cards > tbody > tr.mm-table-more { display: block; }
 }
 /* touch targets (mobile audit r117): the rename pencil, «← Все модемы», «Скрыть идентификаторы», the short «AT» tab */
 @media (pointer: coarse) {
@@ -1228,3 +1234,9 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-owner-box .mm-owner-now { margin: 0; font-weight: 600; }
 .mm-owner-box .mm-owner-rec { margin: 0; color: var(--text-color-high, #424a53); }
 .mm-owner-box .mm-backend-hint { margin: 0; }
+
+/* «Приложение на телефоне»: the code black on white under any theme, the password in a readable box */
+.mm-root .mm-app-show { margin-top: .75rem; }
+.mm-root .mm-app-qr { display: inline-block; padding: 8px; background: #fff; border-radius: 6px; line-height: 0; }
+.mm-root .mm-app-qr .mm-qr { display: block; max-width: 100%; height: auto; }
+.mm-root .mm-app-pw { font-size: 1.1em; letter-spacing: .05em; user-select: all; }

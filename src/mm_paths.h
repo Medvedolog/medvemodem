@@ -39,8 +39,14 @@
 #ifndef PROC_MOUNTS
 #define PROC_MOUNTS "/proc/mounts"
 #endif
+#ifndef PROC_SWAPS
+#define PROC_SWAPS "/proc/swaps"
+#endif
 #ifndef SYS_BLOCK
 #define SYS_BLOCK "/sys/block"
+#endif
+#ifndef SYS_DEV_BLOCK
+#define SYS_DEV_BLOCK "/sys/dev/block"
 #endif
 #ifndef USB_MODE_JSON
 #define USB_MODE_JSON "/etc/usb-mode.json"

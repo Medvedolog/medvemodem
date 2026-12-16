@@ -2,8 +2,232 @@
 
 Newest changes first. For acceptance checks specific to a build, see its release description in [GitHub Releases](https://github.com/Medvedolog/medvemodem/releases). This English history follows the [Russian changelog](CHANGELOG.md); earlier pre-release and source-only notes below are retained as historical snapshots.
 
+## 0.16.0-alpha1-r60 — 2026-12-16
+Bench build: to come
+
+- **Quectel RM520N/RM500Q, EM12-G, EM160R: LTE cell lock** (`AT+QNWLOCK="common/4g"`) when the MedveModem service drives
+  the modem: read, written on its own without mode or band edits, rolled back from its snapshot. EM12-G and EM160R lock
+  cells only; their modes and bands are read-only.
+- **The T99W373 no longer offers a 5G cell lock** the service would write in the wrong form; the LTE lock stays.
+- **An address changed quietly by the network no longer leaves a dead connection.** Once a minute the service compares
+  the modem's address (`AT+CGPADDR`) with the interface's on modems it dials over AT (FM350 and others); a mismatch or an
+  empty context twice in a row brings the connection up again at once, not minutes later through recovery.
+- **A stopped eSIM operation leaves no channel taken on the card:** a stuck lpac gets SIGTERM first, so the bridge
+  closes the channel.
+- Journal: the 5G mode change and «all bands» in words.
+
+## 0.16.0-alpha1-r59 — 2026-12-16
+Bench build: `bench-v0.16.0_alpha1-r59-d9612f7`
+
+- **FM350: 5G taken off no longer brings a reconnect at every attachment.** The 5G bands left in the kept settings after
+  «4G only» were taken for lost, written again and the modem reconnected. Only the bands of the technologies on are kept.
+- **FM350: «all bands» of the technologies on are written as the modem's factory set,** not as a long list, so the modem
+  builds its carrier aggregation itself again.
+- **The FM350 forgets its mode and bands at its own restart: the service writes them before the dial,** not after the
+  connection with one more reconnect.
+- **FM350: the 5G mode on the modem page — SA and NSA, SA only or NSA only.** The change goes through flight mode (about
+  10 seconds offline); the service reads it back and restores the previous mode when the modem refused it or the network
+  did not come.
+- **FM350: stray temperature jumps** (one reading tens of degrees higher) no longer reach the chart and the warnings: a
+  sharp jump is taken only when three readings in a row agree.
+- The journal names a 5G mode change in words, not «5g nsa».
+
+## 0.16.0-alpha1-r58 — 2026-12-16
+Bench build: `bench-v0.16.0_alpha1-r58-b9ee22d`
+
+- **Access for a phone app.** «Settings → Notifications» has a «Phone app» card: «Create a login» makes a separate login
+  for the app and shows a QR code with the router's address and the password. The app sees the modems, can connect them,
+  send SMS, run a speed test and the fast read, but has no shell, no files and no other router settings; AT commands only
+  with a separate box ticked. «Remove the login» ends a connected app at once. Nothing is typed on the router by hand and
+  rpcd is not restarted. The guide for app authors is `docs/APP-INTEGRATION.md`.
+- **An eSIM read right after a SIM slot switch uses the new slot:** ModemManager reports the switch late, and for that
+  minute the service went to the old slot.
+- **With eSIM work on two modems in a row, the first goes back to ModemManager on time,** not 4 seconds late.
+- **A band change begun before a router reboot no longer hides the «band does not match» warning** by a wrongly counted
+  age.
+- **A modem the service connects itself comes back at once after a USB hub drop even when it does not answer AT at first:**
+  the background metrics and SIM reads, one after another, held its port for the whole minute the reconnect waited, and
+  only the watch brought it up two minutes later. The reads now wait for the reconnect.
+- **A mode or band change does not start on a full flash:** the way back is saved before the first command to the modem,
+  and when it cannot be, the change is refused instead of made with no way back after a crash.
+- The first public candidate since r50: it carries r51–r57 too (sections below).
+
+## 0.16.0-alpha1-r57 — 2026-12-15
+Bench build: `bench-v0.16.0_alpha1-r57-5342ca6`
+
+- **A modem the service connects itself (an FM350 and others without ModemManager) comes back at once after a USB hub
+  drop,** not after two and a half minutes: once its network device is there again, the service reconnects the session.
+- **Taking 5G (or 3G, 4G) off on the modem page works again.** The band chips are not tied to the technology boxes:
+  with 5G off the page still sent the NR bands, and the FM350 got «3G+LTE» with NR band codes and stayed in 5G; with
+  the NR chips off too the change was refused («keep at least one band of each kind»: FM350, Quectel, Foxconn,
+  QModem). The bands of a technology taken off are no longer written nor required.
+- **A fast read for aiming antennas.** «Fast read» on «Network and signal»: for 10 minutes the antennas, the carrier
+  aggregation and RSRP/SINR refresh every 3 s instead of 30, so the right direction and a chain that fell off show. A
+  speed test (on the card and on the modem page) turns it on by itself. Only that modem is read faster; a frozen one, one
+  under recovery or held by an eSIM operation is left alone.
+- **A 4G stick running OpenWrt (MSM8916: HMUF02, UFI003 and the like) connects:** it shows on USB as «Linux USB Gadget»
+  over NCM and the service made no interface for it («no session»). It is a router over USB now: a DHCP interface on
+  its network device, as a HiLink gets. Android phones tethering over NCM come up the same way.
+- **The FM350 no longer rolls back «LTE+5G» as «the modem answered OK but kept its settings».** The modem drops the 3G
+  bands with 3G off, while the service expected them back after the write and restored the old settings: choosing the
+  technologies and bands on an FM350 did not work whenever 3G bands were in the list.
+- **A modem card with a SIM quota shows today's traffic again:** «Today …» stands beside «… of … left»; with a quota it
+  used to be under «More» only.
+- **The eSIM of a paused modem is read.** Pausing the management to read or switch the eSIM in peace is the usual way,
+  and the page answered «eSIM not read: the modem is frozen». ModemManager has let go of such a modem already: it is not
+  taken over or given back for the read.
+- **One eSIM card instead of two.** «eSIM check» and the eSIM card on the SIM tab are one: its button is «Check for an
+  eSIM» until a chip is found, «Read the eSIM» after. No separate «take the modem from ModemManager and read» button: when
+  ModemManager has to let go for the read, the same press asks.
+- **An eSIM read no longer puts «a modem port is held by another program: esim-apdu» and «released» in the modem's
+  journal:** esim-apdu is MedveModem's own helper.
+- **Right after a band change the modem page no longer warns «The band B3? does not match the modem's settings».** The
+  modem stays on its cell until it reselects, and ModemManager's cells come up to 30 s late: the warning waits 3 minutes
+  after a change.
+- **The eSIM is read in the active SIM slot, not always the first.** On a modem with two slots (a T77 with its eUICC in
+  slot 2) the service asked the chip in slot 1 and said «no chip» even with slot 2 active. Now the slot the modem names
+  active (over AT or by ModemManager) is used; a slot set by hand in the eSIM settings still wins.
+- **While ModemManager has let go of the modem for its eSIM, the card says «eSIM work in progress», not «no connection».**
+  After a profile switch the modem goes back to ModemManager at once, not after a minute and a half, and is registered
+  again: the SIM type and the operator could stay stale after a switch until the modem was reset.
+
+## 0.16.0-alpha1-r56 — 2026-12-15
+Bench build: `bench-v0.16.0_alpha1-r56-4d26be5`
+
+- **The service no longer saves another program's unsaved settings to the flash.** Removing QModem's leftover
+  interfaces saved the network, dhcp and firewall packages whole, with the changes other programs keep in memory only
+  (podkop-exp 0.8.25+ redirects dnsmasq this way) and with unsaved LuCI edits. On a full flash such a save could leave
+  the dhcp file empty: no DNS or DHCP after a reboot. Now only our own changes are saved.
+- **The same for QModem's settings:** when the service writes a modem's AT port, name, metric or dialling to QModem's
+  settings, unsaved QModem edits in LuCI stay unsaved. The «already so» checks read the saved file, not the unsaved
+  edits: a freeze of a modem under QModem could leave its dialling on. A failed write while removing QModem's leftovers
+  is no longer reported as success, and a config symlinked to another disk is written where the link points.
+- **5G bands: the NSA and SA masks are no longer merged.** On Foxconn (T99W368 etc.) and Quectel a band change on the
+  modem page wrote one mask to both modes: a band allowed for SA only (n40, say) appeared in NSA too. Now each mask
+  keeps its own bands, and a mask that did not change is not written.
+- **Whitelist mode and podkop-exp 0.8.26:** a rule switched off in the proxy manager is refused; the mode used to say
+  «on» while the LAN went around the tunnel. The leak check no longer takes the tunnel of a rule whose name ends in
+  «-direct» for the direct way.
+- The first public release after r50: it carries r51–r55 too (sections below).
+
+## 0.16.0-alpha1-r55 — 2026-12-14
+Bench build: `bench-v0.16.0_alpha1-r55-8faa39a`.
+
+- **«Remove from the list» no longer erases a modem's settings.** With a page newer than the service the button did a
+  full «Forget»: the interface, name and settings went. It has its own method now, and the card stays while a recovery
+  or an eSIM operation runs on the modem.
+- **A SIM moved into an identical stick next to it no longer takes the other modem's card and settings.** Modems seen
+  side by side, and modems with different IMEIs, are different modems whatever SIM they hold.
+- **A new stick in a removed one's port does not get its web IMEI.**
+- **Failover leaves an administrator's route alone:** a default route of its own with metric 40100 is no longer set back
+  to 100 when the service restarts.
+- **A USB composition switch no longer cuts off a program working on the modem's port** (waits up to 15 s), and the
+  modem page names what it waits for: an unfreeze, an AT command or a port to be freed.
+- **eSIM:** «ModemManager holds the modem again» is logged only once it really took the modem; if it did not within
+  3 minutes, that is logged.
+- **Bot:** its memory no longer grows over time (garbage collection once a minute); after many vanished modems a new
+  modem's log is read again.
+- **Last resort (USB reset):** an unreadable swap or mount list is a refusal, not «checked».
+- The «Status» overview names roles as the dashboard does; no stray dot in an expanded table row on a phone; the
+  router's own uqmi is not called a foreign program.
+- **A freeze or a pause is no longer lost silently on a full flash:** if it could not be written, the page says «only
+  until the service restarts», and the service keeps trying.
+- **Another modem of the same model in the same port does not inherit the previous one's keys,** and the previous one,
+  plugged into another port, does not remove its card.
+- **Failover leaves a foreign route alone on its first start:** a route that looks like an old version's penalty is only
+  shown on the dashboard, with a «Restore priority» button.
+- **«Make main» no longer freezes the service** while routes change; a hung helper is stopped after 10 s.
+
+## 0.16.0-alpha1-r54 — 2026-12-14
+Bench build: `bench-v0.16.0_alpha1-r54-4426a32`.
+
+- **A modem back on USB comes up without two minutes of downtime.** While the recovery step «restart the connection»
+  waits for a session, a dial is no longer refused as «recovery running»: an FM350 after a hub drop waited 2 minutes
+  this way and came up after 4.5.
+- **A modem moved to another port no longer stays behind as a «disconnected from USB» ghost.** A modem without a USB
+  serial of its own (a T77 with a placeholder serial, HiLink, a router stick) is recognised in its new port by its IMEI
+  (from ModemManager or the modem's web) or its SIM, and the old card goes by itself. Identical sticks are not mixed up
+  by their model.
+- **After an eSIM read a modem under ModemManager comes up by itself.** While ModemManager let the modem go for the
+  read, the engine spent its attempts to raise the interface, and the next one came 5–10 minutes later. Now no attempt
+  is spent then, and they start again as soon as the modem is back.
+- **«Remove from the list» on a disconnected modem's card removes it everywhere**, not just in this browser; the
+  modem's name and settings are kept until it returns.
+- **Dashboard table view:** values in an expanded row sit next to their names again; the «MV» badge no longer stretches.
+
+## 0.16.0-alpha1-r53 — 2026-12-14
+Bench build: `bench-v0.16.0_alpha1-r53-bda4731`.
+
+- **A T77 (DW5821e) no longer sits offline for hours because of a hung uqmi.** Models that work only through
+  ModemManager get no direct QMI connection while ModemManager is installed; an interface left from an old setup is
+  rewritten, a hung uqmi on the port is stopped, a modem without a session is recovered.
+- **A gone modem's interface no longer disturbs the modem now in its port:** a QMI/MBIM connection on another modem's
+  cdc-wdm is taken down and removed (its uqmi knocked ModemManager off every ~70 s).
+- **A card without network registration says «not registered»**, not «operator not known yet».
+- **Pinning and the wired WAN:** the pin's penalty is given once, stopping the service restores routes, and failover's
+  memory survives a restart and repairs only its own entries: a metric set by hand is left alone.
+- **The check after a reboot** is its own module: no USB reset with automatic recovery off, a second restart starts a
+  new window, a freeze stops it at once.
+- **SMS are not lost:** nothing is deleted from the modem until the archive is on the flash; nothing at all from a
+  frozen modem.
+- **A USB controller/power reset** refuses with swap on a USB disk and with a mount point that has a space in its name.
+- **Whitelists** are applied again on any change of the handed servers, a long list too; a failed switch-on is retried
+  at most every 10 minutes.
+- **The modem page** shows «Backup link, no recent check» as the dashboard does; the bot keeps queued messages when
+  the queue fails to save; a uqmi/umbim started by hand shows as «another program».
+- **The installer** finds the release files without jsonfilter more reliably; a route repair leaves a recreated interface
+  alone.
+- End-to-end tests: the live engine + real LuCI pages + the bot, across modem classes (T99, T77, FM350, HiLink and more).
+
+## 0.16.0-alpha1-r52 — 2026-12-14
+Bench build: `bench-v0.16.0_alpha1-r52-b45768a`.
+
+- **A modem no longer hangs «up» for hours after a USB hub drop.** The MedveModem connection (proto medvemodem) did not
+  notice that the network device was gone or replaced: an FM350 stayed so for 16 hours. Now a device gone, down or
+  without an address for two passes in a row means the session fell, and it is brought up again.
+- **A manual modem reboot works even when the model's profile does not declare it:** the step is marked «manual only».
+  It is refused only where the profile says the step does not help this model (FM350: AT restart); the bot then does a
+  USB reset. After a reboot MedveModem checks the result for 3 minutes: turns the radio on if the modem came back with it
+  off, reconnects it over USB once, and if that did not help advises replugging the modem or unplugging the router.
+- **A modem that came back by itself starts its recovery afresh**; the route helper can no longer hang the service.
+- **Whitelists:** settings changed while the mode is on apply by themselves, no off/on; the mode can be saved without
+  servers chosen; podkop-exp 0.8.25's «Direct + fallbacks» rules no longer show a false leak; unsaved edits of the proxy
+  manager are not saved along with ours; the active link under whitelists is highlighted; a VoWiFi hint.
+- **Tester's notes:** «Check for updates» says so when the version is the latest; «Check» on the whitelists page checks
+  the sites entered; the bot's «Maintenance» has «🔄 Refresh» during a restart and a way back.
+- **The bot reports instant USB drops** (once for all modems if a hub vanished) and a modem whose automatic recovery has
+  tried every step.
+- **Bot: «🔌 USB devices»** — buses, VID:PID, speed, the modem on each port — and a USB controller restart with
+  confirmation.
+- **A USB restart does not touch a mounted disk:** eMMC/NVMe partitions, LVM/LUKS volumes on a USB disk and the system
+  root are checked; if a disk cannot be tied to a port, the restart is refused.
+- **A ZTE MF79U marked «modem» in CD-ROM mode** waits for usb-modeswitch instead of offering «Connect».
+- **The installer** fetches SHA256SUMS through the proxy when only GitHub's download server is blocked.
+
+## 0.16.0-alpha1-r51 — 2026-12-10
+Bench build: `bench-v0.16.0_alpha1-r51-1670951`.
+
+- **A hung uqmi/umbim no longer holds the modem until the router reboots.** After a USB composition switch OpenWrt's
+  old helper stayed on the modem's port: no session, ModemManager locked out. When MedveModem sets the interface up
+  again it stops a uqmi/umbim hung on this modem's port for over 20 s («Hung process stopped» in the log).
+- **A hung control channel gets a USB reset after the modem's own restart**, and only then the advice to cut power.
+- **Foxconn band lists (T99W175 and others) are read whole**, wrapped over lines or written as `n78`; separate NSA and
+  SA lists are rolled back each to its own.
+- **A radio rollback never reaches another modem**: nothing is sent while ModemManager does not see the modem.
+- **Bands are not changed when the current ones were read incompletely** (Quectel, QModem). The FM350 keeps a cell
+  lock on PCI 0 and does not take a garbled answer for a lock.
+- **EP06 receive chains** (two antennas) and the FM350's temperature.
+- **New profiles:** Quectel EM12-G, EM160R-GL, RM520N-GL (USB), ZTE MF286, MF286D, MF286R.
+- **SMS alerts:** adding a number keeps the unsaved boxes and minutes; the new number comes ticked.
+- **TTL: a client's own TTL no longer slips through.** UDP bursts merged on the LAN side (fraglist GRO) left with the
+  client's TTL: a Windows PC with TTL 65 sent part of its ZeroTier and QUIC traffic out at 65. While a TTL is fixed,
+  MedveModem turns `rx-gro-list` off (where `ethtool` is installed) and back on once the TTL is lifted. The egress
+  rules are replaced in one transaction; the IPv6 counter no longer counts IPv4. EP06 antenna levels come from QMI.
+- **The hardware offload warning** shows only when the modem's device is in the offloading flowtable (on a WBR3000
+  only the LAN ports and the wired WAN were, and the warning was false).
+
 ## 0.16.0-alpha1-r50 — 2026-12-09
-Bench build: `bench-v0.16.0_alpha1-r50-a332898`.
+Bench build: `bench-v0.16.0_alpha1-r50-d726e97`.
 
 - **A hung control channel is cured by the modem's own restart**: when the modem answers ModemManager neither over QMI
   nor MBIM, QMI runs out of clients, or ModemManager fails the modem («unknown capabilities»), MedveModem restarts the

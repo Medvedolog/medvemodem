@@ -142,6 +142,35 @@ function report(kind, id, previous, current, why) {
         if (msg) enqueue(name ? msg + ' · ' + name : msg, 'warning', null);
         return;
     }
+    // gone from USB and back between two polls; several at once: a hub or its power
+    if (kind == 'usbblip') {
+        if (quietNow || live.mode == 'critical') return;
+        let names = filter(map(current, (i) => state.deviceSafe[i]?.name), (n) => n);
+        if (!length(names)) return;
+        let fp = opaque(key, 'usbblip:' + join(',', sort(slice(current))));	// by id: two modems may share a name
+        if (state.seen[fp] && time() - state.seen[fp] < 600) return;
+        state.seen[fp] = time();
+        let q = map(names, (n) => '«' + n + '»');
+        enqueue('🔌 ' + (length(names) == 1 ?
+            sprintf(lang.T('%s dropped off USB for a moment and came back. If it repeats, check the power, the cable or the hub.',
+                           '%s на миг пропадал с USB и вернулся. Если это повторяется, проверьте питание, кабель или хаб.'), q[0]) :
+            sprintf(lang.T('Several modems dropped off USB at once and came back: %s. It looks like the USB hub or a power sag.',
+                           'Несколько модемов разом пропадали с USB и вернулись: %s. Похоже на сбой USB-хаба или просадку питания.'), join(', ', q))),
+            'warning', null);
+        return;
+    }
+    // the engine's watch ran out of steps for a modem, and its end; once each
+    if (kind == 'stalled') {
+        let name = id && state.deviceSafe[id] ? state.deviceSafe[id].name : null;
+        if (!name || live.mode == 'critical' && current != 'stalled') return;
+        if (current == 'stalled')
+            enqueue('❌ ' + sprintf(lang.T('«%s»: every attempt of the automatic recovery failed, still no connection. Replug the modem or unplug the router for 15–20 seconds.',
+                                           '«%s»: все попытки автоматического восстановления не помогли, связи всё нет. Переподключите модем или отключите роутер от розетки на 15–20 секунд.'), name),
+                    'warning', null);
+        else if (current == 'ok')
+            enqueue('✅ ' + sprintf(lang.T('«%s» works again.', '«%s» снова работает.'), name), 'info', {silent:true});
+        return;
+    }
     if (kind == 'fastboot') {
         let msg = fastbootText(current), ok = current != 'gave-up' && current != 'off';
         if (msg && !(ok && live.mode == 'critical')) enqueue(msg, ok ? 'info' : 'warning', ok ? {silent:true} : null);

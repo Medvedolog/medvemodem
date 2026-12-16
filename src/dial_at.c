@@ -302,6 +302,163 @@ static bool data_channel(struct run *r, const char *path, int settle_ms, json_ob
 	return true;
 }
 
+/* "+GTACT: 20, 6, 3, 101,…" as "20,6,3,101,…", or false */
+static bool gtact_line(const char *raw, char *out, size_t size)
+{
+	const char *p = strstr(raw, "+GTACT:");
+	size_t n = 0;
+
+	if (!p)
+		return false;
+	for (p += 7; *p && *p != '\r' && *p != '\n' && n + 1 < size; p++)
+		if (*p != ' ' && *p != '\t')
+			out[n++] = *p;
+	out[n] = '\0';
+	return n > 0;
+}
+
+/* whether a GTACT rat carries a technology: 'u' UMTS, 'l' LTE, 'n' NR (10, automatic: every one) */
+static bool rat_has(long rat, char tech)
+{
+	switch (tech) {
+	case 'u': return rat == 1 || rat == 4 || rat == 16 || rat == 20 || rat == 10;
+	case 'l': return rat == 2 || rat == 4 || rat == 17 || rat == 20 || rat == 10;
+	default: return rat == 14 || rat == 16 || rat == 17 || rat == 20 || rat == 10;
+	}
+}
+
+/* whether the codes of a band list (one per comma) are the same set, those of the technologies of rat only */
+static bool same_codes(const char *a, const char *b, long rat)
+{
+	const char *lists[2] = { a, b };
+	int k, n[2] = { 0, 0 };
+	long v[2][96];
+
+	for (k = 0; k < 2; k++) {
+		const char *c = lists[k];
+
+		while (c && *c) {
+			char *e;
+			long x = strtol(c, &e, 10);
+
+			if (e == c)
+				break;
+			if (x > 0 && n[k] < 96 && rat_has(rat, x >= 500 ? 'n' : x >= 100 ? 'l' : 'u'))
+				v[k][n[k]++] = x;
+			c = *e == ',' ? e + 1 : NULL;
+		}
+	}
+	if (n[0] != n[1])
+		return false;
+	for (k = 0; k < n[0]; k++) {
+		int m;
+		bool found = false;
+
+		for (m = 0; m < n[1] && !found; m++)
+			found = v[0][k] == v[1][m];
+		if (!found)
+			return false;
+	}
+	return true;
+}
+
+/*
+ * The FM350's kept bands, written before the dial when the modem lost them at its restart (a colleague's FM350 notes:
+ * it comes back on every band; written then, the modem comes up once instead of once and again after a write that
+ * drops its session). The prefix as radio.c's plan writes it: the read one where the rat stays, else the rat's own
+ * preferences. 1 written (the session is a new one), 0 nothing to write, -1 the port failed.
+ */
+static int gtact_restore(struct run *r, json_object *g)
+{
+	json_object *v = NULL;
+	const char *want = jstr(g, "codes");
+	char line[512], f[3][16] = { "", "", "" }, prefix[48], cmd[512];
+	const char *c, *tail = "";
+	long cur, rat;
+	int n = 0, rc;
+
+	if ((!want || !*want) && !json_object_object_get(g, "rat"))
+		return 0;
+	if ((rc = at(r, "AT+GTACT?", 10000)) < 0)
+		return -1;
+	if (rc != 1 || !gtact_line(r->buf, line, sizeof(line))) {
+		step(r, "bands: the modem did not say its GTACT; not written");
+		return 0;
+	}
+	for (c = line; n < 3; n++) {
+		size_t l = strcspn(c, ",");
+
+		snprintf(f[n], sizeof(f[n]), "%.*s", (int)(l < sizeof(f[n]) ? l : sizeof(f[n]) - 1), c);
+		c += l;
+		if (*c != ',')
+			break;
+		c++;
+	}
+	if (n == 3)
+		tail = c;
+	cur = strtol(f[0], NULL, 10);
+	rat = json_object_object_get_ex(g, "rat", &v) ? json_object_get_int64(v) : cur;
+	if ((rat == 20 || rat == 4) && cur == 10)
+		rat = 10;	/* «any», or 3G + 4G as the page ticks them, on a 4G-only module is its automatic (as radio.c) */
+	if (rat == cur && (!want || !*want || same_codes(tail, want, rat))) {
+		step(r, "bands: as kept");
+		return 0;
+	}
+	if (!want || !*want) {
+		/* the mode alone (every band kept): the rat with its preferences where it has two technologies, else bare */
+		if (rat == 20 || rat == 17)
+			snprintf(cmd, sizeof(cmd), "AT+GTACT=%ld,6,3", rat);
+		else if (rat == 16)
+			snprintf(cmd, sizeof(cmd), "AT+GTACT=%ld,6,2", rat);
+		else if (rat == 4)
+			snprintf(cmd, sizeof(cmd), "AT+GTACT=%ld,3,2", rat);
+		else
+			snprintf(cmd, sizeof(cmd), "AT+GTACT=%ld", rat);
+		goto write;
+	}
+	if (rat == cur && f[1][0])
+		snprintf(prefix, sizeof(prefix), "%ld,%s,%s", cur, f[1], f[2][0] ? f[2] : f[1]);
+	else if (rat == 20 || rat == 17)
+		snprintf(prefix, sizeof(prefix), "%ld,6,3", rat);
+	else if (rat == 16)
+		snprintf(prefix, sizeof(prefix), "%ld,6,2", rat);
+	else if (rat == 4)
+		snprintf(prefix, sizeof(prefix), "%ld,3,2", rat);
+	else if (rat == 1 || rat == 2 || rat == 14)
+		snprintf(prefix, sizeof(prefix), "%ld,%d,%d", rat, rat == 1 ? 2 : rat == 2 ? 3 : 6, rat == 1 ? 2 : rat == 2 ? 3 : 6);
+	else
+		snprintf(prefix, sizeof(prefix), "%ld,,", rat);
+	/* the codes of the technologies the rat carries only: another's is refused */
+	{
+		size_t used = 0;
+		const char *p = want;
+
+		cmd[0] = '\0';
+		used = (size_t)snprintf(cmd, sizeof(cmd), "AT+GTACT=%s", prefix);
+		while (p && *p && used + 8 < sizeof(cmd)) {
+			char *e;
+			long x = strtol(p, &e, 10);
+
+			if (e == p)
+				break;
+			if (rat_has(rat, x >= 500 ? 'n' : x >= 100 ? 'l' : 'u'))
+				used += (size_t)snprintf(cmd + used, sizeof(cmd) - used, ",%ld", x);
+			p = *e == ',' ? e + 1 : NULL;
+		}
+		if (!strchr(cmd + 9 + strlen(prefix), ','))
+			return 0;	/* no band of the rat's technologies kept */
+	}
+write:
+	if ((rc = at(r, cmd, 15000)) < 0)
+		return -1;
+	if (rc != 1) {
+		step(r, "bands: the kept ones refused before the dial");
+		return 0;
+	}
+	step(r, "bands: the kept ones written before the dial");
+	return 1;
+}
+
 json_object *mm_dial_at_run(const char *path, json_object *job, int settle_ms, char *err, size_t err_size)
 {
 	struct run r = { .err = err, .err_size = err_size };
@@ -329,6 +486,15 @@ json_object *mm_dial_at_run(const char *path, json_object *job, int settle_ms, c
 	r.steps = json_object_new_array();
 	json_object_object_add(out, "steps", r.steps);
 
+	/* the FM350's bands it forgot at a restart, before the network is waited for */
+	if (json_object_object_get(job, "gtact")) {
+		int g = gtact_restore(&r, json_object_object_get(job, "gtact"));
+
+		if (g < 0)
+			goto done;
+		if (g > 0)
+			cold = true;
+	}
 	/* the network: a modem left deregistered (+COPS: 2) by another tool is told to search again */
 	if (at(&r, "AT+COPS?", 10000) < 0)
 		goto done;

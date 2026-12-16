@@ -1,11 +1,17 @@
 #define _GNU_SOURCE
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "registry.h"
 
 /* Absent records kept for history; the oldest go first. */
 #define MM_REGISTRY_MAX_ABSENT 32
+/* The generations of dropped records remembered (the r55 audit: one entry per distinct id for the life of the engine);
+ * the oldest go first and raise the floor every new id starts above */
+#ifndef MM_REGISTRY_MAX_DROPPED
+#define MM_REGISTRY_MAX_DROPPED 256
+#endif
 
 static const char *str_of(json_object *o, const char *key)
 {
@@ -91,6 +97,36 @@ static json_object *make_record(json_object *seen, long long gen, long long firs
 #define MM_REGISTRY_EPHEMERAL_S 30
 #endif
 
+/* the record goes, its generation stays known (the r54 audit: a stick plugged into the port of a dropped one began at
+ * generation 1 again, and the old one's key from its web, kept by id and generation, was read as the new one's) */
+static void drop(struct mm_registry *r, const char *id)
+{
+	json_object *rec;
+
+	if (!json_object_object_get_ex(r->devices, id, &rec))
+		return;
+	if (!r->dropped)
+		r->dropped = json_object_new_object();
+	json_object_object_del(r->dropped, id);
+	json_object_object_add(r->dropped, id, json_object_new_int64(int_of(rec, "generation")));
+	json_object_object_del(r->devices, id);
+	/* json-c keeps the insertion order: the first entry is the oldest drop */
+	while (json_object_object_length(r->dropped) > MM_REGISTRY_MAX_DROPPED) {
+		char *oldest = NULL;
+
+		json_object_object_foreach(r->dropped, did, g) {
+			if (json_object_get_int64(g) > r->floor)
+				r->floor = json_object_get_int64(g);
+			oldest = strdup(did);
+			break;
+		}
+		if (!oldest)
+			break;
+		json_object_object_del(r->dropped, oldest);
+		free(oldest);
+	}
+}
+
 static void prune_absent(struct mm_registry *r)
 {
 	for (;;) {
@@ -109,13 +145,15 @@ static void prune_absent(struct mm_registry *r)
 		}
 		if (absent <= MM_REGISTRY_MAX_ABSENT || !oldest)
 			return;
-		json_object_object_del(r->devices, oldest);
+		drop(r, oldest);
 	}
 }
 
 void mm_registry_init(struct mm_registry *r)
 {
 	r->devices = json_object_new_object();
+	r->dropped = NULL;
+	r->floor = 0;
 	r->passes = 0;
 }
 
@@ -123,6 +161,8 @@ void mm_registry_free(struct mm_registry *r)
 {
 	json_object_put(r->devices);
 	r->devices = NULL;
+	json_object_put(r->dropped);
+	r->dropped = NULL;
 }
 
 json_object *mm_registry_apply(struct mm_registry *r, json_object *scan, long long now)
@@ -135,14 +175,20 @@ json_object *mm_registry_apply(struct mm_registry *r, json_object *scan, long lo
 	for (i = 0; scan && i < json_object_array_length(scan); i++) {
 		json_object *seen = json_object_array_get_idx(scan, i), *old = NULL;
 		const char *id = str_of(seen, "device_id");
-		long long gen = 1, first = now, change = now;
+		/* a new id starts above every generation an id fallen out of `dropped` had: none repeats one */
+		long long gen = r->floor + 1, first = now, change = now;
 		const char *what = "added";
 		char why[96] = "";
 
 		if (!id)
 			continue;
 		json_object_object_add(seen_ids, id, NULL);
-		if (json_object_object_get_ex(r->devices, id, &old)) {
+		if (!json_object_object_get_ex(r->devices, id, &old) && r->dropped &&
+		    json_object_object_get_ex(r->dropped, id, &old)) {
+			gen = json_object_get_int64(old) + 1;
+			json_object_object_del(r->dropped, id);
+			old = NULL;
+		} else if (old) {
 			static const char *const moved_keys[] = { "attachment_id", "ports", NULL };
 			static const char *const changed_keys[] = { "detection_status", "configuration", "profile", NULL };
 			bool was_present = bool_of(old, "present");
@@ -166,7 +212,14 @@ json_object *mm_registry_apply(struct mm_registry *r, json_object *scan, long lo
 				}
 			}
 		}
-		json_object_object_add(r->devices, id, make_record(seen, gen, first, change));
+		{
+			/* the generation it was first seen at in this run of records: the ephemeral rule below asks for it (a new
+			 * id no longer always starts at 1) */
+			json_object *nrec = make_record(seen, gen, first, change);
+
+			json_object_object_add(nrec, "born", json_object_new_int64(old ? int_of(old, "born") : gen));
+			json_object_object_add(r->devices, id, nrec);
+		}
 		if (what) {
 			json_object *e = add_event(events, what, id, gen);
 			if (why[0])
@@ -177,7 +230,7 @@ json_object *mm_registry_apply(struct mm_registry *r, json_object *scan, long lo
 	json_object_object_foreach(r->devices, id, rec) {
 		if (!bool_of(rec, "present") || json_object_object_get_ex(seen_ids, id, NULL))
 			continue;
-		if (int_of(rec, "generation") == 1 && now - int_of(rec, "first_seen") < MM_REGISTRY_EPHEMERAL_S)
+		if (int_of(rec, "generation") == int_of(rec, "born") && now - int_of(rec, "first_seen") < MM_REGISTRY_EPHEMERAL_S)
 			json_object_object_add(rec, "ephemeral", json_object_new_boolean(1));
 		/* Old paths must never be reused: forget ports, keep identity. */
 		json_object_object_add(rec, "present", json_object_new_boolean(0));
@@ -196,7 +249,7 @@ bool mm_registry_drop_absent(struct mm_registry *r, const char *id)
 
 	if (!r->devices || !id || !json_object_object_get_ex(r->devices, id, &rec) || bool_of(rec, "present"))
 		return false;
-	json_object_object_del(r->devices, id);
+	drop(r, id);
 	return true;
 }
 

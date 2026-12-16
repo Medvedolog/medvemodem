@@ -84,9 +84,15 @@ function page(note) {
         push(rows, [{text:T('♻️ Restart MedveModem and modem services', '♻️ Перезапустить MedveModem и службы модемов'), callback_data:'pwf'}]);
         push(rows, [{text:T('🔁 Reboot the router', '🔁 Перезагрузить роутер'), callback_data:'pwb'}]);
     }
+    push(rows, [{text:T('🔌 USB devices', '🔌 USB-устройства'), callback_data:'pu'}]);
+    // while it runs: a refresh in place, so the next item is a press away once it is done (a tester, 2026-12-10)
+    if (state.power && state.power.op != 'reboot') push(rows, [{text:T('🔄 Refresh', '🔄 Обновить'), callback_data:'pw'}]);
     push(rows, [{text:T('← Back', '← Назад'), callback_data:'g'}, {text:T('🏠 Menu', '🏠 Меню'), callback_data:'v:m'}]);
     return {text:ui.joined(lines, '\n'), markup:{inline_keyboard:rows}};
 }
+
+// under a message that says the end: the way back to the maintenance screen
+function again() { return {inline_keyboard:[[{text:T('🛠 Maintenance', '🛠 Обслуживание'), callback_data:'pw'}]]}; }
 
 // what the full restart touches, in words: «ModemManager и QModem», «ModemManager», «QModem», or null (none runs)
 function othersWords(o) {
@@ -185,13 +191,13 @@ function tick() {
             push(lines, ok ? '🔄 ' + T('QModem reread its settings: modems without a connection connect.', 'QModem перечитал настройки: модемы без связи подключатся.') :
                              '❌ ' + T('QModem was not reloaded: ', 'QModem не перезапущен: ') + (ui.esc(r?.error) || T('no answer', 'нет ответа')));
         }
-        enqueue(ui.joined(lines, '\n'), 'info', {html:true});
+        enqueue(ui.joined(lines, '\n'), 'info', {html:true, markup:again()});
         return;
     }
     if (now - p.at > RESTART_WAIT_MAX_S) {
         state.power = null;
         enqueue('❌ ' + T('MedveModem did not answer for 2 minutes after the restart: look at LuCI → MedveModem → Settings → Service.',
-                          'MedveModem не отвечает 2 минуты после перезапуска: проверьте LuCI → MedveModem → Настройки → Служба.'), 'warning', null);
+                          'MedveModem не отвечает 2 минуты после перезапуска: проверьте LuCI → MedveModem → Настройки → Служба.'), 'warning', {markup:again()});
     }
 }
 

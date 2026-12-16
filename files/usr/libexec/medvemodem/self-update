@@ -464,7 +464,7 @@ run() {
 	pkgs=
 	if component_needs_update "$latest" medvemodem luci-app-medvemodem; then
 		case "$PM" in
-			apk) family=$(cd "$RUN/work" && ls medvemodem-0*.apk luci-app-medvemodem-[0-9]*.apk 2>/dev/null) ;;
+			apk) family=$(cd "$RUN/work" && ls medvemodem-[0-9]*.apk luci-app-medvemodem-[0-9]*.apk 2>/dev/null) ;;
 			opkg) family=$(cd "$RUN/work" && ls medvemodem_*.ipk luci-app-medvemodem_*.ipk 2>/dev/null) ;;
 		esac
 		[ "$(printf '%s\n' "$family" | sed '/^$/d' | wc -l)" -eq 2 ] || fail "$(T "the release has no complete engine/LuCI package set" "в релизе нет полного комплекта службы и веб-интерфейса (LuCI)")"

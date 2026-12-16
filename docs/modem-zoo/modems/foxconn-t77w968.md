@@ -88,6 +88,19 @@ The current another modem manager profile parses `AT^CA_INFO?;^DEBUG?` for servi
 command is not on the X20 firmware. QMI has no cell-lock message, and writing the lock list into the modem's NV
 over DIAG is not done. The engine offers no cell lock on this family (`cell_lock_rats` absent); modes and LTE bands only.
 
+Checked again 2026-12-16 (the owner: «покури в MBIM и QMI»), against libqmi 1.35.2 and libmbim 1.31.2 headers (Ubuntu
+packages) and another modem manager 4.2.4:
+- QMI NAS has no cell or EARFCN lock: `set_system_selection_preference` takes modes, LTE and NR5G SA/NSA band masks,
+  acquisition order and network selection (a PLMN), nothing finer; `network_scan`/`force_network_search` only search.
+- The Foxconn QMI service (`QMI_SERVICE_FOX`) has one message, `get_firmware_version`.
+- MBIM (basic connect, MS basic connect extensions, QDU, Intel and Quectel services) has no cell lock; the Intel AT
+  tunnel is the XMM's (L850/L860), not the X20's. QMI over MBIM carries the same QMI, so the MBIM composition adds nothing.
+- The colleagues' T77W968 profile writes modes, bands and ULCA only; no cell lock either.
+- What remains possible: one LTE band (already offered) and a manual PLMN. A real lock would be the Qualcomm EFS/NV over
+  DIAG: undocumented, persistent, not done.
+- Left to read on the bench (read-only): `AT+CLAC` (the firmware's own command list), `qmicli -p -d /dev/cdc-wdmN
+  --get-service-version-info` and `--nas-get-supported-messages` (a vendor service or message beyond libqmi's).
+
 ## eSIM slot of the DW5821e-eSIM (`413c:81e0`), the owner's bench 2026-11-25
 
 - QMI composition, firmware `T77W968.F1.0.0.5.2.GC.013.050`, carrier config `GCF`: ModemManager lists one slot
@@ -100,6 +113,20 @@ over DIAG is not done. The engine offers no cell lock on this family (`cell_lock
   ModemManager does not use. Since r30 a modem MedveModem holds gets the slot picker by `AT^SWITCH_SLOT` (profile `sim_slots.via: foxconn`, src/mgr_simslot.c); the owner's GCF firmware answers the switch with an ERROR, which the page says as the firmware's refusal. To check on
   our bench: `AT^SWITCH_SLOT?` answers in the modem's AT console; `AT^SWITCH_SLOT=1` was refused as a hazard until
   2026-11-25, now the console asks first (the link drops, the slot stays chosen; `=0` goes back).
+- The owner's bench, 2026-12-15 (r56, the same GCF firmware): `AT^SWITCH_SLOT?` «SIM1 ENABLE», `AT^SWITCH_SLOT=?`
+  «<0,1>», `AT^SWITCH_SLOT=1` «+CME ERROR: operation not supported»; `AT^MCFG=?` lists one configuration only
+  (`0,GCF`); QMI UIM still one physical slot, `Is eUICC: no`. The firmware knows the command but has no second slot to
+  switch to: the eUICC is out of reach of any software path (ours or a colleague's, which also switches first and reads
+  after). Reading the active slot (r57) cannot find it; only another firmware or carrier configuration could.
+- Where the eSIM mode lives (1alessandro1/DW5821e-T77W968-documentation, read 2026-12-15): not in the firmware image but
+  in the module's EFS/NV. «Turning the eSIM variant into the non-eSIM one»: `AT^FASTBOOT`, then `fastboot erase efs2`,
+  which restores the EFS from `foxnv`, holding a non-eSIM EFS; or restoring a non-eSIM module's xqcn. Back: restoring
+  the eSIM variant's xqcn (`xqcn/dw5821e-esim_ORI.xqcn` there) with QPST. A flashing guide that erases `efs2` or loads a
+  generic T77W968 NV makes an `81e0` module a non-eSIM one with its USB ID kept: the likely cause on the owner's unit,
+  which was flashed by such a guide. An xqcn of another unit carries that unit's IMEI and RF calibration: back up the
+  module's own xqcn first, and restore only what concerns the eSIM where the tool allows. Not checked on our bench.
+  Field data points: a DW5829e-eSIM lost its eSIM mode after the Dell update to T77W968.F2.0.0.1.0.GC.002 (Dell community);
+  F1.0.0.5.2.GC.013 is the firmware the DW5821e-eSIM Linux guides and MikroTik's list name.
 
 ## Provenance
 

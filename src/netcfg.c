@@ -238,6 +238,16 @@ static bool modem_section(json_object *network, json_object *ledgers, const char
 	return false;
 }
 
+bool mm_netcfg_mm_only(json_object *profile)
+{
+	json_object *pr = get(profile, "protocols");
+
+	return profile && eq(str(profile, "prefer_owner"), "modemmanager") && !str(profile, "fallback_owner") &&
+	       json_object_is_type(pr, json_type_array) && json_object_array_length(pr) == 1 &&
+	       !strcmp(json_object_get_string(json_object_array_get_idx(pr, 0)) ?: "", "modemmanager") &&
+	       !json_object_get_boolean(get(profile, "native_qmi")) && !get(profile, "dial");
+}
+
 static json_object *result(const char *action, const char *reason)
 {
 	json_object *o = json_object_new_object();
@@ -493,7 +503,7 @@ static json_object *desired_for(json_object *rec, json_object *current, json_obj
 	const char *choice = str(decision, "backend") && *str(decision, "backend") ? str(decision, "backend") : "auto";
 	const char *qsec = mm_netcfg_qmodem_section(current, rec);
 	json_object *ctl = get(get(rec, "port_roles"), "control");
-	bool mm_running = eq(backend, "available"), native_ok, preferred = false, fallback = false;
+	bool mm_running = eq(backend, "available"), native_ok, preferred = false, fallback = false, mm_only, native_ignored = false;
 
 	copy_fresh = !own;
 	if (!id)
@@ -510,6 +520,15 @@ static json_object *desired_for(json_object *rec, json_object *current, json_obj
 	    !strncmp(str(rec, "attachment_id"), "usb:", 4)) {
 		choice = "qmodem";
 		preferred = true;
+	}
+	/* a model that works only under ModemManager gets no uqmi/umbim while ModemManager is on the router, even on
+	 * an operator's earlier «native»: on the owner's T77 uqmi hung after a SIM error and held the control port for
+	 * 12 h (2026-12-12). Without ModemManager the native path stays the only one, and says so */
+	mm_only = mm_netcfg_mm_only(get(rec, "profile"));
+	if (!strcmp(choice, "native") && mm_only &&
+	    (eq(backend, "available") || json_object_get_boolean(get(env, "mm_installed")))) {
+		choice = "auto";
+		native_ignored = true;
 	}
 	/* QModem chosen and then removed (R10-04, 2026-11-19): the modem was left with no owner at all; it is managed as
 	 * under auto until QModem is back, the choice itself stays the operator's */
@@ -680,6 +699,9 @@ static json_object *desired_for(json_object *rec, json_object *current, json_obj
 		if (!strcmp(choice, "native"))
 			return result("none", "backend native: no QMI/MBIM control port and no AT dial recipe for this "
 					      "modem (or its AT port is not known yet)");
+		if (native_ignored)
+			return result("none", "this model works only under ModemManager (uqmi/umbim hang on it): the native "
+					      "choice is not applied; waiting for ModemManager to take the modem");
 		if (eq(backend, "available"))
 			return result("none", "ModemManager is running but has not taken this modem (yet); "
 					      "a native owner beside it would be a second owner");
@@ -809,6 +831,8 @@ static json_object *desired_for(json_object *rec, json_object *current, json_obj
 				  : fallback ? "QModem is not installed: the profile's next owner, the engine dials over AT "
 					     "(netifd proto medvemodem)"
 				  : eq(proto, "medvemodem") ? "native: the engine dials over AT, netifd proto medvemodem"
+				  : mm_only ? "no ModemManager on this router: netifd drives the control port natively, "
+					      "though this model works reliably only under ModemManager (install it)"
 				  : "no ModemManager on this router: netifd drives the control port natively");
 	json_object_object_add(out, "interface", json_object_new_string(iface));
 	json_object_object_add(out, "proto", json_object_new_string(proto));
@@ -816,6 +840,8 @@ static json_object *desired_for(json_object *rec, json_object *current, json_obj
 	json_object_object_add(out, "backend", json_object_get(get(desired, "backend")));
 	if (fallback)
 		json_object_object_add(out, "fallback", json_object_new_boolean(1));
+	if (native_ignored)
+		json_object_object_add(out, "native_ignored", json_object_new_boolean(1));
 	json_object_object_add(out, "inhibit_mm", json_object_new_boolean(mm_running && !eq(proto, "modemmanager") &&
 									  !eq(proto, "dhcp")));
 	json_object_object_add(out, "desired", desired);

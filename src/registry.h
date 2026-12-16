@@ -12,6 +12,8 @@
  */
 struct mm_registry {
 	json_object *devices;	/* device_id -> record */
+	json_object *dropped;	/* device_id -> its last generation, for a record dropped: a return goes on from it */
+	long long floor;	/* the highest generation of the ids that fell out of `dropped` (bounded): new ids go on above it */
 	unsigned long passes;
 };
 
@@ -28,7 +30,9 @@ void mm_registry_free(struct mm_registry *r);
 json_object *mm_registry_apply(struct mm_registry *r, json_object *scan, long long now);
 
 /* New array of records; absent devices only when asked for. */
-/* drops the record of an absent modem (the operator forgot it); a present one is kept. True when dropped. */
+/* drops the record of an absent modem (the operator forgot it); a present one is kept. True when dropped. Its id seen
+ * again goes on from its last generation: what is kept by id and generation (a stick's key from its web, its SIM's
+ * reading, a recovery's count) never takes a new modem for the dropped one */
 bool mm_registry_drop_absent(struct mm_registry *r, const char *id);
 json_object *mm_registry_list(const struct mm_registry *r, bool include_absent);
 

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "usb-gadget-router",
+  "extends": "generic-hilink",
+  "description": "A router on the other end of the cable: a Linux device whose USB gadget gives a network function (vendor 1d6b «Linux Foundation», product «USB Gadget», or 0525 «Netchip» of the g_ether gadget), most often a 4G stick on an MSM8916 board running OpenWrt itself (HMUF02, UFI003 and the like) or another OpenWrt router. NCM, ECM or RNDIS and a DHCP address from it; it routes and NATs itself, its modem and SIM are set on it (its own LuCI at the gateway). No AT port, no control channel: no ModemManager, no dialing. Router mode is its only mode: no problem to report. A public issue (2026-12-14: HMUF02-V05 with OpenWrt, 1d6b:0104 over cdc_ncm) and a field report on gadget routers by these vendor IDs",
+  "match": {
+    "bus": "usb",
+    "vid": "1d6b",
+    "drivers_any": [
+      "cdc_ncm",
+      "cdc_ether",
+      "rndis_host"
+    ]
+  },
+  "hints": {
+    "protocols": [
+      "hilink",
+      "ncm",
+      "ecm",
+      "rndis"
+    ],
+    "title": "Router over USB (OpenWrt stick)",
+    "router_mode": "only"
+  }
+}

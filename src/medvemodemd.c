@@ -60,6 +60,7 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <sys/wait.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -149,7 +150,7 @@ bool history_dirty;
 #define MM_WORKER_MAX_OUTPUT (256 * 1024)
 #define MM_FRESH_MS 15000
 const char *mmcli_path = "mmcli";
-static const char *qmicli_path = "qmicli";
+const char *qmicli_path = "qmicli";
 static const char *route_helper = "/usr/libexec/medvemodem/route-metric";	/* -T */
 
 void helper_path(const char *name, char *buf, size_t size)
@@ -327,6 +328,7 @@ static json_object *usb_txstall;	/* device_id -> {"events", "last"}: the driver'
 static bool mm_wait(struct ubus_context *ctx, struct ubus_request_data *req, bool all, bool absent, const char *id);
 const char *mm_backend = "unknown";
 json_object *mm_devices;
+long long mm_devices_at;
 static json_object *mm_unmapped, *mm_conflicts;
 static int mm_modems;
 static const int mm_followup_ms[] = { 45000, 15000 };	/* used from the end */
@@ -470,6 +472,7 @@ static json_object *iface_metrics;
  * host fix made it probe everything again).
  */
 static json_object *known_models;
+static bool rec_awaits_session(const char *id);
 static bool known_dirty;
 
 static void known_load(void)
@@ -1160,14 +1163,15 @@ static const char mm_script[] =
 
 /* `qmicli --nas-get-tx-rx-info` text ("RX Chain 0:", "Radio tuned: 'yes'", "Power: '-61.5 dBm'", ...,
  * "TX:", "In traffic: 'yes'") to one JSON line of fixed keys and numbers; nothing of the text is copied */
-static const char txrx_awk[] =
+const char txrx_awk[] =
 	"function flush() { if (cur != \"\") { chains = chains (chains == \"\" ? \"\" : \",\") cur \"}\"; cur = \"\" } }\n"
 	"function num(s) { return s ~ /^ *-?[0-9]+(\\.[0-9]+)? / || s ~ /^ *-?[0-9]+(\\.[0-9]+)?$/ }\n"
 	"/RX Chain [0-9]+:/ { flush(); match($0, /RX Chain [0-9]+/); cur = \"{\\\"chain\\\":\" (substr($0, RSTART + 9, RLENGTH - 9) + 0); rx = 1; tx = 0; next }\n"
 	"/(^|[] \\t])TX:/ { flush(); rx = 0; tx = 1; next }\n"
 	"rx && /Radio tuned:/ { cur = cur \",\\\"tuned\\\":\" ($2 == \"yes\" ? \"true\" : \"false\") }\n"
 	"rx && /Power:/ && num($2) { cur = cur \",\\\"power\\\":\" ($2 + 0) }\n"
-	"rx && /RSRP:/ && num($2) { cur = cur \",\\\"rsrp\\\":\" ($2 + 0) }\n"
+	/* an EP06 says RSRP without its minus ("RSRP: '89.1 dBm'", the owner's WBR3000, r51 2026-12-10): never positive */
+	"rx && /RSRP:/ && num($2) { v = $2 + 0; if (v > 0) v = -v; cur = cur \",\\\"rsrp\\\":\" v }\n"
 	"rx && /ECIO:/ && num($2) { cur = cur \",\\\"ecio\\\":\" ($2 + 0) }\n"
 	"rx && /Phase:/ && num($2) { cur = cur \",\\\"phase\\\":\" ($2 + 0) }\n"
 	"tx && /In traffic:/ { txt = \"\\\"traffic\\\":\" ($2 == \"yes\" ? \"true\" : \"false\") }\n"
@@ -1178,7 +1182,7 @@ static const char txrx_awk[] =
 /* `qmicli --nas-get-lte-cphy-ca-info` ("Primary Cell Info", "Secondary Cell 1 Info", "Physical Cell ID: '135'",
  * "RX Channel: '525'", "DL Bandwidth: '15'", "State: 'deactivated'", "Cell index: '1'") to one JSON line of
  * fixed keys and numbers; the band is not taken from it (the T77W968 reports it one too high) */
-static const char ca_awk[] =
+const char ca_awk[] =
 	"function flush() { if (cur != \"\") { cells = cells (cells == \"\" ? \"\" : \",\") cur \"}\"; cur = \"\" } }\n"
 	"function num(s) { return s ~ /^ *[0-9]+(\\.[0-9]+)? *$/ }\n"
 	"/^Primary Cell Info/ { flush(); cur = \"{\\\"role\\\":\\\"primary\\\"\"; next }\n"
@@ -1193,7 +1197,7 @@ static const char ca_awk[] =
 
 /* `qmicli --nas-get-signal-info` ("5G:" then "RSRP: '-95 dBm'", "SNR: '6.0 dB'", "RSRQ: '-11 dB'") to one JSON line of
  * the NR levels in their physical ranges (a firmware's -32768 is no level), strings as mmcli prints them */
-static const char nr_awk[] =
+const char nr_awk[] =
 	"/^5G/ { in5 = 1; next }\n"
 	"/^[^ \\t]/ { in5 = 0 }\n"
 	"in5 && /RSRP:/ { v = $2 + 0; if (v > -160 && v < -30) o = o \",\\\"rsrp\\\":\\\"\" v \"\\\"\" }\n"
@@ -1379,6 +1383,7 @@ static void mm_apply(void)
 	json_object_put(mm_unmapped);
 	json_object_put(mm_conflicts);
 	mm_devices = json_object_get(devs);
+	mm_devices_at = now_mono_ms();
 	mm_unmapped = json_object_get(un);
 	mm_conflicts = json_object_get(cf);
 	/* a restart of ModemManager is made only on such a read: nothing listed, nothing mapped, unmapped or in conflict
@@ -2074,7 +2079,8 @@ static json_object *radio_view(json_object *dev)
 			 !json_object_object_get(json_object_object_get(cached, "radio"), "cell_lock_rats"))
 			nowrite = "this EP06 firmware did not return a safe QNWLOCK state";
 		else if (!strcmp(via, "at") && !strcmp(dialect, "quectel") &&
-			 !json_object_object_get(json_object_object_get(json_object_object_get(cached, "radio"), "raw"), "mode_pref"))
+			 !json_object_object_get(json_object_object_get(json_object_object_get(cached, "radio"), "raw"), "mode_pref") &&
+			 !json_object_object_get(json_object_object_get(cached, "radio"), "cell_lock_rats"))
 			nowrite = "this Quectel generation (QCFG) is read only for now";
 		else if (!strcmp(via, "at") && !strcmp(dialect, "fibocom-mtk") &&
 			 !json_object_object_get(json_object_object_get(json_object_object_get(cached, "radio"), "raw"), "gtact"))
@@ -2082,7 +2088,9 @@ static json_object *radio_view(json_object *dev)
 		else if (!strcmp(via, "at") && strncmp(dialect, "foxconn-", 8) == 0 &&
 			 !json_object_object_get(json_object_object_get(json_object_object_get(cached, "radio"), "raw"), "slmode"))
 			nowrite = "the modem did not answer AT^SLMODE?: read only";
-		if (dialect && !strcmp(dialect, "quectel-ep06") && !strcmp(via, "at"))
+		if (dialect && !strcmp(via, "at") && (!strcmp(dialect, "quectel-ep06") ||
+						     (!strcmp(dialect, "quectel") && !json_object_object_get(json_object_object_get(
+							     json_object_object_get(cached, "radio"), "raw"), "mode_pref"))))
 			json_object_object_add(o, "cell_lock_only", json_object_new_boolean(true));
 		json_object_object_add(o, "writable", json_object_new_boolean(!nowrite));
 		if (nowrite)
@@ -2526,6 +2534,9 @@ json_object *served(json_object *rec)
 		}
 		if (frozen(json_object_get_string(idv)))
 			json_object_object_add(o, "frozen", json_object_get(json_object_object_get(frozen_map, json_object_get_string(idv))));
+		/* ModemManager let go of it for its eSIM: the card says the eSIM work, not a lost connection (the owner, 2026-12-15) */
+		if (esim_hold_on(json_object_get_string(idv)))
+			json_object_object_add(o, "esim_work", json_object_new_boolean(1));
 		{
 			json_object *e = mm_absent ? json_object_object_get(mm_absent, json_object_get_string(idv)) : NULL;
 
@@ -3668,6 +3679,10 @@ static void inhibits_sync(void)
 
 				if (id[0] == '@' || !b || (strcmp(b, "qmodem") && strcmp(b, "native")) || mm_returning(id) || frozen(id))
 					continue;
+				/* a ModemManager-only model is never kept from it (mm_netcfg_mm_only: the generator moves it back) */
+				if (!strcmp(b, "native") && mm_registry_find(&registry, id) &&
+				    mm_netcfg_mm_only(json_object_object_get(mm_registry_find(&registry, id), "profile")))
+					continue;
 				inhibit_want(id);
 			}
 		}
@@ -4486,6 +4501,8 @@ static int config_call(struct ubus_context *ctx, struct ubus_request_data *req, 
 	if (strcmp(what, "plan")) {
 		ULOG_WARN("config %s %s: %s\n", what, id, status_of(r));
 		config_note(r, what);
+		if (!strcmp(what, "apply") && !strcmp(status_of(r), "committed"))
+			stale_helpers_stop(id);
 	}
 	return finish(ctx, req, r);
 }
@@ -5430,6 +5447,98 @@ static bool bringup_go(json_object *rec, json_object *o)
 	return bringup_txn(rec, o);
 }
 
+/*
+ * OpenWrt's own uqmi or umbim left hanging on this modem's control port (the owner's DW5821e, r50 2026-12-09: a «uqmi
+ * --uim-get-sim-state» of the old interface held cdc-wdm0 after its proto changed; no session, ModemManager locked out,
+ * only a reboot or a kill by hand freed it). Stopped when the engine sets the modem's interface up again: only those two
+ * programs, only with this modem's port after -d, only alive 20 s and more (a live call ends in a few seconds). Never
+ * another program, never a frozen modem.
+ */
+void stale_helpers_stop(const char *id)
+{
+	json_object *rec = registry.devices ? json_object_object_get(registry.devices, id) : NULL;
+	json_object *ctl = json_object_object_get(json_object_object_get(rec, "ports"), "control");
+	double up = 0;
+	long hz = sysconf(_SC_CLK_TCK);
+	/* the tests shorten the 20 s */
+	double age = getenv("MEDVEMODEM_STALE_HELPER_S") ? atof(getenv("MEDVEMODEM_STALE_HELPER_S")) : 20;
+	FILE *f;
+	DIR *d;
+	struct dirent *de;
+
+	if (!ctl || !json_object_array_length(ctl) || frozen(id) || hz <= 0 || !(f = fopen("/proc/uptime", "r")))
+		return;
+	if (fscanf(f, "%lf", &up) != 1)
+		up = 0;
+	fclose(f);
+	if (up <= 0 || !(d = opendir("/proc")))
+		return;
+	while ((de = readdir(d))) {
+		char path[64], comm[32] = "", cmd[512], stat[1024], *rp;
+		size_t n, cn, i, k;
+		unsigned long long start = 0;
+		pid_t pid = (pid_t)atol(de->d_name);
+
+		if (pid <= 1)
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/comm", (int)pid);
+		if (!(f = fopen(path, "r")))
+			continue;
+		if (!fgets(comm, sizeof(comm), f))
+			comm[0] = '\0';
+		fclose(f);
+		comm[strcspn(comm, "\n")] = '\0';
+		if (strcmp(comm, "uqmi") && strcmp(comm, "umbim"))
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+		if (!(f = fopen(path, "r")))
+			continue;
+		cn = fread(cmd, 1, sizeof(cmd) - 1, f);
+		fclose(f);
+		cmd[cn] = '\0';
+		snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+		if (!(f = fopen(path, "r")))
+			continue;
+		n = fread(stat, 1, sizeof(stat) - 1, f);
+		fclose(f);
+		stat[n] = '\0';
+		/* field 22, starttime, counted after the «(comm)» that may hold spaces */
+		if ((rp = strrchr(stat, ')'))) {
+			for (k = 0, i = 0; rp[i] && k < 20; i++)
+				if (rp[i] == ' ')
+					k++;
+			start = strtoull(rp + i, NULL, 10);
+		}
+		if (!start || up - (double)start / (double)hz < age)
+			continue;
+		/* the argv: «-d» then this modem's port */
+		for (i = 0; i + 1 < cn; i += strlen(cmd + i) + 1) {
+			const char *arg = cmd + i, *next = cmd + i + strlen(cmd + i) + 1;
+
+			if (next >= cmd + cn || (strcmp(arg, "-d") && strcmp(arg, "--device")))
+				continue;
+			for (k = 0; k < json_object_array_length(ctl); k++) {
+				const char *node = json_object_get_string(json_object_array_get_idx(ctl, k)), *b = node ? strrchr(node, '/') : NULL;
+				const char *nb = strrchr(next, '/');
+
+				if (node && !strcmp(nb ? nb + 1 : next, b ? b + 1 : node)) {
+					char what[96];
+
+					ULOG_WARN("%s: %s (pid %d) hung on %s for %.0f s: stopped before its interface is set up again\n",
+						  id, comm, (int)pid, next, up - (double)start / (double)hz);
+					snprintf(what, sizeof(what), "%s (pid %d) on %s", comm, (int)pid, next);
+					mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "helper-stopped", what);
+					history_dirty = true;
+					kill(pid, SIGTERM);
+					break;
+				}
+			}
+			break;
+		}
+	}
+	closedir(d);
+}
+
 /* the transaction and the job after it; a job already running (QModem let go first) goes on */
 static bool bringup_txn(json_object *rec, json_object *o)
 {
@@ -5441,6 +5550,8 @@ static bool bringup_txn(json_object *rec, json_object *o)
 	json_object_put(arg);
 	config_note(r, "bringup");
 	st = status_of(r);
+	if (!strcmp(st, "committed") || !strcmp(st, "unchanged"))
+		stale_helpers_stop(jstr(rec, "device_id"));
 	if (strcmp(st, "committed") && strcmp(st, "unchanged")) {
 		json_object_object_add(o, "result", json_object_new_string(!strcmp(st, "refused") ? "refused" : "failed"));
 		json_object_object_add(o, "reason", json_object_get(json_object_object_get(r, json_object_object_get(r, "reason") ? "reason" : "error")));
@@ -5550,17 +5661,78 @@ static json_object *iface_retries;	/* device id -> {step, next}: netifd gave up,
 static json_object *reg_denied;
 #define MM_DENIED_RETRY_MS 1800000LL
 
-/* the operator's downs outlive an engine restart (bench 2026-10-16: an automatic down read as
- * «Деактивирован пользователем» because the engine only guessed after a restart) */
-static void deactivated_save(void)
+/*
+ * A state file written whole (the r55 audit): the temporary file is created with its own mode, never the umask's, and
+ * not through a link planted at its name; the write, the close and the rename are each checked. False, errno kept,
+ * when one failed: the file on disk is the old one, and the caller keeps the state in RAM marked unsaved and writes it
+ * again (state_saves_retry). A freeze or a down «saved» into nothing came back undone after an engine restart.
+ */
+bool state_file_put(const char *dir, const char *name, json_object *o, mode_t mode)
 {
 	char path[PATH_MAX], tmp[PATH_MAX + 8];
+	const char *text = json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN);
+	size_t len = strlen(text), off = 0;
+	int fd, err;
 
-	snprintf(path, sizeof(path), "%s/deactivated.json", state_dir);
+	if (snprintf(path, sizeof(path), "%s/%s", dir, name) >= (int)sizeof(path)) {
+		errno = ENAMETOOLONG;
+		return false;
+	}
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	mkdir(state_dir, 0755);
-	if (!json_object_to_file_ext(tmp, deactivated, JSON_C_TO_STRING_PLAIN))
-		rename(tmp, path);
+	mkdir(dir, 0755);
+	if ((fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, mode)) < 0)
+		return false;
+	if (fchmod(fd, mode))		/* a temporary file left by an older engine kept its mode */
+		goto fail;
+	while (off < len) {
+		ssize_t w = write(fd, text + off, len - off);
+
+		if (w < 0 && errno == EINTR)
+			continue;
+		if (w <= 0)
+			goto fail;
+		off += (size_t)w;
+	}
+	if (fsync(fd))
+		goto fail;
+	err = close(fd);
+	fd = -1;
+	if (err || rename(tmp, path))
+		goto fail;
+	return true;
+fail:
+	err = errno;
+	if (fd >= 0)
+		close(fd);
+	unlink(tmp);
+	errno = err;
+	return false;
+}
+
+/* the files a failed write left unsaved, written again every 10 s until they stand */
+static bool deactivated_unsaved, frozen_unsaved, gone_down_unsaved;
+static void state_saves_retry(struct uloop_timeout *t);
+static struct uloop_timeout state_saves_timer = { .cb = state_saves_retry };
+
+static void state_unsaved(bool *flag, const char *what)
+{
+	if (!*flag)
+		ULOG_ERR("%s could not be saved (%s): kept until the engine restarts, written again every 10 s\n", what,
+			 strerror(errno));
+	*flag = true;
+	uloop_timeout_set(&state_saves_timer, 10000);
+}
+
+/* the operator's downs outlive an engine restart (bench 2026-10-16: an automatic down read as
+ * «Деактивирован пользователем» because the engine only guessed after a restart) */
+static bool deactivated_save(void)
+{
+	if (!state_file_put(state_dir, "deactivated.json", deactivated, 0644)) {
+		state_unsaved(&deactivated_unsaved, "the operator's interface downs");
+		return false;
+	}
+	deactivated_unsaved = false;
+	return true;
 }
 
 static void deactivated_load(void)
@@ -5590,13 +5762,10 @@ static json_object *gone_down;
 
 static void gone_down_save(void)
 {
-	char path[PATH_MAX], tmp[PATH_MAX + 8];
-
-	snprintf(path, sizeof(path), "%s/gone-down.json", run_dir);
-	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	mkdir(run_dir, 0755);
-	if (!json_object_to_file_ext(tmp, gone_down, JSON_C_TO_STRING_PLAIN))
-		rename(tmp, path);
+	if (!state_file_put(run_dir, "gone-down.json", gone_down, 0644))
+		state_unsaved(&gone_down_unsaved, "the interfaces taken down with their modems");
+	else
+		gone_down_unsaved = false;
 }
 
 /* the interface of id when it is one the engine wrote on a plain network device name (no sysfs path, no /dev node) */
@@ -5712,15 +5881,25 @@ bool frozen(const char *id)
 	return frozen_map && id && json_object_object_get(frozen_map, id);
 }
 
-static void frozen_save(void)
+static bool frozen_save(void)
 {
-	char path[PATH_MAX], tmp[PATH_MAX + 8];
+	if (!state_file_put(state_dir, "frozen.json", frozen_map, 0644)) {
+		state_unsaved(&frozen_unsaved, "the frozen modems");
+		return false;
+	}
+	frozen_unsaved = false;
+	return true;
+}
 
-	snprintf(path, sizeof(path), "%s/frozen.json", state_dir);
-	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	mkdir(state_dir, 0755);
-	if (!json_object_to_file_ext(tmp, frozen_map, JSON_C_TO_STRING_PLAIN))
-		rename(tmp, path);
+static void state_saves_retry(struct uloop_timeout *t)
+{
+	(void)t;
+	if (deactivated_unsaved && deactivated_save())
+		ULOG_INFO("the operator's interface downs are saved now\n");
+	if (frozen_unsaved && frozen_save())
+		ULOG_INFO("the frozen modems are saved now\n");
+	if (gone_down_unsaved)
+		gone_down_save();
 }
 
 static void frozen_load(void)
@@ -5807,7 +5986,9 @@ static int m_connect(struct ubus_context *ctx, struct ubus_object *obj,
 			json_object_object_add(d, "vidpid", json_object_new_string(jstr(mm_registry_find(&registry, id), "vidpid")));
 		json_object_object_add(deactivated, id, d);
 	}
-	deactivated_save();
+	/* done for now, and said so when it does not outlive a restart yet (the r55 audit) */
+	if (!deactivated_save())
+		json_object_object_add(o, "saved", json_object_new_boolean(false));
 	snprintf(detail, sizeof(detail), "%s by the operator (%.40s)", iface, who);
 	mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), up ? "interface-up" : "interface-down", detail);
 	history_dirty = true;
@@ -5901,7 +6082,7 @@ static int m_freeze(struct ubus_context *ctx, struct ubus_object *obj,
 		json_object_object_add(o, "frozen", json_object_new_boolean(on));
 		goto reply;
 	}
-	if (esim_reserved(id) || rec_busy(id) || (job.active && !strcmp(job.device_id, id))) {
+	if (esim_reserved(id) || rec_busy(id) || bringup_busy(id)) {	/* a QModem release in flight too (the r54 audit) */
 		json_object_object_add(o, "result", json_object_new_string("busy"));
 		json_object_object_add(o, "reason", json_object_new_string(esim_reserved(id) ? "an eSIM operation holds this modem" :
 						   rec_busy(id) ? "a recovery is running on this modem" : "a bring-up is running on this modem"));
@@ -5930,6 +6111,7 @@ static int m_freeze(struct ubus_context *ctx, struct ubus_object *obj,
 				json_object_object_add(o, "qmodem_warning", json_object_new_string("QModem's helper is busy; its dial was not stopped"));
 		}
 		json_object_object_add(frozen_map, id, d);
+		after_forget(id);	/* the look after a restart and its AT+CFUN child stop now (the r54 audit) */
 	} else {
 		json_object *was = json_object_object_get(frozen_map, id);
 		const char *qd = jstr(was, "qmodem_dial"), *qsw = jstr(was, "qmodem_section");
@@ -5948,7 +6130,8 @@ static int m_freeze(struct ubus_context *ctx, struct ubus_object *obj,
 		if (iface && !was_down && !(deactivated && json_object_object_get(deactivated, id)) && !netifd_do(iface, "up"))
 			json_object_object_add(o, "interface_warning", json_object_new_string("netifd did not bring the interface up"));
 	}
-	frozen_save();
+	if (!frozen_save())
+		json_object_object_add(o, "saved", json_object_new_boolean(false));
 	{
 		/* thawed: an inhibition still running gives the ports back when it ends (inhibit_exited); a parked one, or
 		 * none, does not — they are reported here for a modem ModemManager is to have */
@@ -5988,8 +6171,10 @@ reply:
  * interface (released, as «config release»), the name and settings (modem, device and eSIM sections). The modem in the
  * port starts afresh on the next pass. Only on the operator's confirm; never by itself.
  */
-enum { FG_ID, FG_CONFIRM, __FG_MAX };
+enum { FG_ID, FG_CONFIRM, FG_CARD, __FG_MAX };
 static const struct blobmsg_policy forget_policy[] = {
+	/* «Убрать из списка» from a page of r54 (drop_card since) */
+	[FG_CARD] = { .name = "card", .type = BLOBMSG_TYPE_BOOL },
 	[FG_ID] = { .name = "id", .type = BLOBMSG_TYPE_STRING },
 	[FG_CONFIRM] = { .name = "confirm", .type = BLOBMSG_TYPE_BOOL },
 };
@@ -6016,6 +6201,11 @@ static int m_forget(struct ubus_context *ctx, struct ubus_object *obj,
 	}
 	id = blobmsg_get_string(tb[FG_ID]);
 	json_object_object_add(o, "device_id", json_object_new_string(id));
+	/* a page of r54 asks for the card this way; its own method, drop_card, since (see there) */
+	if (tb[FG_CARD] && blobmsg_get_bool(tb[FG_CARD])) {
+		card_drop(id, o);
+		goto reply;
+	}
 	if (reload_running || job.active || pending_release.active)
 		busy = "another configuration change is being applied";
 	else if (rec_busy(id))
@@ -6166,7 +6356,14 @@ reply:
  * interface yet keeps its place in the numbering and gets its metric with its interface later.
  */
 static void metrics_note(json_object *net);
-static int priority_live(json_object *moved);
+/* «Сделать основным»'s move of the live routes: the route helper watched by uloop, the ubus reply deferred until it
+ * ends or its time is up (the r55 audit: a blocking waitpid held every ubus call and timer of the engine while `ip` ran) */
+static void priority_live_start(struct ubus_context *ctx, struct ubus_request_data *req, json_object *reply, json_object *moved,
+				const char *top0);
+static bool priority_live_busy(void);
+static bool priority_live_moving(void);
+static void priority_live_kill(void);
+static void priority_live_done(int rc);
 static const char *session_dev(json_object *sess);
 static char *slurp(const char *path);
 static void carrier_switched(const char *from, const char *to, const char *why);
@@ -6221,8 +6418,8 @@ static int m_priority(struct ubus_context *ctx, struct ubus_object *obj,
 {
 	static const char *const pkgs[] = { "network", NULL };
 	struct blob_attr *tb[__PR_MAX], *cur;
-	json_object *o, *img = NULL, *ops, *items, *checked = NULL, *apply, *wired = NULL;
-	char err[160];
+	json_object *o, *img = NULL, *ops, *items, *checked = NULL, *apply, *wired = NULL, *live_moved = NULL;
+	char err[160], live_top0[IFNAMSIZ + 1] = "";
 	size_t rem;
 	int n = 0, slot = 0, rc;
 	bool with_wired = false;
@@ -6234,9 +6431,10 @@ static int m_priority(struct ubus_context *ctx, struct ubus_object *obj,
 	o = json_object_new_object();
 	ops = json_object_new_array();
 	items = json_object_new_array();
-	if (job.active || reload_running || pending_release.active) {
+	if (job.active || reload_running || pending_release.active || priority_live_busy()) {
 		json_object_object_add(o, "result", json_object_new_string("busy"));
-		json_object_object_add(o, "reason", json_object_new_string("a configuration change is being applied"));
+		json_object_object_add(o, "reason", json_object_new_string(priority_live_busy() ? "the routes of the last order are being moved" :
+										 "a configuration change is being applied"));
 		goto reply;
 	}
 	if (!(img = mm_uci_read(conf_dir, pkgs, err, sizeof(err)))) {
@@ -6332,7 +6530,6 @@ static int m_priority(struct ubus_context *ctx, struct ubus_object *obj,
 	 * the configuration changed (bench 2026-10-22: a press after a failed move found UCI right and moved nothing) */
 	{
 		json_object *pk = json_object_new_array();
-		int live;
 
 		for (size_t i = 0; i < json_object_array_length(items); i++) {
 			json_object *it = json_object_array_get_idx(items, i), *st = NULL;
@@ -6359,18 +6556,8 @@ static int m_priority(struct ubus_context *ctx, struct ubus_object *obj,
 		if (mm_failover_top(routes, NULL))
 			snprintf(top0, sizeof(top0), "%s", mm_failover_top(routes, NULL));
 		json_object_put(routes);
-		live = priority_live(pk);
-		json_object_object_add(o, "routes", json_object_new_string(live > 0 ? "moved" : live < 0 ? "failed" : "unchanged"));
-		json_object_put(pk);
-		if (live > 0 && *top0) {
-			/* the order put another channel first: its connections start anew there */
-			r4 = slurp(PROC_NET_ROUTE);
-			routes = mm_failover_routes(r4 ? r4 : "");
-			free(r4);
-			if (mm_failover_top(routes, NULL) && strcmp(mm_failover_top(routes, NULL), top0))
-				carrier_switched(top0, mm_failover_top(routes, NULL), "priority");
-			json_object_put(routes);
-		}
+		live_moved = pk;
+		snprintf(live_top0, sizeof(live_top0), "%s", top0);
 	}
 	metrics_note(json_object_object_get(img, "network"));
 	for (size_t i = 0; i < json_object_array_length(items); i++) {
@@ -6394,6 +6581,12 @@ reply:
 	json_object_put(img);
 	json_object_put(ops);
 	json_object_put(wired);
+	if (live_moved) {
+		/* the reply waits for the live routes; the order itself stands (the configuration is written) */
+		priority_live_start(ctx, req, o, live_moved, live_top0);
+		json_object_put(live_moved);
+		return 0;
+	}
 	rc = reply_json(ctx, req, NULL, o);
 	json_object_put(o);
 	return rc;
@@ -6403,7 +6596,7 @@ reply:
 
 static const char *purpose_of(enum at_kind k)
 {
-	return k == AT_CONSOLE ? "operator" : k == AT_METRICS || k == AT_CELLS || k == AT_DNS ? "metrics" : k == AT_DIAL || k == AT_HANGUP ? "session" :
+	return k == AT_CONSOLE ? "operator" : k == AT_METRICS || k == AT_CELLS || k == AT_DNS || k == AT_ADDR ? "metrics" : k == AT_DIAL || k == AT_HANGUP ? "session" :
 	       k == AT_SMS ? "sms" : "diagnostics";
 }
 
@@ -7009,7 +7202,8 @@ const char *at_lease(struct at_job *j, char *detail, size_t size)
 								     j->kind == AT_CELLS ? "medvemodemd-cells" :
 								     j->kind == AT_SIM ? "medvemodemd-sim" :
 								     j->kind == AT_SLOT ? "medvemodemd-simslot" :
-								     j->kind == AT_DNS ? "medvemodemd-dns" : "medvemodemd-dial"));
+								     j->kind == AT_DNS ? "medvemodemd-dns" :
+								     j->kind == AT_ADDR ? "medvemodemd-addr" : "medvemodemd-dial"));
 	json_object_object_add(req, "purpose", json_object_new_string(j->kind == AT_SMS && jstr(j->results, "op") &&
 								      !strcmp(jstr(j->results, "op"), "ussd") ? "ussd" : purpose_of(j->kind)));
 	json_object_object_add(req, "mode", json_object_new_string("exclusive"));
@@ -7441,6 +7635,13 @@ static void at_exited(struct uloop_process *p, int ret)
 						 json_object_object_get(responses, "get_lockband"));
 		else if (!error)
 			b = mm_radio_from_at(jstr(j->results, "dialect"), responses);
+		if (b && rec) {
+			/* a profile that takes its NR lock in another form (radio.nr_lock_off) offers the LTE one only */
+			srv = served(rec);
+			if (json_object_object_get(json_object_object_get(json_object_object_get(srv, "profile"), "radio"), "nr_lock_off"))
+				mm_radio_no_nr_lock(b);
+			json_object_put(srv);
+		}
 		if (b) {
 			json_object *entry = json_object_new_object();
 
@@ -7466,6 +7667,12 @@ static void at_exited(struct uloop_process *p, int ret)
 	}
 	if (j->kind == AT_SLOT) {
 		simslot_at_exited(j, responses, error, o);
+		json_object_put(r);
+		at_finish(j, o);
+		return;
+	}
+	if (j->kind == AT_ADDR) {
+		sessaddr_at_exited(j, responses, error);
 		json_object_put(r);
 		at_finish(j, o);
 		return;
@@ -7526,13 +7733,17 @@ static void at_exited(struct uloop_process *p, int ret)
 
 		if (!heat && j->node[0] && !error)
 			heat = mm_quectel_temp_from_at(jstr(responses, MM_EP06_TEMP_COMMAND));
+		if (!heat && j->node[0] && !error && (heat = mm_fibocom_temp_from_at(jstr(responses, MM_FM350_THERMAL_COMMAND),
+										     jstr(responses, MM_FM350_SOC_TEMP_COMMAND))))
+			heat_steady_fm350(j->device_id, heat);
 
 		if (raw && ca && asprintf(&both, "%s\n%s", raw, ca) < 0)
 			both = NULL;
 		if (raw && !strcmp(jstr(j->results, "dialect") ? jstr(j->results, "dialect") : "", "quectel-ep06")) {
 			const char *serv = jstr(responses, MM_EP06_SERVING_COMMAND), *neigh = jstr(responses, MM_EP06_NEIGHBOUR_COMMAND);
+			const char *rx = jstr(responses, MM_EP06_RX_COMMAND);
 			char *mix = NULL;
-			if (asprintf(&mix, "%s\n%s\n%s", raw, serv ? serv : "", neigh ? neigh : "") >= 0) {
+			if (asprintf(&mix, "%s\n%s\n%s\n%s", raw, serv ? serv : "", neigh ? neigh : "", rx ? rx : "") >= 0) {
 				free(both);
 				both = mix;
 			}
@@ -7828,6 +8039,8 @@ const char *engine_at_port(json_object *srv, const char **why)
 	return jstr(at, "node");
 }
 
+static bool native_redo_waits(const char *id);
+
 int at_begin(struct ubus_context *ctx, struct ubus_request_data *req, json_object *rec, enum at_kind kind,
 		    const char *node, json_object *cmds, json_object *queue, int timeout_ms, json_object *extra)
 {
@@ -7838,7 +8051,10 @@ int at_begin(struct ubus_context *ctx, struct ubus_request_data *req, json_objec
 	struct at_job *j = at_slot(id, kind, &same);
 	int rc;
 
-	if (rec_busy(id)) {
+	/* a recovery done with its steps waits for the session to come back, and the engine's own dial brings it: refused,
+	 * the wait ran out every time and the dial passed the moment it gave up (the owner's FM350, 2026-12-14: «Перезапустить
+	 * соединение» brought mm4 down and up, netifd's dial was refused for 2 min, connected at once after) */
+	if (rec_busy(id) && !(kind == AT_DIAL && rec_awaits_session(id))) {
 		json_object_put(cmds);
 		json_object_put(queue);
 		json_object_put(extra);
@@ -7852,6 +8068,15 @@ int at_begin(struct ubus_context *ctx, struct ubus_request_data *req, json_objec
 		json_object_put(queue);
 		json_object_put(extra);
 		return ctx ? at_refuse(ctx, req, id, "the modem is frozen by the operator", NULL) : UBUS_STATUS_UNKNOWN_ERROR;
+	}
+	if ((kind == AT_METRICS || kind == AT_CELLS || kind == AT_SIM) && native_redo_waits(id)) {
+		/* r58's bench build: back to back on a port that did not answer yet, the reads kept «an AT job is running» for
+		 * the whole minute a replaced netdev's session waits to be brought up, and the watch took it two minutes later */
+		json_object_put(cmds);
+		json_object_put(queue);
+		json_object_put(extra);
+		return ctx ? at_refuse(ctx, req, id, "the session is being brought up again; the readings wait for it", NULL) :
+			     UBUS_STATUS_UNKNOWN_ERROR;
 	}
 	if ((kind == AT_METRICS || kind == AT_CELLS || kind == AT_SIM) && ussd_running(id)) {
 		/* bench 2026-10-16 (T99): readings beside a USSD request; they wait until it ends */
@@ -8131,6 +8356,8 @@ static int m_dial(struct ubus_context *ctx, struct ubus_object *obj,
 		}
 		if (cold)
 			json_object_object_del(dial_cold, id);
+		if ((t = radio_dial_restore(id, rec)))
+			json_object_object_add(x, "gtact", t);
 		json_object_object_add(x, "recipe", json_object_get(recipe));
 		cmds = json_object_new_array();
 		json_object_array_add(cmds, json_object_new_string("3gpp dialogue"));
@@ -8489,6 +8716,11 @@ static int m_cells(struct ubus_context *ctx, struct ubus_object *obj,
 	if (dialect && !strcmp(dialect, "quectel-ep06")) {
 		json_object_array_add(cmds, json_object_new_string(MM_EP06_SERVING_COMMAND));
 		json_object_array_add(cmds, json_object_new_string(MM_EP06_NEIGHBOUR_COMMAND));
+		/* no AT+QRSRP: the EP06 answers ERROR (r51 bench); its chains come through QMI (tx-rx info) */
+	}
+	if (profile_id && (!strcmp(profile_id, "fibocom-fm350") || !strcmp(profile_id, "fibocom-fm350-rndis"))) {
+		json_object_array_add(cmds, json_object_new_string(MM_FM350_THERMAL_COMMAND));
+		json_object_array_add(cmds, json_object_new_string(MM_FM350_SOC_TEMP_COMMAND));
 	}
 	if (!strcmp(dialect, "foxconn-t77"))
 		json_object_array_add(cmds, json_object_new_string(MM_T77_CA_COMMAND));
@@ -8598,7 +8830,7 @@ bool mm_lock_dialect(const char *dialect)
 {
 	/* r34.1: the EP06's QNWLOCK too (the owner, 2026-12-01: its neighbours shown under ModemManager, no «Lock»); its AT
 	 * port beside ModemManager's, as the T99's */
-	return dialect && (!strcmp(dialect, "foxconn-sdx") || !strcmp(dialect, "quectel-ep06"));
+	return dialect && (!strcmp(dialect, "foxconn-sdx") || !strcmp(dialect, "quectel-ep06") || !strcmp(dialect, "quectel"));
 }
 
 static bool mm_lock_beside(json_object *srv, json_object *cached, bool refresh)
@@ -8797,6 +9029,14 @@ bool rec_busy(const char *id)
 	return rj.active && id && !strcmp(rj.device_id, id);
 }
 
+/* the recovery of `id` has run its steps and verifies: what it waits for may need the engine's dial */
+static bool rec_awaits_session(const char *id)
+{
+	/* the session step's alone: a reset's verify waits for the modem's return, and the dial is not what it waits for (the
+	 * r54 audit) */
+	return rec_busy(id) && rj.level == MM_REC_SESSION && rj.phase == REC_VERIFY && !rj.proc_running;
+}
+
 static json_object *rec_state(const char *id)
 {
 	json_object *s = NULL;
@@ -8905,6 +9145,31 @@ static bool mm_state_usable(const char *s)
 
 static json_object *uplink_state(const char *key);
 
+bool rec_running(void)
+{
+	return rj.active;
+}
+
+/* the look after an operator's restart escalates to a USB reset with automatic rights only (the r52 audit) */
+static int auto_recovery;	/* defined with the watch below */
+
+bool rec_after_usb_reset(json_object *rec)
+{
+	const char *result = "";
+	char why[200] = "";
+	enum rec_outcome out;
+
+	/* the operator turned automatic recovery off (core.auto_recovery 0): the look after their restart starts no reset of
+	 * its own either, it tells them to replug (the r53 audit) */
+	if (!auto_recovery)
+		return false;
+
+	snprintf(rec_source, sizeof(rec_source), "after-restart");
+	out = rec_start(rec, MM_REC_USB_RESET, "no_session_after_restart", true, &result, why, sizeof(why));
+	rec_source[0] = '\0';
+	return out == REC_STARTED || out == REC_DONE;
+}
+
 static void rec_finish(const char *result, const char *detail)
 {
 	json_object *o = json_object_new_object(), *state = rec_state(rj.device_id);
@@ -8948,6 +9213,9 @@ static void rec_finish(const char *result, const char *detail)
 		ubus_complete_deferred_request(rj.ctx, &rj.req, UBUS_STATUS_OK);
 	}
 	rec_event(!strcmp(result, "succeeded") ? "recovery_succeeded" : "recovery_failed", detail);
+	/* the operator's restart: what comes after it is looked at (the escalated USB reset is that look's own) */
+	if (!rj.automatic && !rj.web && (rj.level == MM_REC_SOFT_RESET || rj.level == MM_REC_USB_RESET || rj.level == MM_REC_POWER))
+		after_restart_done(rj.device_id, rj.level, !strcmp(result, "succeeded"), detail);
 	/* a step «succeeded» when the session is back, not the internet (HANDOFF 200 item 10): the first reachability
 	 * answer after it says which (reach_done) */
 	if (!strcmp(result, "succeeded"))
@@ -9439,7 +9707,7 @@ static enum rec_outcome rec_start(json_object *rec, int level, const char *reaso
 				  const char **result, char *buf, size_t size)
 {
 	json_object *srv, *mm, *sess, *st;
-	const char *id = jstr(rec, "device_id"), *owner, *why, *web_why = NULL;
+	const char *id = jstr(rec, "device_id"), *owner, *why, *web_why = NULL, *against = NULL;
 	char line[96];
 	int i;
 
@@ -9519,6 +9787,8 @@ static enum rec_outcome rec_start(json_object *rec, int level, const char *reaso
 		}
 		refused = mm_recovery_gate(rec_state(id), profile, gate_owner, json_object_object_get(srv, "stability"), level,
 					   automatic, now_mono_ms(), &rec_cfg, buf, size);
+		if (!refused && !automatic)
+			against = mm_recovery_against(profile, gate_owner, level);
 		json_object_put(own);
 		if (refused) {
 			*result = "refused";
@@ -9530,6 +9800,8 @@ static enum rec_outcome rec_start(json_object *rec, int level, const char *reaso
 	memset(&rj, 0, sizeof(rj));
 	snprintf(rj.device_id, sizeof(rj.device_id), "%s", id);
 	snprintf(rj.reason, sizeof(rj.reason), "%s", reason);
+	if (against)
+		ULOG_WARN("recovery %s of %s by the operator, against the profile: %s\n", mm_recovery_level_name(level), id, against);
 	rj.level = level;
 	load.recoveries++;
 	mm = json_object_object_get(srv, "modemmanager");
@@ -9698,6 +9970,8 @@ static enum rec_outcome rec_start(json_object *rec, int level, const char *reaso
 			break;
 		}
 		rec_log("interface-down", rj.iface);
+		/* a uqmi/umbim hung on the port keeps the new session from starting (the owner's T77, 2026-12-12) */
+		stale_helpers_stop(id);
 		rj.phase = REC_SECOND;
 		uloop_timeout_set(&rj.timer, 1000);
 		break;
@@ -10899,6 +11173,12 @@ static bool ppp_of_our_interface(const char *cmd)
 
 /* Processes other than the engine (its workers keep its name), ModemManager and its proxies that have a
  * tty or cdc-wdm open: {node: "comm (pid N)"}. */
+static json_object *scan_tty_holders(void);
+json_object *port_holders_now(void)
+{
+	return scan_tty_holders();
+}
+
 static json_object *scan_tty_holders(void)
 {
 	json_object *out = json_object_new_object();
@@ -11026,6 +11306,61 @@ static const char *device_of_node(const char *node)
 	return NULL;
 }
 
+/* a process started by netifd (its proto handler's shell in between): its parents up to netifd, under proc_dir */
+static bool netifd_child(long pid)
+{
+	for (int depth = 0; pid > 1 && depth < 8; depth++) {
+		char path[PATH_MAX], buf[512], *p;
+		FILE *f;
+		long ppid;
+
+		snprintf(path, sizeof(path), "%s/%ld/stat", proc_dir, pid);
+		if (!(f = fopen(path, "r")))
+			return false;
+		if (!fgets(buf, sizeof(buf), f)) {
+			fclose(f);
+			return false;
+		}
+		fclose(f);
+		/* «pid (comm) state ppid …»: the comm may hold spaces and parentheses, the last ')' ends it */
+		if (!(p = strrchr(buf, ')')) || sscanf(p + 1, " %*c %ld", &ppid) != 1)
+			return false;
+		snprintf(path, sizeof(path), "%s/%ld/comm", proc_dir, ppid);
+		if ((f = fopen(path, "r"))) {
+			char comm[64] = "";
+
+			if (fgets(comm, sizeof(comm), f))
+				comm[strcspn(comm, "\n")] = '\0';
+			fclose(f);
+			if (!strcmp(comm, "netifd"))
+				return true;
+		}
+		pid = ppid;
+	}
+	return false;
+}
+
+/* netifd's uqmi/umbim of the interface the engine wrote: the protocol of the ledger's interface, and a child of netifd
+ * (the r54 audit: a uqmi run by hand on the port was hidden as ours); pid 0: not known, not ours */
+bool own_helper(const char *id, const char *who, long pid)
+{
+	const char *proto;
+	bool qmi = who && !strncmp(who, "uqmi", 4) && (!who[4] || who[4] == ' ' || who[4] == '(');
+	bool mbim = who && !strncmp(who, "umbim", 5) && (!who[5] || who[5] == ' ' || who[5] == '(');
+	const char *pp = who ? strstr(who, "(pid ") : NULL;
+
+	/* the engine's own eSIM bridge (esim-apdu, run for an eSIM read or switch on the page): the owner's FM350 journal
+	 * said «held by another program: esim-apdu» and «released» around each read (2026-12-15) */
+	if (who && !strncmp(who, "esim-apdu", 9) && (!who[9] || who[9] == ' ' || who[9] == '('))
+		return true;
+	if (!id || (!qmi && !mbim))
+		return false;
+	if (!pid && pp)
+		pid = strtol(pp + 5, NULL, 10);
+	proto = mm_netcfg_ledger_proto(mm_cfgtxn_ledger(&cfg, id));
+	return proto && !strcmp(proto, qmi ? "qmi" : "mbim") && pid > 0 && netifd_child(pid);
+}
+
 /* "tom_modem (pid 812)" and "tom_modem (pid 940)": one program */
 static bool holder_program_is(const char *a, const char *b)
 {
@@ -11078,6 +11413,10 @@ static void holders_note(json_object *before, json_object *after)
 			if (managed)
 				continue;
 		}
+		/* netifd's uqmi/umbim of the interface the engine wrote: the owner's T77 journal said «held by another
+		 * program, uqmi» of its own QMI interface (2026-12-12); a hung one is stale_helpers_stop's */
+		if (own_helper(id, w, 0))
+			continue;
 		/*
 		 * bench 2026-10-20 (FM350 handed to QModem): "ttyUSB7 is held by another program, tom_modem (pid N)" every
 		 * 15..45 s, a new pid each time: QModem runs its AT tool anew for every look. The same program taking the
@@ -11099,11 +11438,13 @@ static void holders_note(json_object *before, json_object *after)
 		ULOG_WARN("%s: %s is held by another program, %s; the engine leaves it alone\n", id, node, w);
 	}
 	json_object_object_foreach(before, node2, who2) {
-		(void)who2;
 		if (jstr(after, node2) || !registry.devices || !(id = device_of_node(node2)))
 			continue;
 		/* a repeating holder's comings and goings: its first release only */
 		if (json_object_get_int(json_object_object_get(json_object_object_get(holders_known, node2), "repeats")))
+			continue;
+		/* the release of a holder never said held (netifd's uqmi, the engine's esim-apdu, QModem's own tom_modem) */
+		if (!holder_program_is(jstr(json_object_object_get(holders_known, node2), "who"), json_object_get_string(who2)))
 			continue;
 		mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "port-released", node2);
 		history_dirty = true;
@@ -11491,6 +11832,51 @@ static json_object *twin_network(void)
 	return twin_net;
 }
 
+/*
+ * The present modem a gone modem's interface lands on, or NULL. ModemManager's interface names the USB port: the
+ * modem now in that port with its own interface on the same device. A qmi or mbim interface names the control node:
+ * the modem whose control port it is now (the owner's OPIZ3, 2026-12-14: mm7, proto qmi on /dev/cdc-wdm0, of a
+ * T77 no longer plugged in, ran uqmi on the T99W175 that got cdc-wdm0 every 70 s; ModemManager lost the modem
+ * each time, Modem/15 to /29 in eight minutes, and the T99 never registered). A frozen modem is not a victim.
+ */
+static const char *twin_victim(json_object *devs, const char *id, const char *iface, const char *proto, const char *dev,
+			       json_object *net)
+{
+	bool node = !strcmp(proto, "qmi") || !strcmp(proto, "mbim");
+
+	if (strcmp(proto, "modemmanager") && !node)
+		return NULL;
+	if (node && strncmp(dev, "/dev/", 5))
+		return NULL;
+	if (node) {
+		json_object *brec = mm_registry_lookup_node(&registry, dev), *ctl;
+		const char *bid = jstr(brec, "device_id");
+
+		if (!bid || !strcmp(bid, id) || frozen(bid))
+			return NULL;
+		/* the control port only: a tty or a netdev of the same name is not what uqmi/umbim open */
+		ctl = json_object_object_get(json_object_object_get(brec, "ports"), "control");
+		for (size_t i = 0; ctl && i < json_object_array_length(ctl); i++) {
+			const char *c = json_object_get_string(json_object_array_get_idx(ctl, i));
+
+			if (c && !strcmp(c, dev))
+				return bid;
+		}
+		return NULL;
+	}
+	json_object_object_foreach(devs, bid, bled) {
+		const char *bif = jstr(bled, "interface");
+		json_object *brec, *bsec;
+
+		if (!strcmp(bid, id) || (bif && !strcmp(bif, iface)) || frozen(bid) ||
+		    !(brec = mm_registry_find(&registry, bid)) || !json_object_get_boolean(json_object_object_get(brec, "present")))
+			continue;
+		if (bif && (bsec = json_object_object_get(net, bif)) && jstr(bsec, "device") && !strcmp(jstr(bsec, "device"), dev))
+			return bid;
+	}
+	return NULL;
+}
+
 static void port_twin_park(json_object *devs)
 {
 	json_object *net;
@@ -11522,41 +11908,44 @@ static void port_twin_park(json_object *devs)
 			json_object_object_del(twin_parked, json_object_get_string(json_object_array_get_idx(gone, g)));
 		json_object_put(gone);
 	}
+	/* a modem not configured yet can be the one a gone modem's qmi/mbim interface drives: any present one counts */
+	if (absent && !present) {
+		json_object_object_foreach(registry.devices, rid, rrec) {
+			if (json_object_get_boolean(json_object_object_get(rrec, "present")) && !frozen(rid)) {
+				present = true;
+				break;
+			}
+		}
+	}
 	/* a frozen modem is touched by no one: its interface is not parked, and it parks no other one */
 	if (!absent || !present || !(net = twin_network()))
 		return;
 	json_object_object_foreach(devs, id, led) {
-		const char *iface = jstr(led, "interface"), *dev, *proto;
+		const char *iface = jstr(led, "interface"), *dev, *proto, *bid;
 		json_object *rec = iface ? mm_registry_find(&registry, id) : NULL, *sec, *st;
+		char bidbuf[192];
+		bool live;
 
 		if (!iface || (rec && json_object_get_boolean(json_object_object_get(rec, "present"))) || frozen(id) ||
-		    !(sec = json_object_object_get(net, iface)) || !(proto = jstr(sec, "proto")) ||
-		    strcmp(proto, "modemmanager") || !(dev = jstr(sec, "device")))
+		    !(sec = json_object_object_get(net, iface)) || !(proto = jstr(sec, "proto")) || !(dev = jstr(sec, "device")))
 			continue;
-		json_object_object_foreach(devs, bid, bled) {
-			const char *bif = jstr(bled, "interface");
-			json_object *brec, *bsec;
-			bool live;
-
-			if (!strcmp(bid, id) || !bif || !strcmp(bif, iface) ||
-			    !(brec = mm_registry_find(&registry, bid)) || !json_object_get_boolean(json_object_object_get(brec, "present")) ||
-			    !(bsec = json_object_object_get(net, bif)) || !jstr(bsec, "device") || strcmp(jstr(bsec, "device"), dev) ||
-			    frozen(bid))
-				continue;
-			if (!(st = netifd_call(iface, "status")))
-				break;
-			live = json_object_get_boolean(json_object_object_get(st, "up")) ||
-			       json_object_get_boolean(json_object_object_get(st, "pending")) ||
-			       json_object_get_boolean(json_object_object_get(st, "autostart"));
-			json_object_put(st);
-			if (!live)
-				goto drop;
+		if (!(bid = twin_victim(devs, id, iface, proto, dev, net)))
+			continue;
+		snprintf(bidbuf, sizeof(bidbuf), "%s", bid);
+		bid = bidbuf;
+		if (!(st = netifd_call(iface, "status")))
+			continue;
+		live = json_object_get_boolean(json_object_object_get(st, "up")) ||
+		       json_object_get_boolean(json_object_object_get(st, "pending")) ||
+		       json_object_get_boolean(json_object_object_get(st, "autostart"));
+		json_object_put(st);
+		if (live) {
 			/* said and kept only once netifd took it down (the external audit of fb354160, IF-01: the event came before
 			 * the call, whatever it answered); a refused down is tried again on the next tick */
 			if (!netifd_do(iface, "down")) {
 				ULOG_WARN("interface %s of %s: netifd did not take it down (%s sits in its port now); tried again\n",
 					  iface, id, bid);
-				break;
+				continue;
 			}
 			ULOG_INFO("interface %s of %s taken down: %s sits in its port now (%s)\n", iface, id, bid, dev);
 			if (!json_object_object_get(twin_parked, id)) {
@@ -11564,46 +11953,44 @@ static void port_twin_park(json_object *devs)
 				history_dirty = true;
 			}
 			json_object_object_add(twin_parked, id, json_object_new_string(bid));
-drop:
-			/* and out of the config: taken down only, netifd started it again at the next boot before the engine ran,
-			 * and it took the modem in its port first (a tester's T99W175 mm1 on an EP06-E, 2026-12-08: «сами уже будем
-			 * чистить такие интерфейсы?»). The gone modem's name and settings stay; back, it gets an interface again.
-			 * Busy (another change applied): the next tick */
-			{
-				/* the release frees the ledger's strings and changes the devices being walked: copied, and the walk
-				 * ends here (one a tick) */
-				char did[192], dif[64], dbid[192];
-				json_object *r;
-				const char *rs;
+		}
+		/* and out of the config: taken down only, netifd started it again at the next boot before the engine ran,
+		 * and it took the modem in its port first (a tester's T99W175 mm1 on an EP06-E, 2026-12-08: «сами уже будем
+		 * чистить такие интерфейсы?»). The gone modem's name and settings stay; back, it gets an interface again.
+		 * Busy (another change applied): the next tick */
+		{
+			/* the release frees the ledger's strings and changes the devices being walked: copied, and the walk
+			 * ends here (one a tick) */
+			char did[192], dif[64];
+			json_object *r;
+			const char *rs;
 
-				snprintf(did, sizeof(did), "%s", id);
-				snprintf(dif, sizeof(dif), "%s", iface);
-				snprintf(dbid, sizeof(dbid), "%s", bid);
-				r = iface_drop(did, dif, false);
-				rs = jstr(r, "status");
-				id = did; iface = dif; bid = dbid;
+			snprintf(did, sizeof(did), "%s", id);
+			snprintf(dif, sizeof(dif), "%s", iface);
+			r = iface_drop(did, dif, false);
+			rs = jstr(r, "status");
+			id = did; iface = dif;
 
-				if (rs && (!strcmp(rs, "committed") || !strcmp(rs, "unchanged"))) {
-					char detail[96];
+			if (rs && (!strcmp(rs, "committed") || !strcmp(rs, "unchanged"))) {
+				char detail[96];
 
-					ULOG_INFO("interface %s of %s removed: %s sits in its port now\n", iface, id, bid);
-					snprintf(detail, sizeof(detail), "%s: another modem in its port", iface);
-					mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "iface-removed", detail);
-					history_dirty = true;
-				} else if (rs && strcmp(rs, "busy")) {
-					ULOG_WARN("interface %s of %s: not removed (%s: %s)\n", iface, id, rs,
-						  jstr(r, "reason") ? jstr(r, "reason") : jstr(r, "error") ? jstr(r, "error") : "-");
-				}
-				/* the transaction refused (no «interface» in the answer): the ledger is as it was, so the walk goes on
-				 * to the next modem, one stuck interface does not hold the others back (the external audit of a7e08d2b);
-				 * anything else may have changed the ledger: the walk ends here */
-				if (rs && strcmp(rs, "busy") && !json_object_object_get(r, "interface")) {
-					json_object_put(r);
-					break;
-				}
-				json_object_put(r);
-				return;
+				ULOG_INFO("interface %s of %s removed: %s sits in its port now\n", iface, id, bid);
+				snprintf(detail, sizeof(detail), "%s: another modem in its port", iface);
+				mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "iface-removed", detail);
+				history_dirty = true;
+			} else if (rs && strcmp(rs, "busy")) {
+				ULOG_WARN("interface %s of %s: not removed (%s: %s)\n", iface, id, rs,
+					  jstr(r, "reason") ? jstr(r, "reason") : jstr(r, "error") ? jstr(r, "error") : "-");
 			}
+			/* the transaction refused (no «interface» in the answer): the ledger is as it was, so the walk goes on
+			 * to the next modem, one stuck interface does not hold the others back (the external audit of a7e08d2b);
+			 * anything else may have changed the ledger: the walk ends here */
+			if (rs && strcmp(rs, "busy") && !json_object_object_get(r, "interface")) {
+				json_object_put(r);
+				continue;
+			}
+			json_object_put(r);
+			return;
 		}
 	}
 }
@@ -11706,6 +12093,13 @@ static void iface_retry_fired(struct uloop_timeout *t)
 			}
 			json_object_object_add(dn, "at", json_object_new_int64((long long)time(NULL)));
 			json_object_object_add(dn, "mono", json_object_new_int64(now));
+		}
+		/* ModemManager let go of the modem for its eSIM (mgr_esim.c): every up meanwhile finds no modem and only climbs the
+		 * steps, so the first try after the hold came 5-10 min later (the owner's DW5821e-eSIM, 2026-12-14: «после ручной
+		 * проверки eSIM модем автоматом не вернулся»); the steps start afresh once ModemManager has it again */
+		if (iface && esim_holds && json_object_object_get(esim_holds, id)) {
+			json_object_object_del(iface_retries, id);
+			continue;
 		}
 		/* «Приостановить управление» takes the interface down; that down is not netifd's give-up to repair (the external
 		 * audit of r33, #1: a frozen modem was raised again 30 s later) */
@@ -12813,6 +13207,10 @@ static bool iface_rebuild_if_unusable(json_object *rec, const char *id, const ch
 	return true;
 }
 
+/* an attachment this soon after a level of the watch started or ended is its own (a reset re-enumerates in seconds, a
+ * reboot and ModemManager's probe take a minute or two) */
+#define WATCH_OWN_ATTACH_MS (3 * 60 * 1000LL)
+
 static void watch_run(struct uloop_timeout *t)
 {
 	struct mm_watch_cfg cfg = watch_cfg();
@@ -12838,6 +13236,11 @@ static void watch_run(struct uloop_timeout *t)
 				json_object_object_add(k, "memo_reason", json_object_new_string("control_hung"));
 				json_object_object_add(k, "memo_tried", json_object_get(json_object_object_get(w, "tried")));
 				json_object_object_add(k, "memo_at", json_object_new_int64(now));
+				/* what tells its return after the reset from a replug by hand */
+				if (json_object_object_get(w, "gen"))
+					json_object_object_add(k, "gen", json_object_get(json_object_object_get(w, "gen")));
+				if (json_object_object_get(w, "last_start"))
+					json_object_object_add(k, "last_start", json_object_get(json_object_object_get(w, "last_start")));
 				json_object_object_add(watches, id, k);
 			} else if (w && !(m && !strcmp(m, "control_hung") && !r)) {
 				json_object_object_del(watches, id);
@@ -12850,12 +13253,17 @@ static void watch_run(struct uloop_timeout *t)
 		{
 			/* a new attachment (re-plugged, a new USB configuration) starts the finding's wait over: the control step
 			 * 4 s after the DW5821e came back in QMI cancelled ModemManager's first probe, the wait counted from
-			 * before (the owner, 2026-12-09); the levels tried stay */
+			 * before (the owner, 2026-12-09). The levels tried stay when a level of the watch made it; a modem that
+			 * came back by itself starts a new episode (mm_watch_new_attachment) */
 			long long gen = json_object_get_int64(json_object_object_get(rec, "generation"));
 			json_object *g = json_object_object_get(st, "gen");
 
-			if (g && json_object_get_int64(g) != gen && json_object_object_get(st, "since"))
-				json_object_object_add(st, "since", json_object_new_int64(now));
+			if (g && json_object_get_int64(g) != gen) {
+				if (!mm_watch_new_attachment(st, now, WATCH_OWN_ATTACH_MS))
+					ULOG_INFO("watch %s: the modem came back by itself (attachment %lld): a new episode\n", id, gen);
+				if (json_object_object_get(st, "since"))
+					json_object_object_add(st, "since", json_object_new_int64(now));
+			}
 			json_object_object_add(st, "gen", json_object_new_int64(gen));
 		}
 		srv = served(rec);
@@ -13092,7 +13500,6 @@ const char *daemon_modem_label(const char *id, char *buf, size_t size)
  * After each read of ModemManager they follow the modem by a salted hash of its IMEI: into the port it
  * moved to, or parked while another modem sits where it was. The IMEI is never written down or logged.
  */
-static char id_salt[80];
 static int id_salt_state;		/* 0 not read yet, 1 read, -1 no randomness */
 static json_object *web_id_keys;	/* device id -> {generation, key}: a router-mode stick's salted IMEI key from its web */
 static json_object *id_shared;		/* IMEI keys seen on two modems at once (<state>/imei-shared.json): no follow by them */
@@ -13122,6 +13529,7 @@ static void id_shared_save(void)
 		ULOG_WARN("the IMEI keys shared by two modems could not be saved\n");
 }
 
+static char id_salt[80];
 static bool id_salt_ready(void)
 {
 	char path[PATH_MAX];
@@ -13268,7 +13676,211 @@ static void forget_moved(const char *from, const char *to)
 	    !(rec = json_object_object_get(registry.devices, from)) || json_object_get_boolean(json_object_object_get(rec, "present")))
 		return;
 	ULOG_INFO("%s moved to %s: its old record is dropped\n", from, to);
-	json_object_object_del(registry.devices, from);
+	mm_registry_drop_absent(&registry, from);
+}
+
+/*
+ * The same with no settings to move (the owner's T77, 2026-12-14: no name of its own, its interface removed when another
+ * modem took its port; put in the next port it was shown twice, the absent one «отключён от USB» until removed by hand).
+ * The keys that tell a unit apart are kept for every port- or path-keyed record while it is here (id-keys.json):
+ * its IMEI from ModemManager or from its web (a HiLink's, a router-mode stick's), and its SIM key (its IMEI or USB
+ * identity with its SIM's IMSI, for a stick whose web gives no IMEI). An absent record goes when one of its keys is on
+ * exactly one present modem of the same VID:PID in another port. A model's USB identity alone is no key: two sticks of
+ * one model share it. As another modem manager does with a profile found in another port (serial, then IMEI): moved, the old
+ * one deleted.
+ */
+static json_object *id_keys;
+static bool id_keys_loaded;
+static bool id_keys_unsaved;		/* a write failed (a full flash): tried again, at most every 10 s */
+static long long id_keys_tried;
+
+/* the r54 audit: no state dir made, the file left at the umask's 0644, a failed rename taken for saved and never tried
+ * again until a key changed (the phantom cards back after a reboot) */
+static void id_keys_save(void)
+{
+	id_keys_tried = now_mono_ms();
+	/* 0600 from its creation: no moment the salted keys are readable by others (the r55 audit) */
+	if (!state_file_put(state_dir, "id-keys.json", id_keys, 0600)) {
+		if (!id_keys_unsaved)
+			ULOG_WARN("the keys that tell modems apart could not be saved (%s): tried again\n", strerror(errno));
+		id_keys_unsaved = true;
+		return;
+	}
+	id_keys_unsaved = false;
+}
+
+/* `kind` "hw" (its IMEI, from ModemManager or its web) or "sim" (its SIM key) */
+static void id_keys_add(json_object *strong, const char *id, const char *kind, const char *key)
+{
+	json_object *e, *a;
+
+	if (!id || !key || !*key || (id_shared_keys() && json_object_object_get(id_shared_keys(), key)))
+		return;
+	if (!json_object_object_get_ex(strong, id, &e)) {
+		e = json_object_new_object();
+		json_object_object_add(strong, id, e);
+	}
+	if (!json_object_object_get_ex(e, kind, &a)) {
+		a = json_object_new_array();
+		json_object_object_add(e, kind, a);
+	}
+	json_object_array_add(a, json_object_new_string(key));
+}
+
+/* the keys of `kind` in `now`, else (the same attachment) those kept: a source silent for a pass (ModemManager's IMEI
+ * read again, a web not answering) wipes no evidence (the r54 audit), and a SIM taken out leaves the last one known */
+static json_object *id_keys_kind(json_object *was, json_object *now, const char *kind, bool same, json_object *shared)
+{
+	json_object *out = json_object_new_array(), *src[2] = { json_object_object_get(now, kind), same ? json_object_object_get(was, kind) : NULL };
+	int s;
+
+	for (s = 0; s < 2; s++) {
+		size_t i, j;
+
+		if (s && json_object_array_length(out) && strcmp(kind, "hw"))
+			break;
+		for (i = 0; json_object_is_type(src[s], json_type_array) && i < json_object_array_length(src[s]); i++) {
+			const char *k = json_object_get_string(json_object_array_get_idx(src[s], i));
+			bool dup = false;
+
+			if (!k || !*k || (shared && json_object_object_get(shared, k)))
+				continue;
+			for (j = 0; j < json_object_array_length(out); j++)
+				dup = dup || !strcmp(json_object_get_string(json_object_array_get_idx(out, j)), k);
+			if (!dup)
+				json_object_array_add(out, json_object_new_string(k));
+		}
+	}
+	return out;
+}
+
+/* this run of the engine: generations restart with it, so a kept generation means the same unit in this run only */
+static const char *id_keys_run(void)
+{
+	static char run[40];
+
+	if (!run[0])
+		snprintf(run, sizeof(run), "%lld-%ld", (long long)time(NULL), (long)getpid());
+	return run;
+}
+
+static void forget_moved_by_key(json_object *strong)
+{
+	json_object *absent, *present, *drop, *shared = id_shared_keys();
+	bool dirty = false;
+	size_t i;
+
+	if (!id_keys_loaded) {
+		char path[PATH_MAX];
+
+		snprintf(path, sizeof(path), "%s/id-keys.json", state_dir);
+		id_keys = json_object_from_file(path);
+		if (!id_keys || !json_object_is_type(id_keys, json_type_object)) {
+			json_object_put(id_keys);
+			id_keys = json_object_new_object();
+		}
+		id_keys_loaded = true;
+	}
+	if (!registry.devices)
+		return;
+	absent = json_object_new_array();
+	present = json_object_new_array();
+	/* what is kept of each port-keyed record here now, for when it is gone: its keys of this attachment, and the records
+	 * of its VID:PID beside it (never the same unit) */
+	json_object_object_foreach(registry.devices, sid, rec) {
+		json_object *was = json_object_object_get(id_keys, sid), *now = json_object_object_get(strong, sid), *e, *with;
+		const char *att = jstr(rec, "attachment_id") ? jstr(rec, "attachment_id") : "";
+		bool same;
+
+		if (!json_object_get_boolean(json_object_object_get(rec, "present"))) {
+			if (!frozen(sid))
+				json_object_array_add(absent, json_object_new_string(sid));
+			continue;
+		}
+		json_object_array_add(present, json_object_new_string(sid));
+		if ((strncmp(sid, "usb-port:", 9) && strncmp(sid, "usb-path:", 9)) || !jstr(rec, "vidpid"))
+			continue;
+		/* the keys kept are of this unit only: the same attachment and VID:PID, seen without a break by this run of
+		 * the engine. Another modem of the model in the port (a new generation), or the port after a restart, starts
+		 * from what it says itself, so two units' IMEIs never merge into one record (the r55 audit) */
+		same = was && jstr(was, "attachment") && !strcmp(jstr(was, "attachment"), att) && jstr(was, "vidpid") &&
+		       !strcmp(jstr(was, "vidpid"), jstr(rec, "vidpid")) && jstr(was, "run") && !strcmp(jstr(was, "run"), id_keys_run()) &&
+		       json_object_get_int64(json_object_object_get(was, "generation")) == json_object_get_int64(json_object_object_get(rec, "generation"));
+		e = json_object_new_object();
+		json_object_object_add(e, "vidpid", json_object_new_string(jstr(rec, "vidpid")));
+		json_object_object_add(e, "attachment", json_object_new_string(att));
+		json_object_object_add(e, "run", json_object_new_string(id_keys_run()));
+		json_object_object_add(e, "generation", json_object_new_int64(json_object_get_int64(json_object_object_get(rec, "generation"))));
+		json_object_object_add(e, "hw", id_keys_kind(was, now, "hw", same, shared));
+		json_object_object_add(e, "sim", id_keys_kind(was, now, "sim", same, shared));
+		with = json_object_new_array();
+		if (same) {
+			json_object *old = json_object_object_get(was, "with");
+
+			for (i = 0; json_object_is_type(old, json_type_array) && i < json_object_array_length(old); i++)
+				json_object_array_add(with, json_object_get(json_object_array_get_idx(old, i)));
+		}
+		json_object_object_foreach(registry.devices, oid, other) {
+			bool seen = false;
+
+			if (!strcmp(oid, sid) || !json_object_get_boolean(json_object_object_get(other, "present")) ||
+			    !jstr(other, "vidpid") || strcmp(jstr(other, "vidpid"), jstr(rec, "vidpid")))
+				continue;
+			for (i = 0; i < json_object_array_length(with); i++)
+				seen = seen || !strcmp(json_object_get_string(json_object_array_get_idx(with, i)), oid);
+			if (!seen)
+				json_object_array_add(with, json_object_new_string(oid));
+		}
+		json_object_object_add(e, "with", with);
+		if (!json_object_array_length(json_object_object_get(e, "hw")) && !json_object_array_length(json_object_object_get(e, "sim")) &&
+		    !json_object_array_length(with)) {
+			json_object_put(e);
+			if (was) {
+				json_object_object_del(id_keys, sid);
+				dirty = true;
+			}
+			continue;
+		}
+		if (was && !strcmp(json_object_to_json_string(was), json_object_to_json_string(e))) {
+			json_object_put(e);
+			continue;
+		}
+		json_object_object_add(id_keys, sid, e);
+		dirty = true;
+	}
+	drop = mm_identity_moved(id_keys, absent, present, shared);
+	for (i = 0; i < json_object_array_length(drop); i++) {
+		json_object *m = json_object_array_get_idx(drop, i), *rec = json_object_object_get(registry.devices, jstr(m, "from"));
+		char detail[200];
+
+		snprintf(detail, sizeof(detail), "%.160s", jstr(rec, "attachment_id") ? jstr(rec, "attachment_id") : jstr(m, "from"));
+		ULOG_INFO("%s is the modem that left %s: the absent record goes\n", jstr(m, "to"), jstr(m, "from"));
+		mm_history_add(&history, jstr(m, "to"), (long long)time(NULL), now_mono_ms(), "moved", detail);
+		history_dirty = true;
+		forget_moved(jstr(m, "from"), jstr(m, "to"));
+		json_object_object_del(id_keys, jstr(m, "from"));
+		dirty = true;
+	}
+	json_object_put(drop);
+	json_object_put(absent);
+	json_object_put(present);
+	/* a record forgotten by the operator, or pruned, takes its keys along */
+	{
+		json_object *gone = json_object_new_array();
+
+		json_object_object_foreach(id_keys, kid, kv) {
+			(void)kv;
+			if (!json_object_object_get(registry.devices, kid))
+				json_object_array_add(gone, json_object_new_string(kid));
+		}
+		for (i = 0; i < json_object_array_length(gone); i++) {
+			json_object_object_del(id_keys, json_object_get_string(json_object_array_get_idx(gone, i)));
+			dirty = true;
+		}
+		json_object_put(gone);
+	}
+	if (dirty || (id_keys_unsaved && now_mono_ms() - id_keys_tried >= 10000))
+		id_keys_save();
 }
 
 /*
@@ -13664,7 +14276,7 @@ static void identity_sync(void)
 
 static void identity_sync_on(json_object *img)
 {
-	json_object *present, *ops, *cur, *checked, *apply, *rekey;
+	json_object *present, *ops, *cur, *checked, *apply, *rekey, *strong;
 	char key[MM_IMEI_KEY_SIZE], err[160];
 	size_t i;
 
@@ -13675,12 +14287,14 @@ static void identity_sync_on(json_object *img)
 		return;
 	present = json_object_new_object();
 	rekey = json_object_new_array();
+	strong = json_object_new_object();
 	if (mm_devices) {
 		json_object_object_foreach(mm_devices, id, m) {
 			if (!mm_valid_imei(jstr(m, "imei")))
 				continue;
 			mm_imei_key(id_salt, jstr(m, "imei"), key);
 			json_object_object_add(present, id, json_object_new_string(key));
+			id_keys_add(strong, id, "hw", key);
 		}
 	}
 	/*
@@ -13707,6 +14321,8 @@ static void identity_sync_on(json_object *img)
 			if (wk) {
 				json_object *ro, *fz = frozen_map ? json_object_object_get(frozen_map, rid) : NULL;
 				size_t r;
+
+				id_keys_add(strong, rid, "hw", wk);
 
 				mm_imei_key(id_salt, tuple, key);
 				ro = mm_identity_rekey(img, rid, key, wk);
@@ -13757,6 +14373,16 @@ static void identity_sync_on(json_object *img)
 		ULOG_WARN("two modems report the same IMEI: their names and settings stay with their USB ports\n");
 		id_shared_save();
 	}
+	{
+		json_object *ids, *sims = sim_keys_now(&ids);
+
+		json_object_object_foreach(sims, sid, sk)
+			id_keys_add(strong, sid, "sim", json_object_get_string(sk));
+		json_object_put(sims);
+		json_object_put(ids);
+	}
+	forget_moved_by_key(strong);
+	json_object_put(strong);
 	/* the keys change first; the follow runs on the next pass, on the image they made */
 	if (json_object_array_length(rekey)) {
 		json_object_put(present);
@@ -13785,7 +14411,7 @@ static void identity_sync_on(json_object *img)
 		json_object *ids, *sims = sim_keys_now(&ids);
 
 		json_object_put(ops);
-		ops = mm_identity_follow_sim(img, sims, ids);
+		ops = mm_identity_follow_sim(img, sims, ids, id_keys, id_shared_keys());
 		json_object_put(sims);
 		json_object_put(ids);
 	}
@@ -15128,6 +15754,106 @@ static json_object *failover_opts(bool active)
 	return o;
 }
 
+/*
+ * Failover's memory of each route (its base, the metric it was moved to) kept in RAM across engine restarts (the owner's
+ * WBR3000 on r51, 2026-12-10: a wired WAN put behind a pinned modem at 50000 -> 60000 -> 70000, +10000 at every restart
+ * of the engine while pinned). A new engine took the metric it found, the penalty already given, for netifd's base and
+ * gave the penalty again; the unpin then went back to that base. RAM only: a reboot gives netifd's routes afresh.
+ */
+static char *fo_saved;		/* the last text written: no size limit (a large fleet stopped being saved at 4 KB, the r53 audit) */
+static bool fo_first_done;	/* failover's first turn of this engine has looked at netifd's metrics */
+static bool fo_journal;		/* failover.json was there: an engine of r53 or later ran since the boot */
+static json_object *fo_loaded, *fo_loaded6;	/* the devices the journal had: only their bases are healed */
+/* with no journal, a route a whole number of penalties over netifd's metric: maybe a penalty an engine before r53 left at
+ * its stop, maybe another service's route. Never taken back by itself (the r55 audit: a service's own 40100 over
+ * netifd's 100 went to 100 on the first start); the dashboard shows it and «Восстановить приоритет» takes it back */
+static json_object *fo_older, *fo_older6;
+static bool fo_heal_bases(json_object *state, json_object *loaded, const char *only, long long penalty, json_object *routes, bool v6);
+
+static void fo_save(void)
+{
+	json_object *o;
+	const char *text;
+	char path[PATH_MAX];
+
+	if (!run_dir || !fo_state || snprintf(path, sizeof(path), "%s/failover.json", run_dir) >= (int)sizeof(path))
+		return;
+	o = json_object_new_object();
+	json_object_object_add(o, "v4", json_object_get(fo_state));
+	json_object_object_add(o, "v6", fo_state6 ? json_object_get(fo_state6) : json_object_new_object());
+	/* the routes waiting for the operator's word: still offered after a restart (it finds the journal and looks no more) */
+	if (fo_older && json_object_object_length(fo_older))
+		json_object_object_add(o, "older4", json_object_get(fo_older));
+	if (fo_older6 && json_object_object_length(fo_older6))
+		json_object_object_add(o, "older6", json_object_get(fo_older6));
+	text = json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN);
+	if (!fo_saved || strcmp(text, fo_saved)) {
+		/* kept when empty too: the file says an engine of r55 or later ran since the boot, so a route it has no record
+		 * of is not ours (an empty journal removed made a restarted engine take an admin's route for an old penalty,
+		 * the r54 audit) */
+		char tmp[PATH_MAX + 8];
+
+		mkdir(run_dir, 0755);
+		snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+		if (json_object_to_file_ext(tmp, o, JSON_C_TO_STRING_PLAIN) || rename(tmp, path))
+			goto out;
+		free(fo_saved);
+		fo_saved = strdup(text);
+	}
+out:
+	json_object_put(o);
+}
+
+/* a saved state with the devices of the right shape only: an object with integer base and set per device (a file of the
+ * right syntax but another shape is not taken on faith, the r53 audit); a new object */
+static json_object *fo_state_checked(json_object *v)
+{
+	json_object *out = json_object_new_object();
+
+	json_object_object_foreach(v, dev, st) {
+		json_object *b = json_object_object_get(st, "base"), *t = json_object_object_get(st, "set");
+
+		if (!*dev || strlen(dev) > IFNAMSIZ || !json_object_is_type(st, json_type_object) ||
+		    !json_object_is_type(b, json_type_int) || !json_object_is_type(t, json_type_int) ||
+		    json_object_get_int64(b) < 0 || json_object_get_int64(t) < 0) {
+			ULOG_WARN("failover: the saved state of %s is not of the expected shape; left out\n", dev);
+			continue;
+		}
+		json_object_object_add(out, dev, json_object_get(st));
+	}
+	return out;
+}
+
+/* the memory a previous engine left, once, before failover's first look at the routes */
+static void fo_load(void)
+{
+	static bool loaded;
+	json_object *o, *v;
+	char path[PATH_MAX];
+
+	if (loaded || !run_dir || snprintf(path, sizeof(path), "%s/failover.json", run_dir) >= (int)sizeof(path))
+		return;
+	loaded = true;
+	fo_journal = !access(path, F_OK);
+	if (!(o = json_object_from_file(path)))
+		return;
+	if ((v = json_object_object_get(o, "v4")) && json_object_is_type(v, json_type_object) && !fo_state)
+		fo_state = fo_state_checked(v);
+	if ((v = json_object_object_get(o, "v6")) && json_object_is_type(v, json_type_object) && !fo_state6)
+		fo_state6 = fo_state_checked(v);
+	if ((v = json_object_object_get(o, "older4")) && json_object_is_type(v, json_type_object) && !fo_older)
+		fo_older = fo_state_checked(v);
+	if ((v = json_object_object_get(o, "older6")) && json_object_is_type(v, json_type_object) && !fo_older6)
+		fo_older6 = fo_state_checked(v);
+	if (fo_state)
+		json_object_deep_copy(fo_state, &fo_loaded, NULL);
+	if (fo_state6)
+		json_object_deep_copy(fo_state6, &fo_loaded6, NULL);
+	json_object_put(o);
+	if (fo_state)
+		ULOG_INFO("failover: the routes' bases kept by the previous engine taken over\n");
+}
+
 /* the IPv6 default routes of the main table (the proc file mixes every table) */
 static json_object *failover_routes6(void)
 {
@@ -15143,6 +15869,7 @@ static json_object *failover_routes6(void)
 }
 
 static json_object *fo_reasons;		/* dev -> {reason, since}: kept from the move away to the move back */
+static bool rr_running;			/* route_repair's helper runs (failover waits for it) */
 static char fo_switch_from[IFNAMSIZ + 1], fo_switch_to[IFNAMSIZ + 1];	/* the carrier the running moves change */
 static void carrier_switched(const char *from, const char *to, const char *why);
 
@@ -15180,6 +15907,9 @@ static pid_t failover_exec(const char *const *argv)
 		execv(argv[0], (char *const *)argv);
 		_exit(127);
 	}
+	/* and in the parent too: a kill(-pid) before the child ran its setpgid found no group (the r53 audit) */
+	if (pid > 0)
+		setpgid(pid, pid);
 	return pid;
 }
 
@@ -15193,6 +15923,28 @@ static pid_t wait_child(pid_t pid, int *status)
 	while ((r = waitpid(pid, status, 0)) < 0 && errno == EINTR)
 		;
 	return r;
+}
+
+/* the same with a time limit (the engine's stop: an `ip` stuck on netlink must not hold it for ever, the r55 audit):
+ * over it, the child's group is killed and reaped; -1 */
+static pid_t wait_child_for(pid_t pid, int *status, int ms)
+{
+	long long end = now_mono_ms() + ms;
+	pid_t r;
+
+	for (;;) {
+		r = waitpid(pid, status, WNOHANG);
+		if (r == pid || (r < 0 && errno != EINTR))
+			return r;
+		if (now_mono_ms() >= end)
+			break;
+		usleep(10000);
+	}
+	ULOG_WARN("the route helper %d ran over %d s: stopped\n", (int)pid, ms / 1000);
+	kill(-pid, SIGKILL);
+	kill(pid, SIGKILL);
+	wait_child(pid, NULL);
+	return -1;
 }
 
 static pid_t failover_spawn(json_object *moves, json_object *moves6)
@@ -15714,14 +16466,17 @@ static void ttl_turn(void)
 	if (uplinks) {
 		json_object_object_foreach(uplinks, id, st) {
 			int ttl = strncmp(id, "dev:", 4) && jstr(st, "dev") ? device_ttl(id) : 0;
+			char key[48];
 
-			if (ttl && used + strlen(jstr(st, "dev")) + 64 < sizeof(want))
-				used += (size_t)snprintf(want + used, sizeof(want) - used, " %s %d %s", jstr(st, "dev"), ttl,
-							 jstr(st, "since") && *jstr(st, "since") ? jstr(st, "since") : "-");
+			/* the key: the session's start and the device's index, a new device of the same name is applied again at
+			 * once, not at the next refresh (the r53 audit) */
+			snprintf(key, sizeof(key), "%s@%u", jstr(st, "since") && *jstr(st, "since") ? jstr(st, "since") : "-",
+				 jstr(st, "dev") ? if_nametoindex(jstr(st, "dev")) : 0);
+			if (ttl && used + strlen(jstr(st, "dev")) + 96 < sizeof(want))
+				used += (size_t)snprintf(want + used, sizeof(want) - used, " %s %d %s", jstr(st, "dev"), ttl, key);
 			/* the TTL of what comes in raised (option ttl_in, the operator's choice: an operator sending TTL 1 down) */
-			if (ttl_in_asked(id) && strncmp(id, "dev:", 4) && jstr(st, "dev") && used + strlen(jstr(st, "dev")) + 64 < sizeof(want))
-				used += (size_t)snprintf(want + used, sizeof(want) - used, " %s in %s", jstr(st, "dev"),
-							 jstr(st, "since") && *jstr(st, "since") ? jstr(st, "since") : "-");
+			if (ttl_in_asked(id) && strncmp(id, "dev:", 4) && jstr(st, "dev") && used + strlen(jstr(st, "dev")) + 96 < sizeof(want))
+				used += (size_t)snprintf(want + used, sizeof(want) - used, " %s in %s", jstr(st, "dev"), key);
 		}
 	}
 	/* a helper that failed is asked again after a minute, the removal of every rule too (the external audit of
@@ -15769,6 +16524,37 @@ static bool fw_hw_offload(void)
 	return on;
 }
 
+/* a flow is offloaded only between two devices of a hardware flowtable: a modem outside them keeps our rules
+ * (the owner's WBR3000, r51: fw4's flowtable held the LAN ports and the wired WAN, not wwan0, and the card warned).
+ * ttl-fix writes run_dir/ttl-flowtable with each run; before its first run the warning stands as it did. */
+static bool hw_flowtable_has(const char *dev)
+{
+	char path[PATH_MAX], buf[2048], word[72];
+	FILE *f;
+	size_t n;
+	bool in = false;
+
+	snprintf(path, sizeof(path), "%s/ttl-flowtable", run_dir);
+	if (!(f = fopen(path, "r")))
+		return true;
+	n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = 0;
+	if (!dev || !*dev)
+		return true;
+	snprintf(word, sizeof(word), " %s ", dev);
+	for (char *c = buf; *c; c++)
+		if (*c == '\n' || *c == '\t')
+			*c = ' ';
+	if (n + 2 >= sizeof(buf))
+		return true;	/* a list cut short proves nothing */
+	memmove(buf + 1, buf, n + 1);
+	buf[0] = ' ';
+	strcat(buf, " ");
+	in = strstr(buf, word) != NULL;
+	return in;
+}
+
 /* the TTL of what comes in: the probe's last answer (mgr_ttlin.c) and the raise asked for, with its state */
 static json_object *ttl_in_view(const char *id)
 {
@@ -15804,7 +16590,7 @@ static json_object *ttl_view(const char *id)
 		ttl_status == 0 ? "on" : ttl_status == 3 ? "no-egress" : "failed"));
 	if (jstr(st, "dev"))
 		json_object_object_add(o, "device", json_object_new_string(jstr(st, "dev")));
-	if (fw_hw_offload())
+	if (fw_hw_offload() && hw_flowtable_has(jstr(st, "dev")))
 		json_object_object_add(o, "hw_offload", json_object_new_boolean(true));
 	if (routes_itself(id))
 		json_object_object_add(o, "router_mode", json_object_new_boolean(true));
@@ -15990,8 +16776,9 @@ static void failover_turn(void)
 	char *r4;
 	bool active = failover_active();
 
-	if (fo_running || now_mono_ms() < fo_retry_ms ||
-	    (!active && !pin_dev() && (!fo_state || !json_object_object_length(fo_state)) && (!fo_state6 || !json_object_object_length(fo_state6)) &&
+	fo_load();
+	if (fo_running || rr_running || priority_live_moving() || now_mono_ms() < fo_retry_ms ||
+	    (fo_first_done && !active && !pin_dev() && (!fo_state || !json_object_object_length(fo_state)) && (!fo_state6 || !json_object_object_length(fo_state6)) &&
 	     !*fo_dns_applied))
 		return;
 	if (!fo_state)
@@ -16017,6 +16804,21 @@ static void failover_turn(void)
 		}
 	}
 	opts = failover_opts(active);
+	/* once per engine: routes a previous engine left moved (before r53 its stop kept the pin's penalties) */
+	if (!fo_first_done) {
+		long long penalty = json_object_get_int64(json_object_object_get(opts, "penalty"));
+
+		/* spent only by a pass that read netifd: a failed dump (netifd not answering yet at boot) leaves it for the next
+		 * turn, the only migration of a previous engine's moves (the r53 audit) */
+		static long long first_at;
+
+		if (!first_at)
+			first_at = now_mono_ms();
+		/* a device still down after 10 min (gone for good) ends the look too: no dump each turn for ever */
+		fo_first_done = (fo_heal_bases(fo_state, fo_loaded, NULL, penalty, fo_routes, false) &
+				 fo_heal_bases(fo_state6, fo_loaded6, NULL, penalty, routes6, true)) ||
+				now_mono_ms() - first_at > 600000;
+	}
 	moves = mm_failover_plan(fo_routes, levels, fo_state, opts);
 	moves6 = mm_failover_plan(routes6, levels, fo_state6, opts);
 	json_object_put(opts);
@@ -16044,6 +16846,7 @@ static void failover_turn(void)
 	}
 	json_object_put(moves);
 	json_object_put(moves6);
+	fo_save();
 	failover_dns(active);
 }
 
@@ -16060,18 +16863,304 @@ static json_object *route_lost;	/* device_id -> passes seen without the route */
 static json_object *uplink_srv(json_object *rec, const char *id);
 
 static json_object *route_warned;	/* device ids told «the helper could not add it» until their route is back */
+static json_object *route_backoff;	/* device id -> monotonic ms before which no new --add is tried after a failure */
+
+/*
+ * The helper runs asynchronously under a deadline (Astra's r50 audit, 2026-12-13): it was waited for in place, and a hung
+ * `ip` held the whole event loop (ubus, the other modems) with it. A failure waits ROUTE_RETRY_MS before the next try;
+ * a device that is down or without an IPv4 address is not tried at all (the FM350 on OPIZ3, 2026-12-12: «Device for
+ * nexthop is not up» every 10 s while its eth1 was a new, down netdev after a USB hub drop).
+ */
+#define ROUTE_DEADLINE_MS 10000
+#define ROUTE_RETRY_MS 60000
+static struct uloop_process rr_proc;
+static struct uloop_timeout rr_deadline;
+static char rr_id[256], rr_dev[IFNAMSIZ + 1], rr_iface[64], rr_metric[24];
+static unsigned rr_ifindex;	/* rr_dev's index at the start: a new device of the same name is not the one repaired */
+
+/* the device is up and has an IPv4 address in the kernel (not netifd's memory of one) */
+static bool route_dev_live(const char *dev)
+{
+	struct ifreq ifr;
+	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	bool ok = false;
+
+	if (fd < 0 || strlen(dev) >= sizeof(ifr.ifr_name)) {
+		if (fd >= 0)
+			close(fd);
+		return false;
+	}
+	memset(&ifr, 0, sizeof(ifr));
+	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", dev);
+	if (!ioctl(fd, SIOCGIFFLAGS, &ifr) && (ifr.ifr_flags & IFF_UP)) {
+		memset(&ifr.ifr_addr, 0, sizeof(ifr.ifr_addr));
+		ifr.ifr_addr.sa_family = AF_INET;
+		ok = !ioctl(fd, SIOCGIFADDR, &ifr);
+	}
+	close(fd);
+	return ok;
+}
+
+static void route_repair_failed(const char *why)
+{
+	json_object_object_add(route_backoff, rr_id, json_object_new_int64(now_mono_ms() + ROUTE_RETRY_MS));
+	if (!json_object_object_get_ex(route_warned, rr_id, NULL)) {
+		/* said once until the route is back: the device may be down while ModemManager connects the modem (the owner's
+		 * bench on r35, 2026-12-02: «Nexthop device is not up») */
+		ULOG_WARN("route %s: %s (%s) has no default route and the helper could not add it (%s; said once)\n",
+			  rr_id, rr_dev, rr_iface, why);
+		json_object_object_add(route_warned, rr_id, json_object_new_boolean(1));
+	}
+}
+
+static void route_repair_exited(struct uloop_process *p, int ret)
+{
+	(void)p;
+	uloop_timeout_cancel(&rr_deadline);
+	rr_running = false;
+	/* the session moved on meanwhile (another netdev, down): the route was added for a binding gone; said as a failure,
+	 * the next pass looks again (the r52 audit) */
+	if (WIFEXITED(ret) && WEXITSTATUS(ret) == 0) {
+		json_object *s = json_object_object_get(sessions, rr_id);
+		const char *now_dev = jstr(json_object_object_get(s, "netifd"), "l3_device");
+
+		if (!jstr(s, "state") || strcmp(jstr(s, "state"), "connected") || !now_dev || strcmp(now_dev, rr_dev) ||
+		    !rr_ifindex || if_nametoindex(rr_dev) != rr_ifindex) {
+			route_repair_failed("the session moved to another device meanwhile");
+			return;
+		}
+	}
+	if (WIFEXITED(ret) && WEXITSTATUS(ret) == 0) {
+		ULOG_WARN("route %s: %s (%s) had no default route while netifd holds it up; added back at metric %s\n",
+			  rr_id, rr_dev, rr_iface, rr_metric);
+		mm_history_add(&history, rr_id, (long long)time(NULL), now_mono_ms(), "route", "default route restored");
+		history_dirty = true;
+		json_object_object_del(route_warned, rr_id);
+		json_object_object_del(route_backoff, rr_id);
+	} else {
+		route_repair_failed(WIFSIGNALED(ret) ? "stopped at its deadline" : "it failed");
+	}
+}
+
+static void route_repair_deadline(struct uloop_timeout *t)
+{
+	(void)t;
+	if (rr_running && rr_proc.pid > 0)
+		kill(-rr_proc.pid, SIGKILL);	/* its own process group: `ip` with it */
+}
+
+/*
+ * A native session (proto medvemodem) whose network device went away under it. The handler declares no_device, so
+ * netifd neither sees the netdev go nor takes the interface down: the FM350 on OPIZ3 (2026-12-12) stayed «up» 16 h on
+ * a new, down eth1 after a USB hub drop, and recovery saw only «no internet» (Astra's r50 audit: session_stuck waits for
+ * failed/down/disconnected). The device the session came up on is remembered by its ifindex; gone, replaced by another
+ * netdev of the same name, down, or without the IPv4 address netifd gave it, on two passes in a row (20 s), the session
+ * is failed, and the watch's session_stuck restarts the engine's own interface. A frozen modem and one in a bring-up
+ * are left alone; a session taken down by hand is not «connected» here.
+ */
+static json_object *native_ifx;		/* device id -> the ifindex its connected native session came up on (-1: unknown) */
+static json_object *native_dead;	/* device id -> passes seen dead */
+static json_object *native_redo;	/* device id -> {dev, first}: a failed session to bring up again at once */
+#define NATIVE_REDO_MS 60000
+
+/* a session failed on a replaced netdev waits to be brought up: the engine's own AT reads on its modem hold off */
+static bool native_redo_waits(const char *id)
+{
+	json_object *v = native_redo ? json_object_object_get(native_redo, id) : NULL;
+
+	return v && now_mono_ms() - json_object_get_int64(json_object_object_get(v, "first")) <= NATIVE_REDO_MS;
+}
+
+static const char *native_dead_why(const char *dev, long long rec, bool v4)
+{
+	char path[PATH_MAX], line[32];
+	long long idx = -1;
+	struct ifreq ifr;
+	int fd;
+	const char *why = NULL;
+
+	snprintf(path, sizeof(path), "%s/%s", SYS_NET, dev);
+	if (access(path, F_OK))
+		return "its network device is gone";
+	if (rec >= 0 && read_ll(dev, "ifindex", &idx) && idx != rec)
+		return "its network device was replaced (the modem came back on USB)";
+	snprintf(path, sizeof(path), "%s/%s/flags", SYS_NET, dev);
+	if (mm_read_line(path, line, sizeof(line)) && !(strtoll(line, NULL, 0) & IFF_UP))
+		return "its network device is down";
+	/* the address: only a device the kernel knows (not a test's sysfs stand-in) */
+	if (!v4 || strlen(dev) >= sizeof(ifr.ifr_name) || (fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0)) < 0)
+		return NULL;
+	memset(&ifr, 0, sizeof(ifr));
+	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", dev);
+	if (!ioctl(fd, SIOCGIFFLAGS, &ifr)) {
+		memset(&ifr.ifr_addr, 0, sizeof(ifr.ifr_addr));
+		ifr.ifr_addr.sa_family = AF_INET;
+		if (ioctl(fd, SIOCGIFADDR, &ifr))
+			why = "its network device has no IPv4 address";
+	}
+	close(fd);
+	return why;
+}
+
+/*
+ * A session failed here is brought up again as soon as its modem is back, not after the watch's session_stuck threshold
+ * (the owner's OPIZ3 on r56, 2026-12-15: a hub drop, the FM350's eth1 replaced at 15:09:13, the session restarted at
+ * 15:11:39; the modems under ModemManager were back in 20 s). Its network device there again and the modem present: one
+ * session recovery, the watch's ladder and caps as for any; busy or refused is asked again for a minute, then the watch
+ * takes it. A frozen modem, one connected again or brought up meanwhile is left alone.
+ */
+static void native_redo_turn(void)
+{
+	json_object *done = json_object_new_array();
+	size_t i;
+
+	json_object_object_foreach(native_redo, id, v) {
+		json_object *rec = mm_registry_find(&registry, id), *s = sessions ? json_object_object_get(sessions, id) : NULL;
+		const char *result = NULL;
+		char path[PATH_MAX], why[200];
+
+		if (!rec || frozen(id) || (deactivated && json_object_object_get(deactivated, id)) ||
+		    now_mono_ms() - json_object_get_int64(json_object_object_get(v, "first")) > NATIVE_REDO_MS ||
+		    (s && jstr(s, "state") && !strcmp(jstr(s, "state"), "connected")) || (job.active && !strcmp(job.device_id, id))) {
+			json_object_array_add(done, json_object_new_string(id));
+			continue;
+		}
+		snprintf(path, sizeof(path), "%s/%s", SYS_NET, jstr(v, "dev") ? jstr(v, "dev") : "");
+		if (!json_object_get_boolean(json_object_object_get(rec, "present")) || !jstr(v, "dev") || access(path, F_OK))
+			continue;	/* the modem not back yet */
+		snprintf(rec_source, sizeof(rec_source), "native");
+		if (rec_start(rec, MM_REC_SESSION, "session_stuck", true, &result, why, sizeof(why)) != REC_NOT)
+			json_object_array_add(done, json_object_new_string(id));
+		rec_source[0] = '\0';
+	}
+	for (i = 0; i < json_object_array_length(done); i++)
+		json_object_object_del(native_redo, json_object_get_string(json_object_array_get_idx(done, i)));
+	json_object_put(done);
+}
+
+/* a connected native session found dead: failed, and brought up again as soon as its device is there (mgr_sessaddr.c too) */
+void native_session_fail(const char *id, const char *why)
+{
+	json_object *s = sessions ? json_object_object_get(sessions, id) : NULL, *a;
+	char iface[64], dev[IFNAMSIZ + 1];
+
+	if (!s || !jstr(s, "interface"))
+		return;
+	a = json_object_get(json_object_object_get(s, "netifd"));
+	snprintf(iface, sizeof(iface), "%s", jstr(s, "interface"));
+	snprintf(dev, sizeof(dev), "%s", jstr(a, "l3_device") ? jstr(a, "l3_device") : "");
+	ULOG_WARN("session %s: netifd holds %s up on %s, but %s\n", id, iface, dev, why);
+	if (native_ifx)
+		json_object_object_del(native_ifx, id);
+	if (native_dead)
+		json_object_object_del(native_dead, id);
+	session_set(id, "failed", iface, "medvemodem", why, a);
+	json_object_put(a);
+	if (*dev) {
+		json_object *v = json_object_new_object();
+
+		if (!native_redo)
+			native_redo = json_object_new_object();
+		json_object_object_add(v, "dev", json_object_new_string(dev));
+		json_object_object_add(v, "first", json_object_new_int64(now_mono_ms()));
+		json_object_object_add(native_redo, id, v);
+	}
+}
+
+static void native_liveness(void)
+{
+	json_object *fail = json_object_new_array();
+	size_t i;
+
+	if (native_redo && json_object_object_length(native_redo))
+		native_redo_turn();
+	if (!sessions)
+		goto out;
+	if (!native_ifx)
+		native_ifx = json_object_new_object();
+	if (!native_dead)
+		native_dead = json_object_new_object();
+	json_object_object_foreach(sessions, id, s) {
+		json_object *a = json_object_object_get(s, "netifd");
+		const char *dev = jstr(a, "l3_device"), *why;
+		json_object *rec;
+		char path[PATH_MAX];
+		long long idx = -1;
+		int n;
+
+		if (!jstr(s, "state") || strcmp(jstr(s, "state"), "connected") || !jstr(s, "proto") ||
+		    strcmp(jstr(s, "proto"), "medvemodem") || !jstr(s, "interface") || !dev || frozen(id) ||
+		    (job.active && !strcmp(job.device_id, id))) {
+			json_object_object_del(native_ifx, id);
+			json_object_object_del(native_dead, id);
+			continue;
+		}
+		snprintf(path, sizeof(path), "%s/%s", SYS_NET, dev);
+		if (!json_object_object_get_ex(native_ifx, id, NULL)) {
+			rec = mm_registry_find(&registry, id);
+
+			/* first seen connected: remembered when its device is there (a test's netdev may have no sysfs entry) */
+			if (!access(path, F_OK)) {
+				if (!read_ll(dev, "ifindex", &idx))
+					idx = -1;
+				json_object_object_add(native_ifx, id, json_object_new_int64(idx));
+				continue;
+			}
+			/* gone before the first look: the modem off USB is a dead session too (the r52 audit: a hub drop
+			 * before the first pass left it «connected» for good) */
+			if (rec && json_object_get_boolean(json_object_object_get(rec, "present"))) {
+				char lo[PATH_MAX];
+
+				/* a real sysfs (it has lo) without the device: gone, not a test's stand-in (the r53 audit) */
+				snprintf(lo, sizeof(lo), "%s/lo", SYS_NET);
+				if (access(lo, F_OK))
+					continue;
+				why = "its network device is gone";
+			} else {
+				why = "its modem left USB before its device was seen";
+			}
+		} else {
+			idx = json_object_get_int64(json_object_object_get(native_ifx, id));
+			/* an index not read when first seen is read once it can be (the r52 audit) */
+			if (idx < 0 && !access(path, F_OK) && read_ll(dev, "ifindex", &idx))
+				json_object_object_add(native_ifx, id, json_object_new_int64(idx));
+			why = native_dead_why(dev, idx, json_object_get_boolean(json_object_object_get(a, "ipv4")));
+		}
+		if (!why) {
+			json_object_object_del(native_dead, id);
+			continue;
+		}
+		n = json_object_get_int(json_object_object_get(native_dead, id)) + 1;
+		if (n < 2) {
+			json_object_object_add(native_dead, id, json_object_new_int(n));
+			continue;
+		}
+		json_object_array_add(fail, json_object_new_string(id));
+		json_object_array_add(fail, json_object_new_string(why));
+	}
+	/* out of the walk: session_set replaces the entries walked */
+	for (i = 0; i + 1 < json_object_array_length(fail); i += 2)
+		native_session_fail(json_object_get_string(json_object_array_get_idx(fail, i)),
+				    json_object_get_string(json_object_array_get_idx(fail, i + 1)));
+	if (native_redo && json_object_object_length(native_redo))
+		native_redo_turn();
+out:
+	json_object_put(fail);
+}
 
 static void route_repair(void)
 {
 	json_object *routes;
 	char *r4;
 
-	if (!registry.devices || fo_running)
+	if (!registry.devices || fo_running || rr_running || priority_live_moving())
 		return;
 	if (!route_lost)
 		route_lost = json_object_new_object();
 	if (!route_warned)
 		route_warned = json_object_new_object();
+	if (!route_backoff)
+		route_backoff = json_object_new_object();
 	r4 = slurp(PROC_NET_ROUTE);
 	routes = mm_failover_routes(r4 ? r4 : "");
 	free(r4);
@@ -16092,10 +17181,13 @@ static void route_repair(void)
 		dev = session_dev(sess);
 		for (i = 0; dev && i < json_object_array_length(routes); i++)
 			has = has || !strcmp(jstr(json_object_array_get_idx(routes, i), "dev"), dev);
-		if (!dev || has || !jstr(sess, "state") || strcmp(jstr(sess, "state"), "connected")) {
+		if (!dev || has || !jstr(sess, "state") || strcmp(jstr(sess, "state"), "connected") || rr_running ||
+		    now_mono_ms() < json_object_get_int64(json_object_object_get(route_backoff, id))) {
 			json_object_object_del(route_lost, id);
-			if (has)
+			if (has) {
 				json_object_object_del(route_warned, id);
+				json_object_object_del(route_backoff, id);
+			}
 			json_object_put(srv);
 			continue;
 		}
@@ -16116,6 +17208,8 @@ static void route_repair(void)
 			metric = json_object_object_get(conn, "metric") ? json_object_get_int64(json_object_object_get(conn, "metric")) :
 				 json_object_object_get(st, "metric") ? json_object_get_int64(json_object_object_get(st, "metric")) : 0;
 		}
+		/* a down device or one without an IPv4 address: there is nothing to route through, the session check sees it */
+		wants = wants && route_dev_live(dev);
 		seen = wants ? json_object_get_int(json_object_object_get(route_lost, id)) + 1 : 0;
 		if (!wants) {
 			json_object_object_del(route_lost, id);
@@ -16124,7 +17218,6 @@ static void route_repair(void)
 		} else {
 			char m[24], d[IFNAMSIZ + 1], g[48];
 			const char *argv[6];
-			int status = -1;
 			pid_t pid;
 
 			/* the kernel keeps one IPv4 default route per metric: the first free one from the configured up */
@@ -16146,21 +17239,22 @@ static void route_repair(void)
 			argv[3] = m;
 			argv[4] = *g ? g : NULL;
 			argv[5] = NULL;
-			pid = failover_exec(argv);
-			if (pid > 0)
-				wait_child(pid, &status);
 			json_object_object_del(route_lost, id);
-			if (pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-				ULOG_WARN("route %s: %s (%s) had no default route while netifd holds it up; added back at metric %s\n",
-					  id, d, iface, m);
-				mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "route", "default route restored");
-				history_dirty = true;
-				json_object_object_del(route_warned, id);
-			} else if (!json_object_object_get_ex(route_warned, id, NULL)) {
-				/* said once until the route is back: the device may be down while ModemManager connects the modem, and
-				 * the helper fails every 10 s meanwhile (the owner's bench on r35, 2026-12-02: «Nexthop device is not up») */
-				ULOG_WARN("route %s: %s (%s) has no default route and the helper could not add it (said once)\n", id, d, iface);
-				json_object_object_add(route_warned, id, json_object_new_boolean(1));
+			snprintf(rr_id, sizeof(rr_id), "%s", id);
+			snprintf(rr_dev, sizeof(rr_dev), "%s", d);
+			snprintf(rr_iface, sizeof(rr_iface), "%s", iface ? iface : "");
+			snprintf(rr_metric, sizeof(rr_metric), "%s", m);
+			rr_ifindex = if_nametoindex(d);
+			pid = failover_exec(argv);
+			if (pid > 0) {
+				rr_running = true;
+				rr_proc.pid = pid;
+				rr_proc.cb = route_repair_exited;
+				uloop_process_add(&rr_proc);
+				rr_deadline.cb = route_repair_deadline;
+				uloop_timeout_set(&rr_deadline, ROUTE_DEADLINE_MS);
+			} else {
+				route_repair_failed("it did not start");
 			}
 		}
 		json_object_put(st);
@@ -16177,11 +17271,16 @@ static void failover_restore_all(void)
 	pid_t pid;
 	char *r4;
 
+	/* an operator's order still moving routes: stopped, its reply given (failed); the restore below reads the table */
+	if (priority_live_busy()) {
+		priority_live_kill();
+		priority_live_done(-1);
+	}
 	/* the servers of the dead links come back first */
 	if (fo_dns_running && fo_dns_proc.pid > 0)
-		wait_child(fo_dns_proc.pid, NULL);
+		wait_child_for(fo_dns_proc.pid, NULL, 5000);
 	if (*fo_dns_applied && (pid = failover_dns_spawn("")) > 0) {
-		wait_child(pid, NULL);
+		wait_child_for(pid, NULL, 5000);
 		fo_dns_applied[0] = 0;
 	}
 	if ((!fo_state || !json_object_object_length(fo_state)) && (!fo_state6 || !json_object_object_length(fo_state6)))
@@ -16191,7 +17290,7 @@ static void failover_restore_all(void)
 	if (!fo_state6)
 		fo_state6 = json_object_new_object();
 	if (fo_running && fo_proc.pid > 0)
-		wait_child(fo_proc.pid, NULL);
+		wait_child_for(fo_proc.pid, NULL, 5000);
 	/* the routes as they are now: the last move may have landed after the last read */
 	r4 = slurp(PROC_NET_ROUTE);
 	json_object_put(fo_routes);
@@ -16199,10 +17298,20 @@ static void failover_restore_all(void)
 	free(r4);
 	routes6 = failover_routes6();
 	opts = failover_opts(false);
+	/* every route back to its base, the pinned one's neighbours too: left behind, the next engine took the penalty for
+	 * netifd's base and gave it again (the owner's WBR3000, 2026-12-10) */
+	json_object_object_del(opts, "pin");
 	moves = mm_failover_plan(fo_routes, NULL, fo_state, opts);
 	moves6 = mm_failover_plan(routes6, NULL, fo_state6, opts);
-	if ((json_object_array_length(moves) || json_object_array_length(moves6)) && (pid = failover_spawn(moves, moves6)) > 0)
-		wait_child(pid, NULL);
+	if ((json_object_array_length(moves) || json_object_array_length(moves6)) && (pid = failover_spawn(moves, moves6)) > 0) {
+		int status = 0;
+
+		/* the bases stay saved either way: a failed restore is retried by the next engine's first pass (fo_heal_bases)
+		 * from them; said, not taken for done (the r53 audit) */
+		if (wait_child_for(pid, &status, 10000) != pid || !WIFEXITED(status) || WEXITSTATUS(status))
+			ULOG_WARN("failover: the routes were not all given back at the stop; the next start restores them\n");
+	}
+	fo_save();
 	json_object_put(opts);
 	json_object_put(routes6);
 	json_object_put(moves);
@@ -16210,25 +17319,115 @@ static void failover_restore_all(void)
 }
 
 /* «Сделать основным» on the live routes: each moved device's default routes go to the new metric, one put
- * behind by failover stays the same distance behind it, and failover's memory takes the new base */
-static int priority_live(json_object *moved)
+ * behind by failover stays the same distance behind it, and failover's memory takes the new base. The helper runs
+ * watched by uloop and the ubus reply waits for it (deferred): the engine answers every other call meanwhile */
+#ifndef PRIORITY_LIVE_MS
+#define PRIORITY_LIVE_MS 10000
+#endif
+
+static struct {
+	bool active, spawned;
+	struct ubus_context *ctx;
+	struct ubus_request_data req;
+	struct uloop_process proc;
+	struct uloop_timeout timer;
+	json_object *reply, *moved, *pending;
+	char top0[IFNAMSIZ + 1];
+	long long deadline;
+} pl;
+
+static bool priority_live_busy(void)
 {
-	json_object *fam[2], *state[2], *moves[2], *pending = json_object_new_array();
+	return pl.active;
+}
+
+static bool priority_live_moving(void)
+{
+	return pl.spawned;
+}
+
+static void priority_live_done(int rc)
+{
+	size_t i;
+
+	uloop_timeout_cancel(&pl.timer);
+	if (rc >= 0) {
+		for (i = 0; pl.pending && i < json_object_array_length(pl.pending); i++) {
+			json_object *p = json_object_array_get_idx(pl.pending, i), *st = json_object_object_get(p, "st");
+
+			json_object_object_add(st, "base", json_object_get(json_object_object_get(p, "base")));
+			if (json_object_object_get(st, "set"))
+				json_object_object_add(st, "set", json_object_get(json_object_object_get(p, "set")));
+		}
+		fo_save();
+	} else {
+		ULOG_WARN("priority: the route helper could not move the routes; failover keeps its order\n");
+	}
+	if (rc > 0 && *pl.top0) {
+		/* the order put another channel first: its connections start anew there */
+		char *r4 = slurp(PROC_NET_ROUTE);
+		json_object *routes = mm_failover_routes(r4 ? r4 : "");
+
+		free(r4);
+		if (mm_failover_top(routes, NULL) && strcmp(mm_failover_top(routes, NULL), pl.top0))
+			carrier_switched(pl.top0, mm_failover_top(routes, NULL), "priority");
+		json_object_put(routes);
+	}
+	json_object_object_add(pl.reply, "routes", json_object_new_string(rc > 0 ? "moved" : rc < 0 ? "failed" : "unchanged"));
+	if (pl.ctx) {
+		reply_json(pl.ctx, &pl.req, NULL, pl.reply);
+		ubus_complete_deferred_request(pl.ctx, &pl.req, UBUS_STATUS_OK);
+	}
+	json_object_put(pl.reply);
+	json_object_put(pl.moved);
+	json_object_put(pl.pending);
+	pl.reply = pl.moved = pl.pending = NULL;
+	pl.ctx = NULL;
+	pl.active = pl.spawned = false;
+}
+
+static void priority_live_exited(struct uloop_process *p, int ret)
+{
+	(void)p;
+	pl.spawned = false;
+	priority_live_done(WIFEXITED(ret) && WEXITSTATUS(ret) == 0 ? 1 : -1);
+}
+
+/* the helper over its time: its whole group goes (an `ip` stuck on a netlink socket), the move counts as failed */
+static void priority_live_kill(void)
+{
+	if (!pl.spawned || pl.proc.pid <= 0)
+		return;
+	kill(-pl.proc.pid, SIGKILL);
+	kill(pl.proc.pid, SIGKILL);
+	wait_child(pl.proc.pid, NULL);
+	uloop_process_delete(&pl.proc);
+	pl.spawned = false;
+}
+
+static void priority_live_step(struct uloop_timeout *t)
+{
+	json_object *fam[2], *state[2], *moves[2];
 	char *r4;
 	pid_t pid;
 	size_t i, j;
-	int f, rc = 0, status;
+	int f;
 
-	if (!moved || !json_object_array_length(moved)) {
-		json_object_put(pending);
-		return 0;
+	(void)t;
+	if (pl.spawned) {
+		ULOG_WARN("priority: the route helper ran over %d s: stopped\n", PRIORITY_LIVE_MS / 1000);
+		priority_live_kill();
+		priority_live_done(-1);
+		return;
 	}
-	if (fo_running && fo_proc.pid > 0) {
-		wait_child(fo_proc.pid, NULL);	/* the routes as failover's last move left them */
-		/* reaped here: uloop must not keep it (its pid may be reused) nor failover wait for it for ever (review
-		 * 2026-10-22: fo_running stayed true and failover never moved a route again) */
-		uloop_process_delete(&fo_proc);
-		fo_running = false;
+	/* the routes as failover's last move leaves them: its helper (quick, watched by uloop) ends first */
+	if (fo_running || rr_running) {
+		if (now_mono_ms() >= pl.deadline) {
+			priority_live_done(-1);
+			return;
+		}
+		uloop_timeout_set(&pl.timer, 50);
+		return;
 	}
 	r4 = slurp(PROC_NET_ROUTE);
 	fam[0] = mm_failover_routes(r4);
@@ -16238,8 +17437,8 @@ static int priority_live(json_object *moved)
 	state[1] = fo_state6;
 	for (f = 0; f < 2; f++) {
 		moves[f] = json_object_new_array();
-		for (i = 0; i < json_object_array_length(moved); i++) {
-			json_object *mv = json_object_array_get_idx(moved, i);
+		for (i = 0; i < json_object_array_length(pl.moved); i++) {
+			json_object *mv = json_object_array_get_idx(pl.moved, i);
 			long long want = json_object_get_int64(json_object_object_get(mv, "metric"));
 
 			for (j = 0; j < json_object_array_length(fam[f]); j++) {
@@ -16261,7 +17460,7 @@ static int priority_live(json_object *moved)
 					json_object_object_add(p, "st", json_object_get(st));
 					json_object_object_add(p, "base", json_object_new_int64(want));
 					json_object_object_add(p, "set", json_object_new_int64(to));
-					json_object_array_add(pending, p);
+					json_object_array_add(pl.pending, p);
 				}
 				if (to == now)
 					break;
@@ -16274,34 +17473,49 @@ static int priority_live(json_object *moved)
 			}
 		}
 	}
-	if (json_object_array_length(moves[0]) || json_object_array_length(moves[1])) {
-		if ((pid = failover_spawn(moves[0], moves[1])) > 0 && wait_child(pid, &status) == pid &&
-		    WIFEXITED(status) && WEXITSTATUS(status) == 0)
-			rc = 1;
-		else
-			rc = -1;
-	}
-	if (rc >= 0) {
-		for (i = 0; i < json_object_array_length(pending); i++) {
-			json_object *p = json_object_array_get_idx(pending, i), *st = json_object_object_get(p, "st");
-
-			json_object_object_add(st, "base", json_object_get(json_object_object_get(p, "base")));
-			if (json_object_object_get(st, "set"))
-				json_object_object_add(st, "set", json_object_get(json_object_object_get(p, "set")));
-		}
-	} else {
-		ULOG_WARN("priority: the route helper could not move the routes; failover keeps its order\n");
-	}
+	pid = json_object_array_length(moves[0]) || json_object_array_length(moves[1]) ? failover_spawn(moves[0], moves[1]) : 0;
 	for (f = 0; f < 2; f++) {
 		json_object_put(fam[f]);
 		json_object_put(moves[f]);
 	}
-	json_object_put(pending);
-	return rc;
+	if (pid < 0) {
+		priority_live_done(-1);
+		return;
+	}
+	if (!pid) {
+		priority_live_done(0);
+		return;
+	}
+	memset(&pl.proc, 0, sizeof(pl.proc));
+	pl.proc.pid = pid;
+	pl.proc.cb = priority_live_exited;
+	uloop_process_add(&pl.proc);
+	pl.spawned = true;
+	uloop_timeout_set(&pl.timer, PRIORITY_LIVE_MS);
+}
+
+static void priority_live_start(struct ubus_context *ctx, struct ubus_request_data *req, json_object *reply, json_object *moved,
+				const char *top0)
+{
+	pl.active = true;
+	pl.ctx = ctx;
+	ubus_defer_request(ctx, req, &pl.req);
+	pl.reply = reply;
+	pl.moved = json_object_get(moved);
+	pl.pending = json_object_new_array();
+	snprintf(pl.top0, sizeof(pl.top0), "%s", top0 ? top0 : "");
+	pl.deadline = now_mono_ms() + PRIORITY_LIVE_MS;
+	pl.timer.cb = priority_live_step;
+	if (!json_object_array_length(moved)) {
+		priority_live_done(0);
+		return;
+	}
+	priority_live_step(&pl.timer);
 }
 
 static void failover_view_routes(json_object *out, json_object *now, json_object *state, json_object *manual, json_object *quota, bool v6)
 {
+	json_object *older = v6 ? fo_older6 : fo_older;
 	size_t i, j;
 
 	for (i = 0; i < json_object_array_length(now); i++) {
@@ -16317,6 +17531,12 @@ static void failover_view_routes(json_object *out, json_object *now, json_object
 		json_object_object_add(v, "metric", json_object_get(json_object_object_get(r, "metric")));
 		if (st)
 			json_object_object_add(v, "base", json_object_get(json_object_object_get(st, "base")));
+		/* a route that may be an older engine's penalty, still where it was found: netifd's metric, for the operator */
+		if (older && json_object_object_get(older, jstr(r, "dev")) &&
+			 json_object_get_int64(json_object_object_get(json_object_object_get(older, jstr(r, "dev")), "set")) ==
+			 json_object_get_int64(json_object_object_get(r, "metric")))
+			json_object_object_add(v, "older_penalty", json_object_get(json_object_object_get(
+				json_object_object_get(older, jstr(r, "dev")), "base")));
 		/* what the kernel has, not what the last turn decided: the move may still be running */
 		json_object_object_add(v, "steered_away", json_object_new_boolean(st &&
 			json_object_get_int64(json_object_object_get(r, "metric")) > json_object_get_int64(json_object_object_get(st, "base"))));
@@ -16327,6 +17547,9 @@ static void failover_view_routes(json_object *out, json_object *now, json_object
 				json_object_object_add(v, "quota", json_object_new_boolean(1));
 		if (st && json_object_object_get(st, "demoted"))
 			json_object_object_add(v, "demoted", json_object_new_boolean(1));
+		/* behind the operator's pin, not for want of internet (the dashboard said «нет интернета через WAN») */
+		if (st && json_object_get_boolean(json_object_object_get(st, "by_pin")))
+			json_object_object_add(v, "by_pin", json_object_new_boolean(1));
 		/* why it was steered away and since when (failover_reason) */
 		if (fo_reasons && json_object_object_get(fo_reasons, jstr(r, "dev"))) {
 			json_object *k = json_object_object_get(fo_reasons, jstr(r, "dev"));
@@ -16962,6 +18185,7 @@ static void uplink_tick(struct uloop_timeout *t)
 	ttlin_tick();		/* the TTL of what comes in through a modem (mgr_ttlin.c) */
 	webfwd_turn();
 	ready_turn();
+	native_liveness();
 	route_repair();
 	failover_turn();
 	alert_tick(default_dev);
@@ -16969,6 +18193,7 @@ static void uplink_tick(struct uloop_timeout *t)
 	proxy_guard_turn();
 	radio_mgr_tick();
 	mbimdns_tick();		/* r34.1: a native MBIM interface on 25.12 without the network's DNS */
+	sessaddr_tick();	/* r60: the modem's address on its context against the interface's (mgr_sessaddr.c) */
 	fastboot_tick();	/* R14: a modem out of its fastboot loader (mgr_fastboot.c) */
 	fcc_native_tick();	/* a native Foxconn with its radio off: the FCC unlock without ModemManager (mgr_fcc.c) */
 	usbconf_sync();		/* a choice saved, or a recovery or bring-up over: no uevent says so */
@@ -17658,6 +18883,154 @@ static const struct blobmsg_policy forgive_policy[] = {
 };
 
 /* the operator takes a demoted link back (failback "demote"): one device, or every one */
+/*
+ * netifd's own metric of each device it holds up (network.interface dump): the base a route had before anyone moved it.
+ * «Восстановить приоритет» takes it for a base failover keeps at or above the penalty while netifd's is lower: a penalty
+ * taken for a base by an engine before r53 (the owner's WBR3000, 2026-12-10: the wired WAN at 60000, its own 30000; no
+ * button could bring it back). Bases the channel table set are below the penalty and stay.
+ */
+/* an interface of netifd's dump carries this family's default route (wan and wan6 often share one l3_device: the r53
+ * audit); a dump with no routes and no addresses is read as IPv4 */
+static bool fo_iface_family(json_object *f, bool v6)
+{
+	json_object *rt = json_object_object_get(f, "route"), *a;
+
+	if (json_object_is_type(rt, json_type_array)) {
+		for (size_t i = 0; i < json_object_array_length(rt); i++) {
+			json_object *r = json_object_array_get_idx(rt, i);
+			const char *t = jstr(r, "target");
+
+			if (t && !json_object_get_int(json_object_object_get(r, "mask")) && !strcmp(t, v6 ? "::" : "0.0.0.0"))
+				return true;
+		}
+		return false;
+	}
+	a = json_object_object_get(f, v6 ? "ipv6-address" : "ipv4-address");
+	if (json_object_is_type(a, json_type_array))
+		return json_object_array_length(a) > 0;
+	return !v6 && !json_object_object_get(f, "ipv6-address");
+}
+
+/* netifd's own default route of the family at metric k: a route the admin gave in UCI (an interface with defaultroute off
+ * and its own 40100 over the interface's 100) comes with its metric in the dump; it is netifd's, never a penalty of ours
+ * (the r54 audit) */
+static bool fo_netifd_route_at(json_object *f, bool v6, long long k)
+{
+	json_object *rt = json_object_object_get(f, "route");
+
+	for (size_t i = 0; json_object_is_type(rt, json_type_array) && i < json_object_array_length(rt); i++) {
+		json_object *r = json_object_array_get_idx(rt, i), *m = json_object_object_get(r, "metric");
+		const char *t = jstr(r, "target");
+
+		if (t && m && !json_object_get_int(json_object_object_get(r, "mask")) && !strcmp(t, v6 ? "::" : "0.0.0.0") &&
+		    json_object_get_int64(m) == k)
+			return true;
+	}
+	return false;
+}
+
+/* a metric failover moved is its base plus whole penalties: an admin's own 42000 over netifd's 100 is not one (the r53
+ * audit) */
+static bool fo_moved_by_us(long long now, long long base, long long penalty)
+{
+	return penalty > 0 && now > base && (now - base) % penalty == 0;
+}
+
+/* loaded: the journal's devices (the first look heals only those: a base this engine recorded is a base); only: the
+ * operator's «Восстановить приоритет» for one device, any record */
+static bool fo_heal_bases(json_object *state, json_object *loaded, const char *only, long long penalty, json_object *routes, bool v6)
+{
+	struct ubus_context *ctx = &conn.ctx;
+	struct blob_buf args = { 0 };
+	json_object *out = NULL, *ifs, *seen;
+	uint32_t id;
+	size_t i;
+	bool done = true;
+
+	if (!state)
+		return true;
+	if (!ubus_up || ubus_lookup_id(ctx, "network.interface", &id))
+		return false;
+	blob_buf_init(&args, 0);
+	ubus_invoke(ctx, id, "dump", args.head, ubus_json_cb, &out, 2000);
+	blob_buf_free(&args);
+	ifs = out ? json_object_object_get(out, "interface") : NULL;
+	if (!ifs || !json_object_is_type(ifs, json_type_array)) {
+		json_object_put(out);
+		return false;
+	}
+	seen = json_object_new_object();
+	for (i = 0; ifs && json_object_is_type(ifs, json_type_array) && i < json_object_array_length(ifs); i++) {
+		json_object *f = json_object_array_get_idx(ifs, i), *st, *m = json_object_object_get(f, "metric");
+		const char *dev = jstr(f, "l3_device");
+		long long base;
+
+		if (!dev || !m || !json_object_get_boolean(json_object_object_get(f, "up")) || (only && strcmp(only, dev)) ||
+		    !fo_iface_family(f, v6))
+			continue;
+		json_object_object_add(seen, dev, json_object_new_boolean(true));
+		if (!(st = json_object_object_get(state, dev))) {
+			/* failover's first look (routes given), with no journal of r53 or later since the boot: a route at or
+			 * above the penalty while netifd's is lower is one moved by an older engine (its stop kept the pin's
+			 * penalties); known so, it is not moved again. With a journal, a route it has no record of is not ours
+			 * (the r54 audit: an admin's 40100 over netifd's 100 went to 100) */
+			size_t j;
+			json_object **older = v6 ? &fo_older6 : &fo_older;
+
+			if (fo_journal)
+				continue;
+
+			for (j = 0; routes && j < json_object_array_length(routes); j++) {
+				json_object *r = json_object_array_get_idx(routes, j);
+				long long k = json_object_get_int64(json_object_object_get(r, "metric"));
+
+				if (strcmp(jstr(r, "dev"), dev) || k < penalty || !fo_moved_by_us(k, json_object_get_int64(m), penalty) ||
+				    fo_netifd_route_at(f, v6, k))
+					continue;
+				st = json_object_new_object();
+				json_object_object_add(st, "base", json_object_new_int64(json_object_get_int64(m)));
+				json_object_object_add(st, "set", json_object_new_int64(k));
+				if (!*older)
+					*older = json_object_new_object();
+				json_object_object_add(*older, dev, st);
+				ULOG_INFO("failover: %s at %lld may be a penalty an older engine left (netifd's metric is %lld): "
+					  "given back on the operator's word only\n", dev, k, (long long)json_object_get_int64(m));
+				break;
+			}
+			continue;
+		}
+		if (!only && !json_object_object_get(loaded, dev))
+			continue;	/* recorded by this engine: its base is netifd's or the table's own */
+		base = json_object_get_int64(json_object_object_get(st, "base"));
+		if (base >= penalty && fo_moved_by_us(base, json_object_get_int64(m), penalty)) {
+			ULOG_INFO("failover: %s takes netifd's metric %lld for its base again (was %lld)\n", dev,
+				    (long long)json_object_get_int64(m), base);
+			json_object_object_add(st, "base", json_object_new_int64(json_object_get_int64(m)));
+		}
+	}
+	/* a recorded base at or above the penalty (or, with no journal, a moved-looking route) on a device netifd does not
+	 * hold up yet (a WAN down at the boot, an empty early dump): the first look is not over (the r54 audit) */
+	if (!only) {
+		json_object_object_foreach(state, sdev, sst) {
+			if (json_object_object_get(loaded, sdev) && !json_object_object_get(seen, sdev) &&
+			    json_object_get_int64(json_object_object_get(sst, "base")) >= penalty)
+				done = false;
+		}
+		/* with no journal, a high route on a device netifd does not hold up yet waits for it: shown, if it is one */
+		for (i = 0; !fo_journal && routes && i < json_object_array_length(routes); i++) {
+			json_object *r = json_object_array_get_idx(routes, i);
+			const char *rd = jstr(r, "dev");
+
+			if (rd && !json_object_object_get(seen, rd) && !json_object_object_get(state, rd) &&
+			    json_object_get_int64(json_object_object_get(r, "metric")) >= penalty)
+				done = false;
+		}
+	}
+	json_object_put(seen);
+	json_object_put(out);
+	return done;
+}
+
 static int m_failover_forgive(struct ubus_context *ctx, struct ubus_object *obj,
 			      struct ubus_request_data *req, const char *method, struct blob_attr *msg)
 {
@@ -17673,6 +19046,43 @@ static int m_failover_forgive(struct ubus_context *ctx, struct ubus_object *obj,
 		mm_failover_forgive(fo_state, dev);
 	if (fo_state6)
 		mm_failover_forgive(fo_state6, dev);
+	/* the operator's word for a route that looked like an older engine's penalty: its base is netifd's metric */
+	for (int v = 0; v < 2; v++) {
+		json_object *older = v ? fo_older6 : fo_older, **state = v ? &fo_state6 : &fo_state, *take;
+
+		if (!older)
+			continue;
+		take = json_object_new_array();
+		json_object_object_foreach(older, odev, ost) {
+			if (dev && strcmp(dev, odev))
+				continue;
+			if (!*state)
+				*state = json_object_new_object();
+			/* failover took the metric it found for the base: the route is at it, so nothing of failover's is lost */
+			if (!json_object_object_get(*state, odev) ||
+			    json_object_get_int64(json_object_object_get(json_object_object_get(*state, odev), "base")) ==
+			    json_object_get_int64(json_object_object_get(ost, "set"))) {
+				json_object *copy = NULL;
+
+				json_object_deep_copy(ost, &copy, NULL);
+				json_object_object_add(*state, odev, copy);
+				ULOG_INFO("failover: %s goes back to netifd's metric %lld on the operator's word\n", odev,
+					  (long long)json_object_get_int64(json_object_object_get(ost, "base")));
+			}
+			json_object_array_add(take, json_object_new_string(odev));
+		}
+		for (size_t i = 0; i < json_object_array_length(take); i++)
+			json_object_object_del(older, json_object_get_string(json_object_array_get_idx(take, i)));
+		json_object_put(take);
+	}
+	{
+		json_object *opts = failover_opts(false);
+		long long penalty = json_object_get_int64(json_object_object_get(opts, "penalty"));
+
+		fo_heal_bases(fo_state, NULL, dev, penalty, NULL, false);
+		fo_heal_bases(fo_state6, NULL, dev, penalty, NULL, true);
+		json_object_put(opts);
+	}
 	failover_turn();
 	o = failover_view();
 	rc = reply_json(ctx, req, NULL, o);
@@ -18237,6 +19647,8 @@ static const struct ubus_method methods[] = {
 	UBUS_METHOD("connect", m_connect, connect_policy),
 	UBUS_METHOD("freeze", m_freeze, freeze_policy),
 	UBUS_METHOD("forget", m_forget, forget_policy),
+	UBUS_METHOD("drop_card", m_drop_card, drop_card_policy),
+	UBUS_METHOD("aim", m_aim, aim_policy),
 	UBUS_METHOD("web_open", m_web_open, web_open_policy),
 	UBUS_METHOD("web_info", m_web_info, web_info_policy),
 	UBUS_METHOD("web_reboot", m_web_info, web_info_policy),
@@ -18618,6 +20030,7 @@ int main(int argc, char **argv)
 	if (hook.running && hook.proc.pid > 0)
 		kill(-hook.proc.pid, SIGKILL);
 	esim_mgr_stop();
+	aim_mgr_stop();
 	sim_mgr_stop();
 	simslot_mgr_stop();
 	simwatch_mgr_stop();
@@ -18659,8 +20072,25 @@ int main(int argc, char **argv)
 	kfault_stop();
 	sms_seen_stop();
 	signal_mgr_stop();
+	/* the looks after a restart: their AT+CFUN child would hold the modem's AT port past this engine (the r53 audit) */
+	after_stop_all();
+	/* the route helper stopped and reaped before the routes are given back: its late `ip route` would cross the restore
+	 * (the r52 audit) */
+	if (rr_running && rr_proc.pid > 0) {
+		kill(-rr_proc.pid, SIGKILL);
+		wait_child(rr_proc.pid, NULL);
+		uloop_process_delete(&rr_proc);
+		uloop_timeout_cancel(&rr_deadline);
+		rr_running = false;
+	}
 	failover_restore_all();
+	free(fo_saved);
+	fo_saved = NULL;
 	json_object_put(fo_state);
+	json_object_put(fo_loaded);
+	json_object_put(fo_loaded6);
+	json_object_put(fo_older);
+	json_object_put(fo_older6);
 	json_object_put(fo_events);
 	json_object_put(fo_reasons);
 	json_object_put(fo_routes);
@@ -18672,6 +20102,7 @@ int main(int argc, char **argv)
 	json_object_put(sim_secret);
 	known_save();
 	json_object_put(known_models);
+	json_object_put(id_keys);
 	free(apn_data.db);
 	free(apn_data.overrides);
 	json_object_put(iface_tried);

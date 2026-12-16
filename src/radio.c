@@ -24,12 +24,15 @@ static bool has_kind(json_object *bands, const char *want);
 
 static const char *const quectel_cmds[] = {
 	"AT+QNWPREFCFG=\"mode_pref\"", "AT+QNWPREFCFG=\"lte_band\"", "AT+QNWPREFCFG=\"nsa_nr5g_band\"",
-	"AT+QNWPREFCFG=\"nr5g_band\"", "AT+QCFG=\"nwscanmode\"", "AT+QCFG=\"band\"", NULL };
+	"AT+QNWPREFCFG=\"nr5g_band\"", "AT+QCFG=\"nwscanmode\"", "AT+QCFG=\"band\"",
+	/* the LTE cell lock last: a firmware without it answers ERROR, the rest is read all the same */
+	"AT+QNWLOCK=\"common/4g\"", NULL };
 /* the reading, then what the firmware accepts, then the cell lock (an older firmware answers ERROR: no lock) */
 static const char *const ep06_cmds[] = {
 	"AT+QCFG=\"nwscanmode\"", "AT+QCFG=\"band\"",
 	"AT+QNWLOCK=\"common/4g\"", "AT+QNWLOCK=\"common/lte\"", NULL };
-static const char *const gtact_cmds[] = { "AT+GTACT?", "AT+GTACT=?", "AT+EMMCHLCK?", NULL };
+/* E5GOPT last: an older firmware without it answers ERROR, the rest is read all the same */
+static const char *const gtact_cmds[] = { "AT+GTACT?", "AT+GTACT=?", "AT+EMMCHLCK?", "AT+E5GOPT?", NULL };
 static const char *const xact_cmds[] = { "AT+XACT?", NULL };
 /* ^SYSCFG first: the older sticks (E171, E1550, E173) know only it, and one that does not answer ^SYSCFGEX
  * ends the exchange (field 2026-10-17, an E171: no answer to AT^SYSCFGEX? within 3 s) */
@@ -230,6 +233,25 @@ static bool ep06_lock_read(const char *raw, const char *form, char *save, size_t
 
 /* ---- Quectel: QNWPREFCFG (5G generation), QCFG nwscanmode / band (LTE generation) ---- */
 
+/* A rollback must not replay a truncated field or non-band tokens. */
+static bool quectel_band_list_valid(const char *p)
+{
+	for (;;) {
+		char *end;
+		long n;
+		if (!isdigit((unsigned char)*p))
+			return false;
+		n = strtol(p, &end, 10);
+		if (n < 1 || n > 999)
+			return false;
+		if (!*end)
+			return true;
+		if (*end != ':')
+			return false;
+		p = end + 1;
+	}
+}
+
 static json_object *quectel(json_object *r, bool ep06)
 {
 	json_object *allowed = json_object_new_array(), *bands = json_object_new_array(), *out = NULL, *raw = json_object_new_object();
@@ -269,6 +291,10 @@ static json_object *quectel(json_object *r, bool ep06)
 
 			seen = true;
 			snprintf(group, sizeof(group), "%.*s", (int)strlen(key) - 2, key + 1);
+			if (!quectel_band_list_valid(buf)) {
+				json_object_object_add(raw, group, NULL);
+				continue;
+			}
 			json_object_object_add(raw, group, json_object_new_string(buf));
 			for (tok = strtok_r(buf, ":", &save); tok; tok = strtok_r(NULL, ":", &save))
 				add_band(bands, groups[g].kind, strtol(tok, NULL, 10));
@@ -327,6 +353,28 @@ static json_object *quectel(json_object *r, bool ep06)
 			json_object_object_add(out, "cell_lock_rats", rats);
 			seen = true;
 		}
+	} else {
+		/*
+		 * The other Quectels (RM520N/RM500Q, EM12-G, EM160R-GL): the LTE lock in its "common/4g" form only, read as
+		 * strictly as the EP06's (a field profile of the colleagues: QNWLOCK "common/4g",1,<earfcn>,<pci>, 0 to clear;
+		 * never "save_ctrl", which keeps the lock in the modem's own memory). A malformed or pending reply: no lock.
+		 */
+		const char *four = json_object_get_string(json_object_object_get(r, "AT+QNWLOCK=\"common/4g\""));
+		char save4[256];
+		json_object *held = NULL;
+		int n4 = 0;
+
+		if (ep06_lock_read(four, "common/4g", save4, sizeof(save4), &held, &n4)) {
+			json_object *rats = json_object_new_array();
+
+			json_object_array_add(rats, json_object_new_string("lte"));
+			json_object_object_add(raw, "qnwlock_form", json_object_new_string("common/4g"));
+			json_object_object_add(raw, "qnwlock_restore", json_object_new_string(save4));
+			out = json_object_new_object();
+			json_object_object_add(out, "cell_lock", held);
+			json_object_object_add(out, "cell_lock_rats", rats);
+			seen = true;
+		}
 	}
 	if (any)
 		while (json_object_array_length(bands))
@@ -357,6 +405,7 @@ static json_object *act_list(const char *text, const char *prefix, bool xmm)
 	const char *preferred = NULL;
 	long rat;
 	int field = 0, count = 0;
+	bool factory = false, unreadable = false;
 
 	if (!line_after(text, prefix, buf, sizeof(buf)))
 		return NULL;
@@ -400,9 +449,16 @@ static json_object *act_list(const char *text, const char *prefix, bool xmm)
 		if (field <= 3)
 			continue;
 		v = strtol(tok, &p, 10);
-		if (p == tok)
+		p += strspn(p, " \t");
+		if (!*tok)
 			continue;
+		if (p == tok || *p) {
+			unreadable = true;
+			continue;
+		}
 		count++;
+		if (!xmm && v == 0)
+			factory = true;
 		if (!xmm && v >= 5000)
 			add_band(bands, "ngran", v - 5000);
 		else if (!xmm && v >= 500 && v < 510)
@@ -413,7 +469,7 @@ static json_object *act_list(const char *text, const char *prefix, bool xmm)
 			add_band(bands, "utran", v);
 	}
 	/* no band list: the modem may use every band it has */
-	out = block(allowed, preferred, bands, count == 0);
+	out = block(allowed, preferred, bands, !unreadable && (count == 0 || (factory && count == 1)));
 	json_object_put(allowed);
 	json_object_put(bands);
 	return out;
@@ -458,6 +514,7 @@ static json_object *fibocom_mtk(json_object *r)
 	const char *now = json_object_get_string(json_object_object_get(r, "AT+GTACT?"));
 	const char *cap = json_object_get_string(json_object_object_get(r, "AT+GTACT=?"));
 	const char *lock = json_object_get_string(json_object_object_get(r, "AT+EMMCHLCK?"));
+	const char *e5g = json_object_get_string(json_object_object_get(r, "AT+E5GOPT?"));
 	json_object *out = act_list(now, "+GTACT:", false), *raw, *supported, *combos;
 	char buf[1024], rats[128] = "", *p, *q;
 	size_t used = 0, k, m;
@@ -536,21 +593,44 @@ static json_object *fibocom_mtk(json_object *r)
 	if (line_after(lock, "+EMMCHLCK:", buf, sizeof(buf))) {
 		long f[6] = { -1, -1, -1, -1, -1, -1 };
 		int n = 0;
+		bool bad = false;
 
 		for (p = buf; n < 6; n++) {
 			f[n] = strtol(p, &q, 10);
 			if (q == p)
-				f[n] = -1;
+				f[n] = -1;	/* an empty field: "1,7,0,1850,,3" holds the frequency only */
+			q += strspn(q, " \t");
+			if (*q && *q != ',' && *q != '\r' && *q != '\n')
+				bad = true;	/* not a number: a lock read wrongly would be given back wrongly */
 			if (!(p = strchr(p, ',')))
 				break;
 			p++;
 		}
-		json_object_object_add(raw, "emmchlck", json_object_new_string(buf));
-		json_object_object_add(out, "cell_lock", f[0] == 1 && f[3] >= 0 ?
-				       cell_lock(f[1] == 7 ? "lte" : f[1] == 2 ? "umts" : f[1] == 0 ? "gsm" : "other", f[3],
-						 f[4] > 0 ? f[4] : -1) : NULL);
-		json_object_object_add(out, "cell_lock_rats", json_object_new_array());
-		json_object_array_add(json_object_object_get(out, "cell_lock_rats"), json_object_new_string("lte"));
+		if (!bad) {
+			json_object_object_add(raw, "emmchlck", json_object_new_string(buf));
+			/* PCI 0 is a real cell (Sol's audit, 2026-12-10) */
+			json_object_object_add(out, "cell_lock", f[0] == 1 && f[3] >= 0 ?
+					       cell_lock(f[1] == 7 ? "lte" : f[1] == 2 ? "umts" : f[1] == 0 ? "gsm" : "other", f[3],
+							 f[4] >= 0 ? f[4] : -1) : NULL);
+			json_object_object_add(out, "cell_lock_rats", json_object_new_array());
+			json_object_array_add(json_object_object_get(out, "cell_lock_rats"), json_object_new_string("lte"));
+		}
+	}
+
+	/*
+	 * The 5G architecture (a colleague's FM350 notes and its FG360, the same MediaTek): +E5GOPT: <mask>, bit 0 always,
+	 * 2 SA, 4 NSA; 7 both, 3 SA, 5 NSA. Taken into effect after flight mode. Not on a 4G-only module.
+	 */
+	if (!json_object_object_get(raw, "lte_only") && line_after(e5g, "+E5GOPT:", buf, sizeof(buf))) {
+		long v = strtol(buf, &p, 10);
+
+		p += strspn(p, " \t");
+		if (p != buf && !*p && v >= 0 && v <= 7) {
+			const char *m = (v & 6) == 6 ? "sa+nsa" : v & 2 ? "sa" : v & 4 ? "nsa" : "off";
+
+			json_object_object_add(raw, "e5gopt", json_object_new_int((int)v));
+			json_object_object_add(out, "nr_mode", json_object_new_string(m));
+		}
 	}
 	json_object_object_add(out, "raw", raw);
 	return out;
@@ -668,7 +748,15 @@ static bool num_list(const char *from, char *out, size_t size)
 		long v = strtol(p, &end, 10);
 
 		if (end == p) {
-			if (*p != ',' && *p != ' ' && *p != '(' && *p != ')')
+			/* "n78": the NR band's own name (a T99W175 on MegaFon, another modem manager issue 67) */
+			if ((*p == 'n' || *p == 'N') && p[1] >= '0' && p[1] <= '9') {
+				p++;
+				continue;
+			}
+			/* the next technology's section on the same line ends this list */
+			if (!strncmp(p, "WCDMA,", 6) || !strncmp(p, "LTE,", 4) || !strncmp(p, "NR5G", 4))
+				break;
+			if (*p != ',' && *p != ' ' && *p != '\t' && *p != '(' && *p != ')')
 				return false;
 			p++;
 			continue;
@@ -731,6 +819,18 @@ static bool tech_list(const char *text, const char *tech, bool disabled, char *o
 					used += (size_t)snprintf(out + used, size - used, "%s%s", used ? "," : "", list);
 			}
 			seen = seen || ok;
+			/* the list wrapped onto the next lines ("n1, n3,\r\n n78": a T99W175 on MegaFon, another modem manager
+			 * issue 67): a line of numbers alone goes on this tech's list, never dropped */
+			while (*eol) {
+				const char *nx = eol + strspn(eol, "\r\n"), *np = nx + strspn(nx, " \t,");
+				const char *ne = nx + strcspn(nx, "\r\n");
+
+				if (!*nx || !((*np >= '0' && *np <= '9') || ((*np == 'n' || *np == 'N') && np[1] >= '0' && np[1] <= '9')))
+					break;
+				if (dis == disabled && num_list(nx, list, sizeof(list)) && list[0] && used + strlen(list) + 2 < size)
+					used += (size_t)snprintf(out + used, size - used, "%s%s", used ? "," : "", list);
+				eol = ne;
+			}
 		}
 		line = *eol ? eol + 1 : NULL;
 	}
@@ -831,8 +931,38 @@ static json_object *foxconn(json_object *r, bool t77)
 		json_object_object_add(raw, techs[t].tech, json_object_new_string(on));
 		/* NR in two lines (the T99W373 / MV32-W, live 2026-12-02): written as two, NR5G_NSA and NR5G_SA, as
 		 * another modem manager does for this family; the T99W175's one NR5G line keeps one write */
-		if (t == 2 && strstr(bt, "NR5G_NSA,") && strstr(bt, "NR5G_SA,"))
+		if (t == 2 && strstr(bt, "NR5G_NSA,") && strstr(bt, "NR5G_SA,")) {
+			char one[512];
+
 			json_object_object_add(raw, "nr_split", json_object_new_boolean(1));
+			/* each mode's own list, for a rollback that gives back each its own (a merged one wrote the union
+			 * into both: the issue 67 report) */
+			if (tech_list(bt, "NR5G_NSA", false, one, sizeof(one))) {
+				tidy_list(one, sizeof(one));
+				json_object_object_add(raw, "NR5G_NSA", json_object_new_string(one));
+			}
+			if (tech_list(bt, "NR5G_SA", false, one, sizeof(one))) {
+				tidy_list(one, sizeof(one));
+				json_object_object_add(raw, "NR5G_SA", json_object_new_string(one));
+			}
+			/* what each mode has (its Enable and Disable lines), for «all bands» written to each its own */
+			for (size_t m = 0; m < 2; m++) {
+				static const char *const modes[] = { "NR5G_NSA", "NR5G_SA" };
+				char all[1024], dis[512], key[24];
+
+				/* a mode with nothing off has all of its bands on (the r56 audit: left out, «all bands» gave it the
+				 * merged list, the other mode's bands with it) */
+				if (!tech_list(bt, modes[m], false, all, sizeof(all)))
+					continue;
+				if (tech_list(bt, modes[m], true, dis, sizeof(dis)) && dis[0])
+					snprintf(all + strlen(all), sizeof(all) - strlen(all), "%s%s", all[0] ? "," : "", dis);
+				if (!all[0])
+					continue;
+				tidy_list(all, sizeof(all));
+				snprintf(key, sizeof(key), "%s_all", modes[m]);
+				json_object_object_add(raw, key, json_object_new_string(all));
+			}
+		}
 		list_bands(on, bands, techs[t].kind);
 		list_bands(on, supported, techs[t].kind);
 		if (tech_list(bt, techs[t].tech, true, off, sizeof(off)))
@@ -1014,6 +1144,34 @@ static json_object *sierra(json_object *r)
 	return out;
 }
 
+/*
+ * A profile's radio.nr_lock_off (r60: the T99W373 / MV32-W take their NR lock as <band>,<scs>,<arfcn>,<pci>, not the
+ * T99W175's <pci>,<arfcn>): the NR lock is dropped from a reading, so it is neither shown as held nor written; LTE stays.
+ */
+void mm_radio_no_nr_lock(json_object *radio)
+{
+	json_object *rats = json_object_object_get(radio, "cell_lock_rats"), *left, *held = json_object_object_get(radio, "cell_lock");
+	const char *rat = json_object_get_string(json_object_object_get(held, "rat"));
+	size_t i;
+
+	if (!rats)
+		return;
+	left = json_object_new_array();
+	for (i = 0; i < json_object_array_length(rats); i++)
+		if (strcmp(json_object_get_string(json_object_array_get_idx(rats, i)), "nr"))
+			json_object_array_add(left, json_object_get(json_object_array_get_idx(rats, i)));
+	if (json_object_is_type(held, json_type_object) && rat && !strcmp(rat, "nr"))
+		json_object_object_add(radio, "cell_lock", NULL);
+	json_object_object_del(json_object_object_get(radio, "raw"), "nr_lock");
+	if (json_object_array_length(left))
+		json_object_object_add(radio, "cell_lock_rats", left);
+	else {
+		json_object_put(left);
+		json_object_object_del(radio, "cell_lock_rats");
+		json_object_object_del(radio, "cell_lock");
+	}
+}
+
 json_object *mm_radio_from_at(const char *dialect, json_object *responses)
 {
 	if (!dialect || !responses)
@@ -1035,6 +1193,21 @@ json_object *mm_radio_from_at(const char *dialect, json_object *responses)
 	if (!strcmp(dialect, "sierra"))
 		return sierra(responses);
 	return NULL;
+}
+
+static long qmodem_band_number(json_object *obj)
+{
+	const char *v;
+	char *end;
+	long band;
+
+	if (!json_object_is_type(obj, json_type_int) && !json_object_is_type(obj, json_type_string))
+		return 0;
+	v = json_object_get_string(obj);
+	if (!v || !isdigit((unsigned char)*v))
+		return 0;
+	band = strtol(v, &end, 10);
+	return !*end && band > 0 && band < 1000 ? band : 0;
 }
 
 /* ---- QModem: {"network_prefer": {"3G": "1", …}} and {"lockband": {"LTE": {available_band, lock_band}, …}} ---- */
@@ -1067,21 +1240,29 @@ json_object *mm_radio_from_qmodem(json_object *prefer, json_object *lockband)
 
 			char list[512] = "";
 			size_t used = 0;
+			bool complete = !lock || json_object_is_type(lock, json_type_array);
 
 			if (!kind)
 				continue;
 			seen = true;
 			for (i = 0; json_object_is_type(lock, json_type_array) && i < json_object_array_length(lock); i++) {
-				long n = strtol(json_object_get_string(json_object_array_get_idx(lock, i)), NULL, 10);
+				long n = qmodem_band_number(json_object_array_get_idx(lock, i));
 
-				add_band(bands, kind, n);
-				if (n > 0 && used + 8 < sizeof(list))
-					used += (size_t)snprintf(list + used, sizeof(list) - used, "%s%ld", used ? "," : "", n);
+				if (!n || used + 8 >= sizeof(list)) {
+					complete = false;
+					break;
+				}
+				used += (size_t)snprintf(list + used, sizeof(list) - used, "%s%ld", used ? "," : "", n);
 			}
-			json_object_object_add(lock_raw, group, json_object_new_string(list));
-			for (i = 0; json_object_is_type(avail, json_type_array) && i < json_object_array_length(avail); i++)
-				add_band(supported, kind, strtol(json_object_get_string(
-					json_object_object_get(json_object_array_get_idx(avail, i), "band_id")), NULL, 10));
+			json_object_object_add(lock_raw, group, complete ? json_object_new_string(list) : NULL);
+			if (complete)
+				list_bands(list, bands, kind);
+			for (i = 0; json_object_is_type(avail, json_type_array) && i < json_object_array_length(avail); i++) {
+				long n = qmodem_band_number(json_object_object_get(json_object_array_get_idx(avail, i), "band_id"));
+				if (n)
+					add_band(supported, kind, n);
+			}
+
 		}
 	}
 	if (seen) {
@@ -1163,6 +1344,22 @@ static void band_list(json_object *bands, const char *want, char sep, char *out,
 			used += (size_t)snprintf(out + used, size - used, "%s%ld", used ? (char[]){ sep, 0 } : "", n);
 }
 
+/*
+ * Whether the bands of a kind are the modem's to use: the technologies asked (or those it has now) name it, or are
+ * automatic. The page's band chips are not tied to its technology boxes: with 5G taken off it still sent the NR bands,
+ * and the FM350 got «AT+GTACT=4,3,2,…,501,5078» (3G+LTE with NR codes) and stayed in 5G; with the NR chips off too,
+ * every dialect refused «keep at least one band of each kind» (the owner's FM350 on r56, 2026-12-15).
+ */
+static bool kind_on(json_object *allowed, json_object *current, const char *kind)
+{
+	json_object *a = allowed ? allowed : json_object_object_get(json_object_object_get(current, "modes"), "allowed");
+	const char *m = !strcmp(kind, "utran") ? "3g" : !strcmp(kind, "eutran") ? "4g" : !strcmp(kind, "ngran") ? "5g" : "2g";
+
+	if (!json_object_is_type(a, json_type_array) || !json_object_array_length(a) || listed(a, "any"))
+		return true;
+	return listed(a, m);
+}
+
 static bool has_kind(json_object *bands, const char *want)
 {
 	char buf[64];
@@ -1185,6 +1382,71 @@ static bool code_listed(const char *list, long code)
 			p++;
 	}
 	return false;
+}
+
+/* a band number in a "1,3,78" or "1:3:78" list */
+static bool nr_listed(const char *list, long band)
+{
+	const char *p = list;
+	char *end;
+
+	while (p && *p) {
+		long n = strtol(p, &end, 10);
+
+		if (end == p)
+			return false;
+		if (n == band)
+			return true;
+		p = (*end == ',' || *end == ':') ? end + 1 : NULL;
+	}
+	return false;
+}
+
+/* two lists of the same bands, in any order */
+static bool nr_same(const char *a, const char *b)
+{
+	const char *p;
+	char *end;
+
+	for (p = a; p && *p; p = (*end == ',' || *end == ':') ? end + 1 : NULL) {
+		long n = strtol(p, &end, 10);
+
+		if (end == p || !nr_listed(b, n))
+			return false;
+	}
+	for (p = b; p && *p; p = (*end == ',' || *end == ':') ? end + 1 : NULL) {
+		long n = strtol(p, &end, 10);
+
+		if (end == p || !nr_listed(a, n))
+			return false;
+	}
+	return true;
+}
+
+/*
+ * One NR mode's own list (NSA or SA) from the one NR list the page asks for: a band the mode had stays if it is still
+ * asked, a band neither mode had (a new one) goes to both, a band the other mode alone had does not come to this one.
+ * A field report via 4PDA (T99W368, NSA n78 and SA n40): the page's merged list written into both gave each the other's
+ * bands, which the firmware may refuse or take; the colleagues write each mask on its own since 2026-12. A mode left
+ * with no band gets the asked list, as before.
+ */
+static void nr_mode_list(const char *mode_old, const char *merged_old, const char *asked, char sep, char *out, size_t size)
+{
+	const char *p;
+	char *end;
+	size_t used = 0;
+
+	out[0] = '\0';
+	for (p = asked; p && *p; p = (*end == ',' || *end == ':') ? end + 1 : NULL) {
+		long n = strtol(p, &end, 10);
+
+		if (end == p)
+			break;
+		if ((nr_listed(mode_old, n) || !nr_listed(merged_old, n)) && used + 8 < size)
+			used += (size_t)snprintf(out + used, size - used, "%s%ld", used ? (char[]){ sep, 0 } : "", n);
+	}
+	if (!out[0])
+		snprintf(out, size, "%s", asked);
 }
 
 static json_object *step(const char *a, const char *b)
@@ -1260,7 +1522,7 @@ json_object *mm_radio_plan(const char *via, const char *dialect, json_object *cu
 	json_object *supported = json_object_object_get(current, "supported_bands");
 	const char *preferred = NULL, *lk_rat = NULL;
 	bool bands_any = false, rollback, lock_asked = false;
-	long lk_arfcn = -1, lk_pci = -1;
+	long lk_arfcn = -1, lk_pci = -1, nr_mask = -1;
 	char buf[512];
 	size_t i, k;
 
@@ -1344,7 +1606,23 @@ json_object *mm_radio_plan(const char *via, const char *dialect, json_object *cu
 		if (strcmp(via, "at"))
 			return fail(why, size, "the cell lock is set over the engine's own AT port, not through ModemManager or QModem", steps);
 	}
-	if (!allowed && !bands && !rollback && !lock_asked)
+	if (json_object_object_get_ex(want, "nr_mode", NULL)) {
+		const char *m = json_object_get_string(json_object_object_get(want, "nr_mode"));
+
+		nr_mask = m && !strcmp(m, "sa+nsa") ? 7 : m && !strcmp(m, "sa") ? 3 : m && !strcmp(m, "nsa") ? 5 :
+			  m && rollback && !strcmp(m, "off") ? 1 : -1;
+		if (nr_mask < 0)
+			return fail(why, size, "nr_mode: sa+nsa, sa or nsa", steps);
+		if (strcmp(via, "at") || !dialect || strcmp(dialect, "fibocom-mtk"))
+			return fail(why, size, "the 5G SA/NSA choice is offered for the FM350 on the engine's own AT port only", steps);
+		if (!json_object_get_string(json_object_object_get(current, "nr_mode")))
+			return fail(why, size, "this modem's 5G SA/NSA setting could not be read, so it is not changed", steps);
+		/* as it is: nothing to write, except on the way back, which always writes the mask read before the change
+		 * (the r59A audit: the way back read «as it is» against the reading before the change and left the new mask) */
+		if (!rollback && !strcmp(json_object_get_string(json_object_object_get(current, "nr_mode")), m))
+			nr_mask = -1;
+	}
+	if (!allowed && !bands && !rollback && !lock_asked && nr_mask < 0)
 		return fail(why, size, "nothing to set", steps);
 
 	if (!strcmp(via, "modemmanager")) {
@@ -1445,15 +1723,22 @@ bands_step:
 			json_object *src = bands_any ? supported : bands;
 			json_object *have = json_object_object_get(json_object_object_get(current, "raw"), "lockband");
 
+			if (!have || !json_object_is_type(have, json_type_object) || !json_object_object_length(have))
+				return fail(why, size, "QModem: current bands could not be read, so this change cannot be undone", steps);
 			if (bands_any && (!json_object_is_type(supported, json_type_array) || !json_object_array_length(supported)))
 				return fail(why, size, "QModem did not say which bands the modem has: name them", steps);
 			for (k = 0; k < sizeof(classes) / sizeof(classes[0]); k++) {
 				json_object *arg;
 
-				/* a class QModem reported for this modem; never one left empty */
-				if (have && !json_object_object_get(have, classes[k].cls))
+				json_object *old = NULL;
+				if (!json_object_object_get_ex(have, classes[k].cls, &old))
 					continue;
+				if (!old)
+					return fail(why, size, "QModem: incomplete band reading; no safe rollback", steps);
+
 				band_list(src, classes[k].kind, ',', buf, sizeof(buf));
+				if (!kind_on(allowed, current, classes[k].kind) && !bands_any)
+					continue;	/* a technology taken off: its bands stay as they are */
 				if (!buf[0]) {
 					if (supported && has_kind(supported, classes[k].kind))
 						return fail(why, size, "keep at least one band of each kind the modem has (LTE, NR, UMTS)", steps);
@@ -1490,7 +1775,26 @@ bands_step:
 	} else if (!strcmp(via, "at") && dialect && !strcmp(dialect, "quectel")) {
 		static const char *const groups[] = { "mode_pref", "lte_band", "nsa_nr5g_band", "nr5g_band" };
 		json_object *have = rollback ? raw : json_object_object_get(current, "raw");
+		const char *form = json_object_get_string(json_object_object_get(have, "qnwlock_form"));
+		const char *restore = json_object_get_string(json_object_object_get(have, "qnwlock_restore"));
 
+		/* the cell lock goes alone, as on the EP06; both generations (QNWPREFCFG and QCFG) have it */
+		if (lock_asked) {
+			if (!rollback && (allowed || bands))
+				return fail(why, size, "Quectel: a cell lock goes alone, without mode or band edits", steps);
+			if (!form || strcmp(form, "common/4g") || !restore)
+				return fail(why, size, "Quectel QNWLOCK is unreadable: no safe rollback", steps);
+			if (rollback)
+				snprintf(buf, sizeof(buf), "AT+QNWLOCK=\"common/4g\",%s", restore);
+			else if (!lock)
+				snprintf(buf, sizeof(buf), "AT+QNWLOCK=\"common/4g\",0");
+			else if (lk_pci < 0)
+				return fail(why, size, "Quectel needs both EARFCN and PCI", steps);
+			else
+				snprintf(buf, sizeof(buf), "AT+QNWLOCK=\"common/4g\",1,%ld,%ld", lk_arfcn, lk_pci);
+			json_object_array_add(steps, step(buf, NULL));
+			goto quectel_done;
+		}
 		/* the QNWPREFCFG generation only: the LTE one (QCFG) is read, not written yet */
 		if (!have || !json_object_object_get(have, "mode_pref"))
 			return fail(why, size, "this Quectel generation (QCFG) is read only for now", steps);
@@ -1523,16 +1827,35 @@ bands_step:
 				for (k = 1; k < sizeof(groups) / sizeof(groups[0]); k++) {
 					char list[400];
 
-					if (!json_object_object_get(have, groups[k]))
+					json_object *old = NULL;
+					if (!json_object_object_get_ex(have, groups[k], &old))
 						continue;
+					if (!old || !*json_object_get_string(old))
+						return fail(why, size, "Quectel: incomplete band reading; no safe rollback", steps);
+					if (!kind_on(allowed, current, k == 1 ? "eutran" : "ngran"))
+						continue;	/* a technology taken off: its bands stay as they are */
 					band_list(bands, k == 1 ? "eutran" : "ngran", ':', list, sizeof(list));
 					if (!list[0])
 						return fail(why, size, "keep at least one band of each kind the modem has (LTE, NR)", steps);
+					/* NSA and SA each their own share of the one NR list (nr_mode_list): the merged list went
+					 * into both, and every group was written again even when the change was the LTE bands only */
+					if (k >= 2) {
+						const char *nsa = json_object_get_string(json_object_object_get(have, "nsa_nr5g_band"));
+						const char *sa = json_object_get_string(json_object_object_get(have, "nr5g_band"));
+						char merged[800], one[400];
+
+						snprintf(merged, sizeof(merged), "%s%s%s", nsa ? nsa : "", nsa && sa ? ":" : "", sa ? sa : "");
+						nr_mode_list(json_object_get_string(old), merged, list, ':', one, sizeof(one));
+						snprintf(list, sizeof(list), "%s", one);
+					}
+					if (nr_same(list, json_object_get_string(old)))
+						continue;
 					snprintf(buf, sizeof(buf), "AT+QNWPREFCFG=\"%s\",%s", groups[k], list);
 					json_object_array_add(steps, step(buf, NULL));
 				}
 			}
 		}
+quectel_done:;
 	} else if (!strcmp(via, "at") && dialect && (!strcmp(dialect, "foxconn-sdx") || !strcmp(dialect, "foxconn-t77"))) {
 		/*
 		 * T99W175: AT^SLMODE=1,<mask> and AT^BAND_PREF=<tech>,2,<list> per technology;
@@ -1586,6 +1909,8 @@ bands_step:
 
 			if (!was || !*was)
 				continue;	/* a technology this modem did not report: never written */
+			if (!rollback && !bands_any && !kind_on(allowed, current, techs[k].kind))
+				continue;	/* a technology taken off: its bands stay as they are */
 			if (rollback) {
 				snprintf(list, sizeof(list), "%s", json_object_get_string(json_object_object_get(raw, techs[k].tech)));
 			} else if (bands || bands_any) {
@@ -1597,8 +1922,10 @@ bands_step:
 				tidy_list(list, sizeof(list));
 				if (!list[0])
 					return fail(why, size, "keep at least one band of each kind the modem has (3G, LTE, NR)", steps);
-				if (!strcmp(list, was))
-					continue;	/* unchanged */
+				/* unchanged; with the NR modes apart the merged list may stay while a mode's own does not («all
+				 * bands» after SA lost one NSA has): each mode is compared on its own below (the r56 audit) */
+				if (!strcmp(list, was) && !(k == 2 && bands_any && json_object_get_boolean(json_object_object_get(have, "nr_split"))))
+					continue;
 			} else {
 				continue;
 			}
@@ -1608,9 +1935,33 @@ bands_step:
 				return fail(why, size, "T77W968: only the LTE bands can be changed (its 3G set is read only)", steps);
 			}
 			if (k == 2 && json_object_get_boolean(json_object_object_get(have, "nr_split"))) {
-				snprintf(buf, sizeof(buf), "%s=NR5G_NSA,2,%s", cmd, list);
-				json_object_array_add(steps, step(buf, NULL));
-				snprintf(buf, sizeof(buf), "%s=NR5G_SA,2,%s", cmd, list);
+				static const char *const modes[] = { "NR5G_NSA", "NR5G_SA" };
+				size_t m;
+
+				/* a rollback gives each mode its own list back; a snapshot without them (older) keeps the merged.
+				 * A change gives each mode its own share of the asked list (nr_mode_list), «all bands» each mode
+				 * what it has; a mode whose list stays is not written. */
+				for (m = 0; m < 2; m++) {
+					const char *own = json_object_get_string(json_object_object_get(have, modes[m]));
+					char sup[24], one[400];
+
+					snprintf(sup, sizeof(sup), "%s_all", modes[m]);
+					if (rollback || !own || !*own) {
+						snprintf(one, sizeof(one), "%s", own && *own ? own : list);
+					} else if (bands_any) {
+						const char *all = json_object_get_string(json_object_object_get(have, sup));
+
+						snprintf(one, sizeof(one), "%s", all && *all ? all : list);
+					} else {
+						nr_mode_list(own, was, list, ',', one, sizeof(one));
+						tidy_list(one, sizeof(one));
+					}
+					if (!rollback && own && *own && nr_same(one, own))
+						continue;
+					snprintf(buf, sizeof(buf), "%s=%s,2,%s", cmd, modes[m], one);
+					json_object_array_add(steps, step(buf, NULL));
+				}
+				continue;
 			} else {
 				snprintf(buf, sizeof(buf), "%s=%s,2,%s", cmd, techs[k].tech, list);
 			}
@@ -1728,17 +2079,19 @@ bands_step:
 
 			for (k = 0; k < 3; k++)
 				if (json_object_is_type(supported, json_type_array) && has_kind(supported, kinds[k]) &&
-				    !has_kind(bands, kinds[k]))
+				    !has_kind(bands, kinds[k]) && kind_on(allowed, current, kinds[k]))
 					return fail(why, size, "keep at least one band of each kind the modem has (3G, LTE, NR)", steps);
 			for (i = 0; i < json_object_array_length(bands) && used + 8 < sizeof(codes); i++) {
 				char kind[16];
 				long b;
 
 				band_parts(json_object_get_string(json_object_array_get_idx(bands, i)), kind, sizeof(kind), &b);
+				if (!kind_on(allowed, current, kind))
+					continue;	/* no codes of a technology taken off */
 				used += (size_t)snprintf(codes + used, sizeof(codes) - used, "%s%ld", used ? "," : "",
 							 !strcmp(kind, "eutran") ? 100 + b : !strcmp(kind, "ngran") ? (b < 10 ? 500 + b : 5000 + b) : b);
 			}
-		} else if (rollback || lock_asked) {
+		} else if (rollback || lock_asked || nr_mask >= 0) {
 			json_object *was = json_object_new_array();
 
 			for (c = tail; *c; c = *c == ',' ? c + 1 : c) {
@@ -1754,10 +2107,17 @@ bands_step:
 				snprintf(codes, sizeof(codes), "%s", tail);
 			json_object_put(was);
 		}
-		if (lock_asked) {
+		if (lock_asked || nr_mask >= 0) {
 			/* the pauses: 2 s in flight mode, 8 s to register before the bands */
 			json_object_array_add(steps, step("AT+CFUN=4", NULL));
 			json_object_array_add(steps, step(MM_AT_WAIT "2000", NULL));
+			if (nr_mask >= 0) {
+				snprintf(buf, sizeof(buf), "AT+E5GOPT=%ld", nr_mask);
+				json_object_array_add(steps, step(buf, NULL));
+				json_object_array_add(steps, step("AT+E5GOPT?", NULL));
+			}
+		}
+		if (lock_asked) {
 			json_object_array_add(steps, step("AT+EMMCHLCK=0", NULL));
 			if (lock) {
 				if (lk_pci >= 0)
@@ -1766,6 +2126,8 @@ bands_step:
 					snprintf(buf, sizeof(buf), "AT+EMMCHLCK=1,7,0,%ld,,3", lk_arfcn);
 				json_object_array_add(steps, step(buf, NULL));
 			}
+		}
+		if (lock_asked || nr_mask >= 0) {
 			json_object_array_add(steps, step("AT+CFUN=1", NULL));
 			json_object_array_add(steps, step(MM_AT_WAIT "8000", NULL));
 		}
@@ -2652,6 +3014,36 @@ static int ep06_band(long earfcn)
 	return 0;
 }
 
+/* The EP06 has two RX chains; unused values are not proof of a fault. */
+static void ep06_chains(json_object *primary, const char *raw)
+{
+	const char *p;
+	for (p = raw; (p = strstr(p, "+QRSRP:")); p += 7) {
+		char buf[128], *f[6];
+		int n = fields_after(p, "+QRSRP:", buf, sizeof(buf), f, 6);
+		json_object *chains;
+
+		if ((n != 4 && n != 5) || (n == 5 && strcmp(f[4], "LTE") && strcmp(f[4], "\"LTE\"")))
+			continue;
+		chains = json_object_new_array();
+		for (int i = 0; i < 2; i++) {
+			long dbm;
+			json_object *c;
+			if (!qca_num(f[i], -156, -31, &dbm) || dbm == -140)
+				continue;
+			c = json_object_new_object();
+			json_object_object_add(c, "chain", json_object_new_int(i));
+			json_object_object_add(c, "rsrp", json_object_new_int64(dbm));
+			json_object_array_add(chains, c);
+		}
+		if (json_object_array_length(chains)) {
+			json_object_object_add(primary, "chains", chains);
+			return;
+		}
+		json_object_put(chains);
+	}
+}
+
 static json_object *cells_ep06(const char *raw)
 {
 	json_object *cells = cells_qca(raw), *primary = NULL;
@@ -2727,6 +3119,8 @@ static json_object *cells_ep06(const char *raw)
 		put_int(c, "rssi", f[6], -130, 0);
 		json_object_array_add(cells, c);
 	}
+	if (primary && !strcmp(json_object_get_string(json_object_object_get(primary, "type")), "lte"))
+		ep06_chains(primary, raw);
 	return cells;
 }
 
@@ -2817,6 +3211,81 @@ json_object *mm_quectel_temp_from_at(const char *raw)
 }
 
 /* ---- the modem's heat (2026-11-02) ---- */
+
+/* FM350: report the hottest valid zone, or the SoC reading in millidegrees.
+ * Sentinels from sensor initialization must not make it into telemetry. */
+json_object *mm_fibocom_temp_from_at(const char *thermal, const char *soc)
+{
+	const char *p;
+	double highest = -1000;
+	for (p = thermal; p && (p = strstr(p, "+ETHERMAL:")); p += 10) {
+		char buf[96], *f[3], *end;
+		double t;
+		if (fields_after(p, "+ETHERMAL:", buf, sizeof(buf), f, 3) != 2)
+			continue;
+		t = strtod(f[1], &end);
+		if (end == f[1])
+			continue;
+		end += strspn(end, " \t");
+		if (!*end && t > -40 && t < 120 && t > highest)
+			highest = t;
+	}
+	if (highest == -1000) {
+		char buf[96], *f[3];
+		long milli;
+		if (fields_after(soc, "+GTSENRDTEMP:", buf, sizeof(buf), f, 3) == 2 &&
+		    !strcmp(f[0], "1") && qca_num(f[1], -39999, 119999, &milli))
+			highest = milli / 1000.0;
+	}
+	if (highest == -1000)
+		return NULL;
+	json_object *heat = json_object_new_object();
+	json_object_object_add(heat, "modem_c", json_object_new_double(highest));
+	return heat;
+}
+
+
+/*
+ * The FM350's heat held steady (a colleague's FM350 notes): its sensor once read 25 °C within a run of 53-57 and twice in
+ * a row. A jump of more than 15 °C within 2 min of the last value taken is taken only when three readings in a row say
+ * it (within 5 °C of each other); until then the last value stands. state: the modem's own, kept by the caller.
+ */
+double mm_heat_steady(json_object *state, double v, long long now_ms)
+{
+	json_object *x;
+	double last, cand;
+	long long at;
+	int n;
+
+	if (!json_object_object_get_ex(state, "v", &x)) {
+		json_object_object_add(state, "v", json_object_new_double(v));
+		json_object_object_add(state, "at", json_object_new_int64(now_ms));
+		return v;
+	}
+	last = json_object_get_double(x);
+	at = json_object_get_int64(json_object_object_get(state, "at"));
+	if ((v - last <= 15 && last - v <= 15) || now_ms - at > 120000) {
+		json_object_object_add(state, "v", json_object_new_double(v));
+		json_object_object_add(state, "at", json_object_new_int64(now_ms));
+		json_object_object_del(state, "cand");
+		json_object_object_del(state, "n");
+		return v;
+	}
+	cand = json_object_object_get_ex(state, "cand", &x) ? json_object_get_double(x) : -1000;
+	n = cand - v <= 5 && v - cand <= 5 ? json_object_get_int(json_object_object_get(state, "n")) + 1 : 1;
+	if (n >= 3) {
+		json_object_object_add(state, "v", json_object_new_double(v));
+		json_object_object_add(state, "at", json_object_new_int64(now_ms));
+		json_object_object_del(state, "cand");
+		json_object_object_del(state, "n");
+		return v;
+	}
+	json_object_object_add(state, "cand", json_object_new_double(v));
+	json_object_object_add(state, "n", json_object_new_int(n));
+	/* the last value taken is still the modem's: its time moves on so a long run of one jump is not «stale» */
+	json_object_object_add(state, "at", json_object_new_int64(now_ms));
+	return last;
+}
 
 /* the number after "<name>:" on a line of its own, in degrees: "TSENS: 45C" -> 45 */
 static bool heat_line(const char *raw, const char *name, long *out)
