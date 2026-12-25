@@ -1150,7 +1150,7 @@ static const char *zte_login(struct web *w, const char *password, bool chosen, i
 	json_object_put(s);
 	s = zte_get(w, "LD", false);
 	ld = zs(s, "LD");
-	/* no answer to the challenge, or one that is not hex: the password is never sent (another modem manager 4.0.23's ZTE
+	/* no answer to the challenge, or one that is not hex: the password is never sent (another modem manager's ZTE
 	 * login cases, 2026-11-29); an answer without LD is an older firmware's, which takes base64 */
 	if (!s || (ld && *ld && (strlen(ld) >= 128 || strspn(ld, "0123456789abcdefABCDEF") != strlen(ld)))) {
 		/* the challenge's length only, never its value */

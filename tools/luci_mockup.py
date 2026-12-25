@@ -45,8 +45,8 @@ var MOCK_LANG = /[?&]lang=en\b/.test(location.search) ? 'en' : 'ru';
 (function(tr, plural) {
   if (MOCK_LANG === 'en') tr = {};
   var norm = function(s) { return String(s).trim().replace(/[ \t\n]+/g, ' '); };
-  var pick = new Function('n', plural + ' return +plural;');
-  window._ = function(s) { return tr[norm(s)] || s; };
+  var pick = function(n) { return +plural(n); };
+  window._ = function(s, c) { return tr[(c != null ? norm(c) + '\u0001' : '') + norm(s)] || s; };   // a context first, as LuCI keys it
   window.N_ = function(n, s, p) { var t = tr[norm(s) + '\u0002' + pick(n)]; return t || (n != 1 ? p : s); };
   String.prototype.format = function() {
     var args = arguments, i = 0;
@@ -67,6 +67,15 @@ def script_json(value):
     return json.dumps(value, ensure_ascii=False).replace('</', '<\\/')
 
 
+def script_sources(sources):
+    """The views as functions, not strings: an app's file viewer runs inline scripts but forbids new Function (its CSP)."""
+    out = []
+    for name, src in sources.items():
+        args = 'baseclass, L, E' if name == 'common' else 'view, rpc, poll, fs, L, E, mm, location'
+        out.append(name + ': function(' + args + ') {\n' + re.sub(r'</(?=script)|<(?=!--)', lambda m: '<\\' + m.group(0)[1:], src) + '\n}')
+    return 'var SOURCES = {\n' + ',\n'.join(out) + '\n};'
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--bare', metavar='OUT', help='write the page without <html>/<head>/<body> to OUT')
@@ -74,10 +83,6 @@ def main():
     sources = {'common': (RES / 'medvemodem/common.js').read_text()}
     for name in ('dashboard', 'modem', 'settings'):
         sources[name] = (RES / f'view/medvemodem/{name}.js').read_text()
-    # Standalone file URLs do not have a /whitelist pathname. Alter only the copied view, never the source on the router.
-    needle = r"this.wlPage = /\/medvemodem\/whitelist(\/|$)/.test(location.pathname || '');"
-    assert sources['settings'].count(needle) == 1, 'LuCI whitelist path detection changed: update the mock adapter'
-    sources['settings'] = sources['settings'].replace(needle, needle.replace('= /', "= (window.MOCK_PAGE === 'whitelist') || /"))
     version = re.search(r"var VERSION = '([^']+)'", sources['common']).group(1)
     css = (RES / 'medvemodem/dashboard.css').read_text()
     # Theme tokens are vendored once from the original visual mockup; the public generator needs no private fixture.
@@ -159,13 +164,14 @@ def main():
   </details>
  </div>
 </section>
+<noscript><p class="fx-note"><strong>Скрипты здесь отключены: откройте файл в браузере. Scripts are off here: open the file in a browser.</strong></p></noscript>
 <main class="fx-main" id="view"></main>
 <p class="fx-note"><span data-demo-i18n="stand.footnote" data-demo-arg="{version}">Макет с оформлением Footstrap (основная палитра GitHub Primer) из настоящих файлов LuCI версии {version}. Роутер и модемы выдуманы, кнопки меняют только эту страницу.</span>
 <span data-demo-i18n="stand.rebuild">Пересобрать:</span> <code>python3 tools/luci_mockup.py</code>.</p>
 <script>
-var CATALOG = {script_json(tr)}, PLURAL = {script_json(plural)};
+var CATALOG = {script_json(tr)}, PLURAL = function(n) {{ var {plural} return plural; }};
 {SHIM}
-var SOURCES = {script_json(sources)};
+{script_sources(sources)}
 {(HERE / 'i18n.js').read_text()}
 {(HERE / 'world.js').read_text()}
 {(HERE / 'podkop.js').read_text()}

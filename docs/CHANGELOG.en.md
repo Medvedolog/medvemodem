@@ -3,7 +3,7 @@
 Newest changes first. For acceptance checks specific to a build, see its release description in [GitHub Releases](https://github.com/Medvedolog/medvemodem/releases). This English history follows the [Russian changelog](CHANGELOG.md); earlier pre-release and source-only notes below are retained as historical snapshots.
 
 ## 0.16.0-alpha1-r70 — 22.12.2026
-Bench build: pending
+Release: `v0.16.0-alpha1-r70`
 
 Since r60, the last public release: `docs/releases/RELEASE-HIGHLIGHTS-ALPHA1-R70.md`. Since r69:
 

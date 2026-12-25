@@ -13,6 +13,6 @@
       2,
       6
     ],
-    "at_source": "ModemManager 1.25.95 src/plugins/dell/77-mm-dell-port-types.rules (Dell DW5820e: 02 AT, 04 debug ignored, 06 AT); 4PDA topic 1066668 post 13285 (DW5820e 413c:81d9 beside an L850-GL 2cb7:0007 on one firmware); another modem manager 3.5.5 reads 413c:81d9 with its L850 profile"
+    "at_source": "ModemManager 1.25.95 src/plugins/dell/77-mm-dell-port-types.rules (Dell DW5820e: 02 AT, 04 debug ignored, 06 AT); 4PDA topic 1066668 post 13285 (DW5820e 413c:81d9 beside an L850-GL 2cb7:0007 on one firmware); another modem manager reads 413c:81d9 with its L850 profile"
   }
 }

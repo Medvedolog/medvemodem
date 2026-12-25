@@ -2,11 +2,9 @@
 
 **Package dependencies:** [complete APK/OPKG dependency matrix for all mandatory and optional packages](DEPENDENCIES.md).
 
-
-
 [Русский оригинал](USER-GUIDE.md) · [Documentation](README.md) · [Installation](INSTALL.en.md)
 
-This guide describes the `0.15.0-r197` source baseline (2026-11-16), published as the initial `0.16.0-alpha1` line. Refer to the [full manual](MANUAL.md), the [ubus API](UBUS-API.md), and the current project status for details. Hardware-dependent functionality requires validation on the actual modem.
+This guide describes the source line **0.16.0-alpha1-r70** (2026-12-22). Refer to the [full manual](MANUAL.en.md), the [ubus API](UBUS-API.md), and the current project status for details. Hardware-dependent functionality requires validation on the actual modem.
 
 ## 1. Overview
 
@@ -16,7 +14,7 @@ MedveModem is an OpenWrt (24.10 and 25.12) service that detects USB modems, assi
 
 Select the matching architecture and OpenWrt release family from a tested `bench-v<version>-<commit>` build on [GitHub Releases](https://github.com/Medvedolog/medvemodem/releases), if one is available. Verify the actual archive filename. OpenWrt 25.12.x/snapshots use APK; OpenWrt 24.10.x uses IPK/opkg.
 
-Common architectures include `aarch64_cortex-a53` (Orange Pi Zero 3, Filogic, Airoha AN7581 / Nokia XG-040G-MD), `aarch64_generic` (Rockchip, 64-bit Raspberry Pi), and `x86_64`. Confirm the architecture reported by the installed firmware rather than guessing.
+Common architectures include `aarch64_cortex-a53` (Orange Pi Zero 3, Filogic, Airoha AN7581 / Nokia XG-040G-MD), `aarch64_generic` (Rockchip, 64-bit Raspberry Pi), `x86_64` and `mipsel_24kc` (MT7621: Xiaomi R3G and similar; no QModem; 128 MB of RAM is tight with ModemManager and the bot). Confirm the architecture reported by the installed firmware rather than guessing.
 
 ```sh
 # OpenWrt 25.12 / snapshot (APK):
@@ -48,26 +46,31 @@ Then reload the web page with Ctrl+F5. Upgrades and service restarts **may inter
 
 - **Top strip:** Internet availability, active carrier and ordered backups. Expands into a channel table showing channel number, device, status, route metric, today's traffic, health-check result and explanation.
 - **Modem cards or table:** operator, radio signal, main/backup role, traffic, and Internet health (for example, latency in milliseconds; a stale result is shown separately).
-- **Device menu:** Make primary and Pause management. Pausing stops MedveModem, QModem and ModemManager from acting on that modem.
+- **Device menu:** Make primary, Pause and Freeze. A frozen modem is left alone by MedveModem, QModem and ModemManager alike.
+- **Connection history:** when the Internet was down and for how long, which channel took over and why.
 - **Ports and devices:** USB device tree, connect/disconnect history and port identities.
 - **Basic / Detailed:** show or hide engineering fields. **Hide identifiers** masks IMEI, ICCID, phone numbers, addresses and map links for screenshots.
 
 ### Individual modem page
 
 - **Overview:** current state, connection, SIM, Internet check and a manual connection-check action.
-- **Network and signal:** radio technology, bands, carrier aggregation with frequencies/downlink/uplink, PCI and per-carrier levels; serving cell on a map; timing-advance distance estimates; signal history, antennas and neighboring cells (with a Lock action where supported). Network-mode and band changes roll back automatically if connectivity is not restored.
+- **Network and signal:** radio technology, bands, carrier aggregation with frequencies/downlink/uplink, PCI and per-carrier levels; serving cell on a map; timing-advance distance estimates; signal history, antennas and neighboring cells (with a Lock action where supported). The network mode and the bands are in one card and are chosen with buttons; changes roll back automatically if connectivity is not restored.
 - **SMS:** conversations, sending, address book (up to 20 contacts, `.vcf` import), USSD with operator presets and an AT console with predefined commands when the engine owns a suitable AT port. When modem SMS storage is roughly 75% full, older incoming messages may be archived to the router (up to 500 retained).
-- **Settings:** APN, IP type, DNS, TTL 64, automatic connection, AT port assignment and **Find AT port**.
+- **Settings:** APN, IP type, DNS, TTL 64, raising the TTL of incoming packets (for an operator that sends them with TTL 1, so that only the router itself is online), automatic connection, AT port assignment and **Find AT port**.
 - **Diagnostics:** recovery stages (section 6), modem event log, support report and **Check for an eSIM** to detect a built-in eUICC or removable UICC/9eSIM card.
 - **eSIM:** after detection, **Read eSIM** displays EID and installed profiles; **Enable** switches between profiles already stored on the chip (the connection may briefly drop). **Until Alpha 2, load new profiles onto the eUICC/UICC/9eSIM using a compatible phone** and its card app or EasyEUICC/OpenEUICC on Android. Downloading and deleting profiles from MedveModem are not yet supported.
 
 ### General Settings
 
-Tabs: **Service status**, **Internet and backup** (channel priority, failover, checks), **Modems** (default ownership, drivers, ModemManager, QModem), **Notifications**, **Diagnostics and components**.
+Tabs: **Service status**, **Internet and backup** (channel priority, failover, checks), **Modems** (default ownership, drivers, ModemManager, QModem), **Notifications** (including alerts for heat, memory and processor load), **Diagnostics and components**.
+
+### Whitelists
+
+A page of its own in the menu: the state of every channel (open, whitelist only, through a tunnel, no connection); **service check** of sites through one channel or all of them in turn, with a DNS check beside it; **whitelist emulation**, which leaves only the whitelist reachable through a chosen channel for 5–30 minutes to show whether MedveModem notices and whether the Internet moves to the tunnel (it ends by itself, with a button or at a reboot); the whitelist mode (podkop 0.8, forkop 2) and local proxies. Details: [WHITELISTS-RU](WHITELISTS-RU.md) (in Russian).
 
 ### Telegram bot page
 
-Tabs: **Overview**, **Setup wizard** (token → Telegram administrator ID → test message), **Settings**. Bot menu includes Status, Modems, Channels, Quotas, Events and Help, with commands `/menu`, `/status`, `/modems`, `/uplinks`, `/quota`, `/events` and `/help`. Incoming SMS can be forwarded. Notifications are consolidated; after a service restart a two-minute quiet period ends in one silent status summary. See the [bot's full guide](../packages/medvemodem-bot/README.en.md) for additional commands and optional controls.
+Tabs: **Overview**, **Setup wizard** (token → Telegram administrator ID → test message), **Settings**. In the bot, `/menu` opens the status with buttons for modems, channels, SMS and USSD, the network and whitelists, the history and log, and settings; `/ping 1.1.1.1` checks an address, `/report` sends the diagnostic report as a file, and `/help` lists every command. Incoming SMS can be forwarded. Notifications are consolidated; after a service restart a two-minute quiet period ends in one silent status summary. See the [bot's full guide](../packages/medvemodem-bot/README.en.md) for additional commands and optional controls.
 
 ### Router-mode modem web interfaces (HiLink, ZTE)
 
@@ -77,11 +80,13 @@ For a router-mode modem, the home page links to its own UI via a port on the rou
 
 `<id>` denotes a modem identifier from `medvemodem list` (typically `usb-serial:…` or `usb-port:…`).
 
+In a terminal the answers are short text without SIM and modem identifiers; add `-e` (or `--json`) for the full JSON. Output piped to a program stays JSON, and `--text` gives text there too.
+
 | Command | Purpose |
 |---|---|
 | `medvemodem tui` or `top` | Interactive terminal UI; section 5 |
 | `medvemodem list` | Device identifiers, model, owner and interface |
-| `medvemodem show <id>` | Detailed modem record (JSON) |
+| `medvemodem show <id>` | The main facts about a modem; everything: `show <id> -e` |
 | `medvemodem status` / `uplink` / `channels` | Service, Internet/uplink and all router channels |
 | `medvemodem events <id> --text` | Modem event log |
 | `medvemodem rescan` | Rescan USB |

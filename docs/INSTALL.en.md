@@ -2,7 +2,7 @@
 
 [Русский оригинал](INSTALL.md) · [Documentation index](README.md)
 
-**Documentation baseline:** public `0.16.0-alpha1-r1`, exported from `0.15.0-r197` on 2026-11-16. This project is in alpha. Source availability does **not** prove that a matching release artifact has passed CI; consult [Releases](https://github.com/Medvedolog/medvemodem/releases) and [Actions](https://github.com/Medvedolog/medvemodem/actions).
+**Documentation baseline:** `0.16.0-alpha1-r70` (2026-12-22). This project is in alpha. Source availability does **not** prove that a matching release artifact has passed CI; consult [Releases](https://github.com/Medvedolog/medvemodem/releases) and [Actions](https://github.com/Medvedolog/medvemodem/actions).
 
 **Before installing**, ensure you have an independent connection to the router (Ethernet, Wi-Fi or local serial console). Do not run two independent managers against the same modem.
 

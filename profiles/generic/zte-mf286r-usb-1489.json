@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "zte-mf286r-usb-1489",
   "extends": "zte",
-  "description": "ZTE MF286R/MF286RA ASR-based USB modem composition 19d2:1489, distinct from MF286D. Match the attached USB modem and a positive ModemManager model, not only the vendor/PID. Retain the ZTE family ModemManager owner and policy; no native AT dialect, driver changes, or recovery levels added. Reference only, no MedveModem hardware acceptance. Source: another modem manager 4.1.19 (11a9619a), docs/modems/zte-tenda.md. ",
+  "description": "ZTE MF286R/MF286RA ASR-based USB modem composition 19d2:1489, distinct from MF286D. Match the attached USB modem and a positive ModemManager model, not only the vendor/PID. Retain the ZTE family ModemManager owner and policy; no native AT dialect, driver changes, or recovery levels added. Reference only, no MedveModem hardware acceptance. Source: another modem manager, docs/modems/zte-tenda.md. ",
   "match": {
     "bus": "usb",
     "vid": "19d2",

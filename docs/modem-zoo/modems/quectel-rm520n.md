@@ -98,7 +98,6 @@ Most severe observation: `AT+QPCIE="adb",1` on a PCIe RM520N was reported to dis
 
 - **a field report**: richest current RM520N parser, PCIe/USB hazard knowledge and field comments.
 - **QModem**: broad regional model/transport database, SMS URC and vendor wrapper corpus.
-- **other scripts**: long-lived Quectel field handling, protocol and SMS experience.
 - **MedveModem**: keeps those observations separate from verified capabilities.
 
 ## MedveModem model
@@ -135,10 +134,9 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
 <!-- 4pda-field-2026-10-15:end -->
 
 
-<!-- upstream-another modem manager-v3.5.2:start -->
-## Field incidents — a field report another modem manager
+## Field incidents
 
-**External field reports / source comments, not MedveModem bench verification.** Pin `c2bd09cbef546c12b4fdd80d105993eaa3fb569b` (2026-10-15). No recipe below is enabled in runtime profiles.
+**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
 
 ### Composition and boot-mode recipes (reference only)
 
@@ -146,17 +144,4 @@ Exact operation stages, exit checks and prerequisites: [composition matrix](../C
 
 - **`quectel-usbnet`** — `COMPOSITION_MUTATION`; Quectel USB composition driver-dependent → QMI/MBIM/ECM/RNDIS variant; explicit approval required; Mode number mappings differ by Quectel model; no universal value table.
 
-<!-- upstream-another modem manager-v3.5.2:end -->
 
-
-<!-- external-another package-modem5g-2026-10-16:start -->
-## another package / another package — external field facts (2026-10-16)
-
-**Reference only; not bench-validated.** Checked against the pinned upstream files and the issue/PR pages; no upstream code, no runtime preset. All cases: another package / another package field notes.
-
-- **`rm520n-gl-aa-qmi-single-dialer-modem5g`** (`field-reported`, external-field-report): Working QMI setup: USB interface 4 (x-1:1.4) is the QMI WWAN endpoint, with /dev/cdc-wdm0, wwan0 and AT on ttyUSB2. Starting two connection-manager instances (one IPv4, one IPv6) on the same cdc-wdm0 made both fail with QMI client-ID timeouts; one instance with IPv4 and IPv6 enabled worked. The kernel's initial binding already created wwan0, so the unbind/rebind the scripts did was unnecessary. Source: [a10463981/another package TROUBLESHOOTING.md](https://github.com/a10463981/another package/blob/43cd09745ffc2fb276196e215ba64e112837e8c5/TROUBLESHOOTING.md).
-- **`rm500q-gl-qmi-no-cdc-wdm-issue44`** (`field-reported`, external-field-report): In QMI mode no /dev/cdc-wdm0 appeared, while every other USB mode worked. The maintainer judged it most likely a driver problem and suggested building only Quectel's QMI driver instead of the generic one; the reporter never confirmed the fix. Source: another package/5G-Modem-Support issue #44 (closed 2025-12-23 without confirmation).
-- **`rg500q-ea-controller-crash-wan-flap-modem5g-issue4`** (`field-reported`, external-field-report): The management daemon died about every 6-7 minutes and procd respawned it; some 20 s later the connection manager (a child of init, not of the daemon) also restarted, wwan0 went down for about 8 s and DHCP handed out a new IPv4 address. The reporter ruled out OOM (no kill in dmesg, ~16 MB RSS). No maintainer reply; the cause is unknown. Source: [a10463981/another package issue #4 (open, opened 2026-09-22)](https://github.com/a10463981/another package/issues/4).
-- **`quectel-pcie-mhi-linux-6-12-build-break-issue48`** (`field-reported`, external-field-report): The vendor MHI driver fails to compile on Linux 6.12: no_llseek no longer exists, and the bus match callback now takes a const struct device_driver pointer. A commenter proposed noop_llseek and the const signature; nobody reported that the rebuilt driver then worked at runtime. Source: another package/5G-Modem-Support issue #48 (open).
-
-<!-- external-another package-modem5g-2026-10-16:end -->

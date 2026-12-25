@@ -25,6 +25,7 @@ var DEMO_SCENARIOS = [
 ];
 var DEMO = { scenario: 'normal', links: {}, proxyDown: false, podkop: true, priority: DEMO_LINKS.map(function(l) { return l.key; }),
   log: [], whitelist: null, rev: 0, active: null, status: 'available' };
+var DEMO_HISTORY0 = JSON.stringify(WORLD.history || []);
 function demoStamp() { return Math.floor(Date.now() / 1000); }
 function demoEvent(kind, detail) {
   var x = { t: demoStamp(), kind: kind, detail: detail };
@@ -63,6 +64,7 @@ function demoReset() {
   WORLD.devices.forEach(function(d) { delete d.frozen; delete d.connection.deactivated; });
   DEMO.log = [];
   WORLD.events = [];
+  WORLD.history = JSON.parse(DEMO_HISTORY0);
   podkopReset();
   return demoScenario('normal');
 }
@@ -119,6 +121,16 @@ function demoRecompute(note) {
     }) } };
   DEMO.rev++;
   if (note) demoEvent('demo', note);
+  /* the pages' «Connection history»: a move of the traffic, or no internet at all */
+  if (WORLD.history && prev !== DEMO.active) {
+    var was = demoLink(prev) || {}, open = WORLD.history.find(function(e) { return e.kind === 'outage' && e.ongoing; });
+    if (open && active) { open.ongoing = false; open.recovered = true; open.duration_s = Math.max(1, demoStamp() - open.t);
+      open.recovered_dev = active.device; open.recovered_name = active.label; }
+    else if (active && prev) WORLD.history.unshift({ kind: 'switch', t: demoStamp(), from_dev: was.device, from_name: was.label, to_dev: active.device,
+      to_name: active.label, reason: DEMO.links[prev] === 'ok' ? 'failback' : 'no_answer' });
+    if (!active && prev && !open) WORLD.history.unshift({ kind: 'outage', t: demoStamp(), ongoing: true, duration_s: 1, last_dev: was.device, last_name: was.label });
+    WORLD.history = WORLD.history.slice(0, 40);
+  }
   if (prev && prev !== DEMO.active) demoEvent('failover', (demoLink(prev) || {}).label + ' → ' + (active ? active.label : demoT('state.noChannel')));
   if (typeof demoPanelRefresh === 'function') demoPanelRefresh();
 }

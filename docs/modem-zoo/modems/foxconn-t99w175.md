@@ -217,10 +217,9 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
 <!-- 4pda-field-2026-10-15:end -->
 
 
-<!-- upstream-another modem manager-v3.5.2:start -->
-## Field incidents — a field report another modem manager
+## Field incidents
 
-**External field reports / source comments, not MedveModem bench verification.** Pin `c2bd09cbef546c12b4fdd80d105993eaa3fb569b` (2026-10-15). No recipe below is enabled in runtime profiles.
+**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
 
 ### t99-mbimex-payload-contract
 
@@ -230,7 +229,6 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
 - **Type / confidence:** `control-backend` / `external-field-report`
 - **Regression contracts:** classify protocol-contract fault separately from hardware loss; do not trigger CFUN or USB reset solely on ParameterTooLong; enforce one cdc-wdm control owner
 - **Safety:** Do not infer Foxconn from 05c6 alone; Compal shares IDs.
-- **Original source:** issue / release / pinned source
 
 ### Composition and boot-mode recipes (reference only)
 
@@ -238,4 +236,3 @@ Exact operation stages, exit checks and prerequisites: [composition matrix](../C
 
 - **`foxconn-t99-qmi-mbim`** — `PERSISTENT_COMPOSITION_WRITE`; T99W175 QMI 05c6:9025/1e2d:00b7 or MBIM 05c6:90d5/1e2d:00b3 → firmware/personality-dependent; explicit approval required; Do not infer a valid numeric command from the VID/PID alone.
 
-<!-- upstream-another modem manager-v3.5.2:end -->

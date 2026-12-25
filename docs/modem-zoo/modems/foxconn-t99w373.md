@@ -39,24 +39,6 @@ MBIM profile takes it.
   keeps the radio off; never by itself.
 - Recovery on the operator's request only: reconnect, radio off/on, a reset through ModemManager; 60 s to settle.
 
-## How another modem manager handles this family (read 2026-12-02, behaviour only)
-
-- IDs: `0489:e0f0`, `0489:e0ee` (the same handler as e0f0), `1e2d:00f1`…`00f4`, PCIe `105b:e0d9`; one handler
-  (`_foxconn_mv32_common`) for all of them. We carry no `0489:e0ee` profile yet: a field report with it first.
-- AT: `AT+<cmd>` first, `AT^<cmd>` on ERROR (we ask both and keep the one that answered; the live T99W373 answers both).
-- Bands: NR written **per line**, `BAND_PREF=NR5G_NSA,2,<list>` and `BAND_PREF=NR5G_SA,2,<list>`; the bare `BAND_PREF`
-  resets every technology to the factory set (their «default»). The engine since 2026-12-02: two NR writes when the
-  reading had two NR lines (`raw.nr_split`).
-- SIM slot over QMI (UIM), not AT; a module reset after an eSIM profile switch.
-- Metrics: `AT+TEMP?`, `AT+THERM_LVL?`, `AT+DEBUG?`, Verizon's `AT+VZWRSRP?`/`VZWRSRQ?`.
-- `CFUN=7` (the firmware does not match its calibration, or the PA failed): «Foxconn T99W373/MV32-W often arrives in this
-  state: only T99W373_Recovery (Full Restore over ADB) cures it, a normal reflash does not» — their diagnostics text.
-  The radio never comes up in it; no setting cures it.
-- FCC unlock: their native unlock covers the X20 family (T77W968) only, with the plain authentication; for the SDX55
-  and later ModemManager's own script tries a hash first (`--dms-foxconn-set-fcc-authentication-v2`). Ours (2026-12-02):
-  the hook's native mode for the whole Foxconn family, v2 first, then the plain one, then the radio online — only on the
-  operator's word and while the radio is off (`mgr_fcc.c`).
-
 ## Field notes
 
 - Kilm (4PDA 1125602, 05.11.26): in Russian networks better than the T99W640 and the T99W175.

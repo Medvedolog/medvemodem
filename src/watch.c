@@ -167,7 +167,7 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 		snprintf(buf, size, "ModemManager state failed%s%s", why ? ": " : "", why ? why : "");
 		f->evidence = buf;
 		/* ModemManager could not read what the modem is (its QMI did not answer the capabilities): a hung control
-		 * channel, the modem's own reset by symptom, then the USB (another modem manager 4.1.17 resets on it, 2026-12-09) */
+		 * channel, the modem's own reset by symptom, then the USB (another modem manager resets on it, 2026-12-09) */
 		if (why && !strcmp(why, "unknown-capabilities")) {
 			f->reason = "control_hung";
 			f->ladder[f->n++] = 4;

@@ -18,6 +18,7 @@ function clone(x) { return x == null ? x : JSON.parse(JSON.stringify(x)); }
 function dev(id) { return WORLD.devices.find(function(d) { return d.device_id === id; }) || null; }
 function served(d) {
   var o = clone(d);
+  if (WORLD.radio[d.device_id]) o.radio_settings = clone(WORLD.radio[d.device_id]);
   if (o.uplink && o.uplink.traffic) {   // a little movement on every poll
     o.uplink.traffic.rx_rate = o.uplink.role === 'carrying' || o.uplink.role === 'limited' ?
       Math.round(Math.max(1000, o.uplink.traffic.rx_rate) * (0.8 + Math.random() * 0.4)) : 0;
@@ -66,6 +67,32 @@ var USBTREE = { at: NOW, kernel_log: true, summary: { connected: 3, disconnected
     { path: '2-1.3', parent: '2-1', kind: 'device', modem: true, device_id: 'usb-port:2-1.3', name: 'Huawei E3372h · HiLink', control: 'hilink', protocol: 'ECM',
       vidpid: '12d1:14dc', product: 'E3372h-153', speed_mbps: 480, interfaces: [{ n: 0, driver: 'cdc_ether', nodes: ['eth2'] }], bounce: { hour: {}, state: 'stable' } }
   ], absent: [], events: [] };
+/* what the engine keeps for «Connection history» and the traffic chart (invented numbers, the shapes of docs/UBUS-API.md) */
+function demoHistory(period) {
+  var span = period === 'month' ? 2592000 : period === 'week' ? 604800 : 86400, now = demoStamp();
+  var ev = clone(WORLD.history).filter(function(e) { return e.t > now - span; });
+  ev.forEach(function(e) { if (e.ongoing) e.duration_s = Math.max(1, now - e.t); });
+  var sum = function(f) { return ev.filter(f).reduce(function(n, e) { return n + (e.duration_s || 0); }, 0); };
+  var channels = DEMO_LINKS.map(function(l) {
+    var drops = ev.filter(function(e) { return e.kind === 'channel' && e.dev === l.device && e.state !== 'limited'; });
+    var up = span - drops.reduce(function(n, e) { return n + (e.duration_s || 0); }, 0);
+    return { dev: l.device, id: l.id || undefined, name: l.label, up_s: up, observed_s: span, up_pct: 100 * up / span, drops: drops.length };
+  });
+  return { period: period || 'day', from: now - span, to: now, filter: 'all', total: ev.length, events: ev,
+    summary: { observed_s: span, no_internet_s: sum(function(e) { return e.kind === 'outage'; }), no_internet_count: ev.filter(function(e) { return e.kind === 'outage'; }).length,
+      wlmode_s: 0, wlmode_count: 0, backup_s: sum(function(e) { return e.kind === 'channel' && e.dev === 'eth0'; }), service_down_s: 0, channels: channels } };
+}
+function trafHistory(id, range) {
+  var now = demoStamp(), step = range === '5m' ? 5 : range === '24h' ? 300 : 60, n = 60, k = id === 'usb-serial:t99w175a' ? 1 : id === 'usb-serial:ep06e000' ? 0.3 : 0.05;
+  var points = Array.from({ length: n }, function(_, i) {
+    var rx = Math.round(k * (6e6 + 4e6 * Math.sin(i / 4) + (i === 41 ? 7e7 : 0))), tx = Math.round(rx / 8);
+    return { t: now - (n - 1 - i) * step, rx_bps: rx, tx_bps: tx, rx_peak_bps: Math.round(rx * 1.4), tx_peak_bps: Math.round(tx * 1.4),
+      rx_bytes: Math.round(rx * step / 8), tx_bytes: Math.round(tx * step / 8) };
+  });
+  var top = function(f) { return points.reduce(function(a, b) { return b[f] > a[f] ? b : a; }); }, all = function(f) { return points.reduce(function(s, p) { return s + p[f]; }, 0); };
+  return { device_id: id, range: range, step_s: step, points: points, bytes: { rx: all('rx_bytes'), tx: all('tx_bytes') },
+    peak: { rx_bps: top('rx_peak_bps').rx_peak_bps, rx_at: top('rx_peak_bps').t, tx_bps: top('tx_peak_bps').tx_peak_bps, tx_at: top('tx_peak_bps').t } };
+}
 var ussdState = { state: 'idle' };
 var rpc = { declare: function(o) { return function() {
   var a = Array.prototype.slice.call(arguments), id = a[0], d;
@@ -89,8 +116,30 @@ var rpc = { declare: function(o) { return function() {
   case 'usbtree_detail': return Promise.resolve({ path: id, serial: 'MOCK0001', configuration: '1', configurations: '2' });
   case 'presets': return Promise.resolve(Object.assign({ device_id: id }, clone(PRESETS)));
   case 'cells': return Promise.resolve(Object.assign({ device_id: id }, id === 'usb-serial:t99w175a' ? clone(CELLS) : { source: 'none' }));
-  case 'radio': return Promise.resolve({ device_id: id, modes: { current: 'auto', supported: ['auto', '4g', '5g'] },
-    bands: { lte: { supported: [1, 3, 7, 20, 38], current: [1, 3, 7, 20, 38] }, nr: { supported: [1, 3, 7, 28, 78], current: [78] } } });
+  case 'channel_history': return Promise.resolve(demoHistory(id));
+  case 'traffic_history': return Promise.resolve(trafHistory(id, a[1]));
+  case 'radio': return Promise.resolve(WORLD.radio[id] ? { device_id: id, radio_settings: clone(WORLD.radio[id]) } : { device_id: id });
+  case 'radio_set': {   // taken at once: the demo has no network to lose
+    var rs = WORLD.radio[id], ms = a[1], bs = a[2], list = function(v) { return Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[|, ]+/).filter(Boolean) : null; };
+    if (!rs) return Promise.resolve({ device_id: id, refused: 'no radio settings' });
+    if (ms && !Array.isArray(ms) && typeof ms === 'object') { if (list(ms.allowed)) rs.modes.allowed = list(ms.allowed); rs.modes.preferred = ms.preferred || null; }
+    else if (list(ms) && list(ms).length) rs.modes.allowed = list(ms);
+    if (list(bs) && list(bs).length) rs.bands = list(bs).indexOf('any') >= 0 ? rs.supported_bands.slice() : list(bs);
+    rs.change = { state: 'kept' };
+    return Promise.resolve({ device_id: id, change: { state: 'kept' } });
+  }
+  case 'radio_confirm': return Promise.resolve({ device_id: id, change: { state: 'kept' } });
+  case 'sim_slots': return Promise.resolve(Object.assign({ device_id: id }, id === 'usb-serial:t99w175a' ? clone(WORLD.slots) : { via: 'none', slots: [] }));
+  case 'sim_slot': WORLD.slots.active = a[1]; WORLD.slots.slots.forEach(function(x) { x.active = x.id === a[1]; });
+    return Promise.resolve(Object.assign({ device_id: id, result: 'done' }, clone(WORLD.slots)));
+  case 'esim_status': return Promise.resolve(id === 'usb-serial:t99w175a' ? { device_id: id, action: 'status', ok: true, target: { selected: 'mbim' },
+    euicc: { state: 'present', eid: '89000000000000000000000000000001' },
+    data: { eidValue: '89000000000000000000000000000001', EUICCInfo2: { freeNVMemory: 300000 } } } :
+    { device_id: id, action: 'status', ok: true, euicc: { state: 'absent' } });
+  case 'esim_action':
+    if (a[1] === 'enable') WORLD.esim.profiles.forEach(function(p) { p.profileState = p.iccid === a[2] ? 'enabled' : 'disabled'; });
+    return Promise.resolve(a[1] === 'enable' ? { device_id: id, action: 'enable', ok: true } : { device_id: id, action: a[1], ok: true, data: clone(WORLD.esim.profiles) });
+  case 'alerts': return Promise.resolve({ enabled: true, senders: [{ device_id: 'usb-serial:t99w175a', name: 'Foxconn T99W175 · 5G' }], recent: [] });
   case 'sms_list': return Promise.resolve({ device_id: id, path: 'modemmanager', messages: id === 'usb-serial:t99w175a' ? clone(WORLD.sms) : [] });
   case 'sms_send': WORLD.sms.push({ id: WORLD.sms.length + 1, number: a[1], text: a[2], state: 'sent', type: 'submit', epoch: Math.floor(Date.now() / 1000) });
     return Promise.resolve({ device_id: id, ok: true });
@@ -197,16 +246,27 @@ var fsx = { read: function() { return Promise.resolve(''); }, exec: function(cmd
 var polls = [], timer = null;
 var poll = { add: function(fn) { polls.push(fn); } };
 var view = { extend: function(x) { return x; } };
-var mm = new Function('baseclass', 'L', 'E', SOURCES.common)({ extend: function(x) { return x; } }, L, E);
+var mm = SOURCES.common({ extend: function(x) { return x; } }, L, E);
 var PAGES = { dashboard: demoT('tab.dashboard'), settings: demoT('tab.settings'), whitelist: demoT('tab.whitelist'), modem: demoT('nav.modem') };
 var MOCK_PAGE = 'dashboard';
+/* The pages read which modem is open from the address. A viewer of an attached file (blob:, about:srcdoc, a sandbox) has no
+ * address to write, so the pages get this one, and the browser's own is only a copy of it where it can be. */
+var demoLocation = { hash: '', search: '', pathname: '', host: 'medve-ax3000', hostname: 'medve-ax3000', origin: 'http://medve-ax3000', protocol: 'http:',
+  reload: function() { go(MOCK_PAGE, demoLocation.hash.slice(1) || null); },
+  get href() { return this.origin + this.pathname + this.hash; }, set href(v) { demoRoute(String(v)); } };
+function demoRoute(href) {
+  var m = /medvemodem\/(dashboard|settings|whitelist|modem)(?:#(.*))?$/.exec(href.replace(/^luci:/, ''));
+  if (m) go(m[1], m[2] || null);
+}
 function go(page, hash) {
   MOCK_PAGE = page;
   polls = []; if (timer) clearInterval(timer);
-  if (location.protocol !== 'about:') {
-    history.replaceState(null, '', location.pathname + location.search + (hash == null ? '' : '#' + hash));
+  demoLocation.pathname = '/cgi-bin/luci/admin/modem/medvemodem/' + page;
+  demoLocation.hash = hash == null ? '' : '#' + hash;
+  if (/^(https?|file):$/.test(location.protocol)) {
+    try { history.replaceState(null, '', location.pathname + location.search + demoLocation.hash); } catch (e) { /* a sandbox */ }
   }
-  var app = new Function('view', 'rpc', 'poll', 'fs', 'L', 'E', 'mm', SOURCES[page === 'whitelist' ? 'settings' : page])(view, rpc, poll, fsx, L, E, mm);
+  var app = SOURCES[page === 'whitelist' ? 'settings' : page](view, rpc, poll, fsx, L, E, mm, demoLocation);
   document.querySelectorAll('.fx-sub-in span').forEach(function(s) { s.classList.toggle('on', s.getAttribute('data-p') === (page === 'modem' ? 'dashboard' : page)); });
   return Promise.resolve(app.load ? app.load() : null).then(function(data) {
     document.querySelector('#view').replaceChildren(app.render(data));
@@ -218,9 +278,7 @@ document.addEventListener('click', function(ev) {
   var a = ev.target.closest && ev.target.closest('a[href^="luci:"], [data-p]');
   if (!a) return;
   ev.preventDefault();
-  var href = a.getAttribute('href') || 'luci:admin/modem/medvemodem/' + a.getAttribute('data-p');
-  var m = /medvemodem\/(dashboard|settings|whitelist|modem)(?:#(.*))?$/.exec(href.replace(/^luci:/, ''));
-  if (m) go(m[1], m[2] || null);
+  demoRoute(a.getAttribute('href') || 'luci:admin/modem/medvemodem/' + a.getAttribute('data-p'));
 });
 /* Footstrap palette, but explicit manual dark/light mode. LuCI's stylesheet also reads data-darkmode. */
 function demoApplyTheme(mode) {
@@ -241,5 +299,7 @@ document.querySelector('.fx-theme').addEventListener('click', function() {
   var mode = document.documentElement.getAttribute('data-theme');
   demoApplyTheme(mode === 'dark' ? 'light' : 'dark');
 });
+/* the language is chosen by the address: no such button where there is none */
+document.querySelector('.fx-lang').hidden = window.top !== window || !/^(https?|file):$/.test(location.protocol);
 go('dashboard');
 if (typeof demoPanelInit === 'function') demoPanelInit();

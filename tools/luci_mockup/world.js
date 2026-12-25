@@ -8,11 +8,20 @@ function ladder(top) {
   }) };
 }
 var WORLD = {
-  status: { version: '0.16.0-alpha1-r46', modemmanager: { backend: 'available', installed: true, age_s: 2, restart: null },
+  status: { version: '',   /* runtime.js: the pages' own version */
+    kernel: { health: { router_c: 52, router: 'ok', mem_avail_mb: 312, mem_avail_pct: 63, memory: 'ok', cpu_pct: 9, cpu: 'ok', load1: 0.24 } },
+    modemmanager: { backend: 'available', installed: true, age_s: 2, restart: null },
     self: { pid: 1834, rss_kb: 3277, cpu_pct: 0.9, cpu_window_s: 86000, cpu_pct_since_start: 1.1 } },
   devices: [
     { device_id: 'usb-serial:t99w175a', name: 'Foxconn T99W175 · 5G', present: true, attachment_id: 'usb:2-1.1', product: 'T99W175', imei_key: 'imei', model: 'T99W175',
-      modemmanager: { model: 'T99W175', manufacturer: 'Foxconn', operator: 'MTS RUS', operator_code: '25001', access_tech: ['lte', '5gnr'], registration: 'home',
+      modemmanager: { state: 'connected', sim: true,
+        location: { mcc: '250', mnc: '01', tac: '1A2B', cid: '1E24001' },   /* invented: no such cell is meant */
+        ca: { cells: [{ role: 'primary', type: 'lte', band: 3, pci: 312, earfcn: 1300, bandwidth_mhz: 20 }, { role: 'secondary', type: 'lte', band: 7, pci: 207, earfcn: 3050, bandwidth_mhz: 20 },
+          { role: 'secondary', type: '5gnr', band: 78, pci: 615, earfcn: 634080, bandwidth_mhz: 100 }] },
+        cells: [{ type: 'lte', serving: true, role: 'primary', band: 3, earfcn: 1300, pci: '312', rsrp: -88, rsrq: -9, ta: 3, ci: '1E24001' },
+          { type: 'lte', earfcn: 3050, pci: '207', rsrp: -101, rsrq: -13 }, { type: '5gnr', serving: true, band: 78, nrarfcn: 634080, pci: '615', rsrp: -95, rsrq: -11, sinr: 9 },
+          { type: 'lte', earfcn: 1300, pci: '41', rsrp: -97, rsrq: -12 }],
+        sim_card: { operator_name: 'MTS RUS', operator_code: '25001' }, model: 'T99W175', manufacturer: 'Foxconn', operator: 'MTS RUS', operator_code: '25001', access_tech: ['lte', '5gnr'], registration: 'home',
         signal_quality: 82, own_numbers: ['+79000000001'], signal: { rate: 30, lte: { rsrp: -88, rsrq: -9, rssi: -60, snr: 14 }, '5g': { rsrp: -95, rsrq: -11, snr: 9 } } },
       sim_label: { number: '+79000000001', description: demoT('fixture.reserve1') }, owner: { control: 'modemmanager' }, stability: { state: 'stable' }, health: { state: 'ok' },
       ports: { tty: ['/dev/ttyUSB0', '/dev/ttyUSB1', '/dev/ttyUSB2'], control: ['/dev/cdc-wdm0'], net: ['wwan0'] },
@@ -58,12 +67,36 @@ var WORLD = {
     { id: 2, number: '+79000000002', text: demoT('fixture.sms2'), state: 'received', type: 'deliver', epoch: NOW - 900 },
     { id: 3, number: '+79000000002', text: demoT('fixture.sms3'), state: 'sent', type: 'submit', epoch: NOW - 600 }
   ],
+  radio: {
+    'usb-serial:t99w175a': { via: 'modemmanager', dialect: 'foxconn', writable: true, modes: { allowed: ['4g', '5g'], preferred: '5g' },
+      supported_modes: [{ allowed: ['4g'], preferred: null }, { allowed: ['5g'], preferred: null }, { allowed: ['4g', '5g'], preferred: '5g' }, { allowed: ['4g', '5g'], preferred: '4g' }], bands: ['eutran-1', 'eutran-3', 'eutran-7', 'eutran-20', 'ngran-78'], bands_any: false,
+      supported_bands: ['eutran-1', 'eutran-3', 'eutran-7', 'eutran-20', 'eutran-38', 'ngran-1', 'ngran-3', 'ngran-28', 'ngran-78'], age_s: 0 },
+    'usb-serial:ep06e000': { via: 'at', dialect: 'quectel', writable: true, modes: { allowed: ['4g'], preferred: null },
+      supported_modes: [{ allowed: ['3g'], preferred: null }, { allowed: ['4g'], preferred: null }, { allowed: ['3g', '4g'], preferred: null }],
+      bands: ['eutran-3', 'eutran-7', 'eutran-20'], bands_any: false,
+      supported_bands: ['eutran-1', 'eutran-3', 'eutran-7', 'eutran-8', 'eutran-20', 'eutran-38', 'eutran-40'], age_s: 0 }
+  },
+  /* the connection history (r69): what happened before the visitor came; the scenarios add their own moves */
+  history: [
+    { kind: 'switch', t: NOW - 5400, from_dev: 'wwan0', from_name: 'Foxconn T99W175 · 5G', to_dev: 'eth0', to_name: 'Ethernet WAN', reason: 'failback' },
+    { kind: 'channel', t: NOW - 6120, dev: 'eth0', name: 'Ethernet WAN', recovered: true, duration_s: 720, reason: 'no-answer' },
+    { kind: 'switch', t: NOW - 6100, from_dev: 'eth0', from_name: 'Ethernet WAN', to_dev: 'wwan0', to_name: 'Foxconn T99W175 · 5G', reason: 'no_answer' },
+    { kind: 'channel', t: NOW - 15000, dev: 'eth2', name: 'Huawei E3372h · HiLink', state: 'limited', ongoing: true, duration_s: 15000, reason: 'limited' },
+    { kind: 'channel', t: NOW - 26060, dev: 'wwan1', name: 'Quectel EP06-E · LTE', recovered: true, duration_s: 48, reason: 'no-answer' }
+  ],
+  esim: { enabled: 1, profiles: [
+    { iccid: 'DEMO-0001', profileState: 'enabled', profileNickname: 'Demo Home', serviceProviderName: 'MTS', profileClass: 'operational' },
+    { iccid: 'DEMO-0002', profileState: 'disabled', profileName: 'Demo Travel', serviceProviderName: 'Demo Mobile', profileClass: 'operational' }] },
+  slots: { via: 'foxconn', state: 'ok', active: 1, switchable: true, slots: [{ id: 1, label: 'SIM1', active: true }, { id: 2, label: 'eSIM', active: false }] },
   events: [{ t: NOW - 1800, kind: 'session-up', detail: 'mm0' }, { t: NOW - 7200, kind: 'tech', detail: 'lte → lte, 5gnr' }],
   uci: {
     core: { core: { '.name': 'core', auto_recovery: '1', failover: '1', failover_dns: '1', reach_restricted: ['77.88.55.242:443'], failover_manual: [] } },
     modem: { cfg01: { '.name': 'cfg01', device_id: 'usb-serial:t99w175a', name: 'Foxconn T99W175 · 5G' },
              cfg02: { '.name': 'cfg02', device_id: 'usb-serial:ep06e000', name: 'Quectel EP06-E · LTE' },
              cfg03: { '.name': 'cfg03', device_id: 'usb-port:2-1.3', name: 'Huawei E3372h · HiLink' } },
+    contact: { c_demo000001: { '.name': 'c_demo000001', name: 'Admin', number: '+79000000002' } },
+    alerts: { alerts: { '.name': 'alerts', enabled: '1', contact: ['c_demo000001'], whitelist: '1', down: '1', switch: '1', restore: '1' } },
+    health: { health: { '.name': 'health', router_heat: '1', modem_heat: '1', memory: '1', cpu: '1', sms: 'hot' } },
     sim: {}, ussd: {}, wlmode: { wlmode: { '.name': 'wlmode', enabled: '1', auto: '1', manager: 'podkop', section: 'main',
       mode: 'pool', lan: '1', router: '1', direct: 'direct_ru', unguarded: '0', hold_s: '60', clear_s: '180',
       server: ['sub_a: WL Germany 01', 'sub_b: WL Finland 03', 'sub_b: WL Backup 05'],

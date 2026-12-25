@@ -11,15 +11,26 @@ CPSI parser RAT-specific; USB IDs overlap SIMCom families, AT+CGMM required.
 - Resolve with sysfs topology, USB interface descriptors, driver binding, identity from authorised control owner and firmware.
 - Any composition, APDU, reset or bootloader operations are reference-only until validated on a matching physical device.
 
+## SIM82xx (5G): which profile they get
+
+SIM8200, SIM8202, SIM8260 and SIM8262 are 5G modules, not SIM7600. The SIM8200 generation shares `1e0e:9001` with the SIM7600 (the
+same USB PID setting), so in that composition MedveModem gives it the profile `simcom-sim7600-9001`; other PIDs fall to the
+family profile `simcom` (9002 and 9004 are named for the SIM8200 too, `docs/PROFILES-AUDIT.md`). The model comes from `AT+CGMM` only.
+
+- Read and tested on examples of the SIM82XX_SIM83XX AT manual V1.03.11: `+CPSI` in LTE, NR SA and EN-DC
+  (`tests/fixtures/field/1e0e9001/`). `+CNMP` knows 71 (NR only) and 109 (LTE + NR).
+- `+CNBP` covers the 2G/3G and LTE masks; the choice of NR bands is not implemented.
+- SIM8260 and SIM8262: no observation of ours, their USB IDs included. The shared ID is an expectation, to be confirmed
+  by `lsusb` and `AT+CGMM` from a live module.
+- No SIM82xx has been on our bench.
+
 ## Related reference
 
 - [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
-- another modem manager source map
 
-<!-- upstream-another modem manager-v3.5.2:start -->
-## Field incidents — a field report another modem manager
+## Field incidents
 
-**External field reports / source comments, not MedveModem bench verification.** Pin `c2bd09cbef546c12b4fdd80d105993eaa3fb569b` (2026-10-15). No recipe below is enabled in runtime profiles.
+**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
 
 ### simcom-cpsi-mixed-format
 
@@ -29,6 +40,4 @@ CPSI parser RAT-specific; USB IDs overlap SIMCom families, AT+CGMM required.
 - **Type / confidence:** `telemetry-parser` / `external-field-report`
 - **Regression contracts:** parse RAT before choosing CPSI field offsets; never parse a negative RSSI value as a band
 - **Safety:** Similar PID does not prove same SIMCom model; AT+CGMM after safe lease.
-- **Original source:** issue / release / pinned source
 
-<!-- upstream-another modem manager-v3.5.2:end -->

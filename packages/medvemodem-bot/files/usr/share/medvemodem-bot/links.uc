@@ -20,7 +20,7 @@ function activeTasks() {
 function routed(route) {
     if (!route || route.resolve) return route;
     // a SOCKS of the operator's own (not a tunnel manager's) that failed by name goes once by Telegram's address: the
-    // name may resolve to a tunnel's fake address or not at all through it (another bot 0.20.2, P11: 15 s by name, 0.5 s
+    // name may resolve to a tunnel's fake address or not at all through it (another bot, P11: 15 s by name, 0.5 s
     // by the address); socks5h becomes socks5 so that curl takes the address it was given
     let byIp = route.source == 'configured' && type(route.proxy) == 'string' && match(route.proxy, /^socks5h:\/\//) &&
                state.proxyByIp?.[route.name];

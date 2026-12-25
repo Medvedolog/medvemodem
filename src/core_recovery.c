@@ -592,7 +592,7 @@ static void rec_proc_spawn(void)
 			json_object *r = mm_at_exchange(rj.at_path, &at, 1, 3000, 0, err, sizeof(err));
 			const char *ans = r ? jstr(json_object_object_get(r, "responses"), at) : NULL;
 
-			/* the AT must answer first (as another modem manager 4.1.17 asks): a dead port resets nothing */
+			/* the AT must answer first (as another modem manager asks): a dead port resets nothing */
 			if (!ans || !strstr(ans, "OK"))
 				_exit(3);
 			err[0] = '\0';
@@ -839,7 +839,7 @@ enum rec_outcome rec_start(json_object *rec, int level, const char *reason, bool
 			gate_owner = NULL;
 		}
 		/* a hung control channel (QMI/MBIM silent, no QMI client left, MM's «unknown capabilities») gets the modem's
-		 * own reset by the symptom, whatever its profile declares, as another modem manager 4.1.17 does (the owner,
+		 * own reset by the symptom, whatever its profile declares, as another modem manager does (the owner,
 		 * 2026-12-09: «это не косметика а важный момент»); not where the reset is no cure (a profile's at_reset
 		 * false: an FM350's radio stays dead, a Huawei leaves its composition). Loop protection still applies */
 		else if (level == MM_REC_SOFT_RESET && !strcmp(reason, "control_hung")) {

@@ -22,7 +22,7 @@ MedveModem r50) and the stick's firmware named in it (an msm8916-openwrt build).
 ## Colleagues
 
 - another modem manager takes an OpenWrt router on USB as an uplink by the same vendor IDs (0525, 1d6b) and reads
-  the neighbour's telemetry from its CGI (`docs/modem-zoo/RELEASE-DELTA-2026-10-21.md`, «Gadget-роутер по USB»). Not done
+  the neighbour's telemetry from its CGI (`the working notes`, «Gadget-роутер по USB»). Not done
   here: the stick's signal stays in its own LuCI.
 - The same MSM8916 stick on its stock firmware in USB modem mode is a different device (05c6:90b4, AT$QCNSP), and
   OpenWrt on the stick itself sees the modem over remoteproc (same delta file).

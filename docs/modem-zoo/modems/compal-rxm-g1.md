@@ -14,12 +14,10 @@ Shared Qualcomm USB IDs with Foxconn, QMI CID exhaustion, USB power requirements
 ## Related reference
 
 - [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
-- another modem manager source map
 
-<!-- upstream-another modem manager-v3.5.2:start -->
-## Field incidents — a field report another modem manager
+## Field incidents
 
-**External field reports / source comments, not MedveModem bench verification.** Pin `c2bd09cbef546c12b4fdd80d105993eaa3fb569b` (2026-10-15). No recipe below is enabled in runtime profiles.
+**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
 
 ### compal-serial-collision
 
@@ -29,7 +27,6 @@ Shared Qualcomm USB IDs with Foxconn, QMI CID exhaustion, USB power requirements
 - **Type / confidence:** `device-identity` / `external-field-report`
 - **Regression contracts:** duplicate serial requires distinct port/attachment IDs; vendor AT dialect must not derive from shared PID
 - **Safety:** A second modem must never inherit the first modem control interface.
-- **Original source:** issue / release / pinned source
 
 ### compal-qmi-clients-and-power
 
@@ -39,6 +36,4 @@ Shared Qualcomm USB IDs with Foxconn, QMI CID exhaustion, USB power requirements
 - **Type / confidence:** `control-backend` / `external-field-report`
 - **Regression contracts:** CID exhaustion is not automatically physical USB failure; lack of data driver with -71/over-current should stop reset ladder
 - **Safety:** qmi-proxy and owner arbitration before any reset; examine hub power budget.
-- **Original source:** issue / release / pinned source
 
-<!-- upstream-another modem manager-v3.5.2:end -->

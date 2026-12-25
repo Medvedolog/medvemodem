@@ -1,6 +1,6 @@
-# Modem Zoo — USB compositions / boot modes (another modem manager)
+# Modem Zoo — USB compositions / boot modes
 
-Source: a field report. **Knowledge base only; no runtime script or automatic recipe is installed by this page.**
+**Knowledge base only; no runtime script or automatic recipe is installed by this page.**
 
 ## Mandatory rules
 
@@ -26,7 +26,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** mode-setting response must NOT be ERROR; remove/add on same physical USB path; confirm cdc_ncm and ttyACM role, proto=xmm
 - **Warnings:** ~40 seconds disappearance can be expected; no fixed ttyACM numbering.
-- **Sources:** pinned source
 
 ### `xmm-l860-nvm-fallback` — fibocom-l850-l860
 
@@ -42,7 +41,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** NVM read-back; USB remove/add after reset, expect 8087:095a; network protocol and data channel verified
 - **Warnings:** The `at@store_nvm` step writes persistent parameters. No automatic action.; If no store, choice is lost on reboot.
-- **Sources:** pinned source
 
 ### `foxconn-t99-qmi-mbim` — foxconn-t99w175
 
@@ -57,7 +55,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** CGMM/firmware/CUSTOMER identity before action; post-switch control owner exactly one and correct driver; recheck data channel on newly enumerated attachment
 - **Warnings:** Do not infer a valid numeric command from the VID/PID alone.; Compal RXM-G1 shares 05c6 IDs.
-- **Sources:** pinned source
 
 ### `quectel-usbnet` — quectel-rm520n
 
@@ -72,7 +69,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** read back QCFG with permitted owner; confirm expected descriptors and data driver
 - **Warnings:** Mode number mappings differ by Quectel model; no universal value table.; Do not combine with QPCIE/ADB changes in automated setup.
-- **Sources:** pinned source
 
 ### `huawei-hilink-debug` — huawei-hilink
 
@@ -86,7 +82,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** DHCP/web API still functional; debug AT tty recognized within same physical USB device
 - **Warnings:** Debug disappears on reboot for observed Huawei E3372.; Do not use AT^SYSCFGEX for band setting on HiLink.
-- **Sources:** pinned source
 
 ### `zte-mf6-web-debug` — zte-mf-family
 
@@ -100,7 +95,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** model identification and web auth; debug mode persistence across reboot on reported MF6
 - **Warnings:** Unlike Huawei E3372, MF6 debug persists.
-- **Sources:** pinned source
 
 ### `zte-cdrom-start-eject` — zte-mf-family
 
@@ -114,7 +108,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** mass-storage class confirmed pre-eject; verify USB ID/driver after detach/re-enumeration
 - **Warnings:** Never eject a modem already in active data composition.
-- **Sources:** pinned source
 
 ### `dw5821e-usb-config-restoration` — foxconn-t77w968
 
@@ -129,7 +122,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** never mutate healthy modem; new cdc-wdm/wwan/driver and fresh attachment generation
 - **Warnings:** Never treat config=0 as a selectable working mode.; Do not guess bNumConfigurations last as universally correct.
-- **Sources:** pinned source, pinned source
 
 ### `foxconn-fastboot-exit` — foxconn-t77w968
 
@@ -144,7 +136,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** not EDL 05c6:9008; no active flash/edl tool; one matching device and new non-bootloader USB enumeration; 60 s between attempts, max 3 per physical slot per boot
 - **Warnings:** 413c:81e4 and 413c:81e6 are WORKING DW5829e compositions, not fastboot.; Never flash/erase/boot/update or issue EDL commands.; Pin 67 short to ground requires hardware fix; reboot alone may loop.
-- **Sources:** pinned source
 
 ### `fm350-usb-gtusbmode-40-41` — fibocom-fm350
 
@@ -159,7 +150,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** new USB descriptor/bound driver after any re-enumeration; RNDIS data plane and AT control-port ownership restored
 - **Warnings:** Upstream 7127 profile states +GTUSBMODE: 41; not enough evidence for a universal numeric mode switch table.; Do not recommend USB MBIM on this family solely because a PCIe FM350 uses MBIM.
-- **Sources:** pinned source
 
 ### `huawei-at-composition-hazards` — huawei-hilink
 
@@ -174,7 +164,6 @@ Source: a field report. **Knowledge base only; no runtime script or automatic re
 
 - **Post-condition:** any necessary switching recipe must be specific to firmware; control and data USB interfaces must remain recoverable
 - **Warnings:** No universal SETPORT/U2DIAG map across Huawei submodels; changing it can lose data/AT ports.
-- **Sources:** pinned source
 
 ## Test boundaries
 

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "fibocom-fm350",
-  "description": "Fibocom FM350-GL (MediaTek T700), RNDIS + AT composition 0e8d:7127 (AT+GTUSBMODE? 41; 7126 is mode 40, also RNDIS). Not NCM: the Modem Zoo, another modem manager 3.5.8 and QModem all read 40/41 as RNDIS. ModemManager has no dial path for it (HANDOFF 174). The engine's own AT dial first, QModem by the operator's choice (the owner's bench 2026-10-21: stable under the engine, a storm under QModem, whose dial guesses the gateway as x.y.z.1 that the modem does not answer). AT on interface 6 (bench 2026-10-19; 7 ttys, the number of the tty depends on the other modems)",
+  "description": "Fibocom FM350-GL (MediaTek T700), RNDIS + AT composition 0e8d:7127 (AT+GTUSBMODE? 41; 7126 is mode 40, also RNDIS). Not NCM: the Modem Zoo, another modem manager and QModem all read 40/41 as RNDIS. ModemManager has no dial path for it (HANDOFF 174). The engine's own AT dial first, QModem by the operator's choice (the owner's bench 2026-10-21: stable under the engine, a storm under QModem, whose dial guesses the gateway as x.y.z.1 that the modem does not answer). AT on interface 6 (bench 2026-10-19; 7 ttys, the number of the tty depends on the other modems)",
   "match": {
     "bus": "usb",
     "vid": "0e8d",
@@ -68,7 +68,7 @@
     "at_reset": false,
     "driver_rebind": false,
     "usb_reauthorize": true,
-    "source": "IP without traffic is cured by a new session; CFUN=1,1 left AT alive and the radio dead (F28); a warm reboot needed a replug (4PDA 1057776-4745); another modem manager 3.5.8 restarts the session, then the USB port"
+    "source": "IP without traffic is cured by a new session; CFUN=1,1 left AT alive and the radio dead (F28); a warm reboot needed a replug (4PDA 1057776-4745); another modem manager restarts the session, then the USB port"
   },
   "radio": {
     "dialect": "fibocom-mtk",

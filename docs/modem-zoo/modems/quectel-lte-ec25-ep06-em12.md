@@ -137,11 +137,3 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
 <!-- 4pda-field-2026-10-15:end -->
 
 
-<!-- external-another package-modem5g-2026-10-16:start -->
-## another package / another package — external field facts (2026-10-16)
-
-**Reference only; not bench-validated.** Checked against the pinned upstream files and the issue/PR pages; no upstream code, no runtime preset. All cases: another package / another package field notes.
-
-- **`qdc507-2c7c0125-identity-and-sms-archive-pr51`** (`field-reported`, external-unmerged-pr): An open, unmerged PR adds a QDC507 that enumerates as 2c7c:0125, the same VID:PID as the EC25 family, and a local SMS inbox for it. Its rules: a modem copy is deleted only after the archive is written, synced, read back, and the SIM identity and the exact PDU in that slot are re-checked; on a save failure, a SIM change or a reused slot the message stays on the modem. SMS send, USSD and other AT traffic share one serial lock. Source: another package/5G-Modem-Support PR #51 (open, not merged; opened 2026-10-10).
-
-<!-- external-another package-modem5g-2026-10-16:end -->

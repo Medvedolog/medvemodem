@@ -27,7 +27,7 @@ const char *mm_mmlog_kind(const char *line)
 	 * in QMI alike; qmicli's CID allocation timed out too). A hung module, not a busy port */
 	if (line && strstr(line, "unhandled port type") && strstr(line, "cdc-wdm"))
 		return "control-silent";
-	/* the QMI service has no client id left to give (another modem manager 4.1.17 resets the modem on it): no QMI
+	/* the QMI service has no client id left to give (another modem manager resets the modem on it): no QMI
 	 * request of anyone's goes through until the modem restarts */
 	if (line && strstr(line, "ClientIdsExhausted"))
 		return "control-silent";

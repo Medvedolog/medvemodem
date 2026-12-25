@@ -14,12 +14,10 @@ QMI/MBIM, AT!GSTATUS truncation and eSIM CCHO risk; restrict engineering command
 ## Related reference
 
 - [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
-- another modem manager source map
 
-<!-- upstream-another modem manager-v3.5.2:start -->
-## Field incidents — a field report another modem manager
+## Field incidents
 
-**External field reports / source comments, not MedveModem bench verification.** Pin `c2bd09cbef546c12b4fdd80d105993eaa3fb569b` (2026-10-15). No recipe below is enabled in runtime profiles.
+**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
 
 ### sierra-ccho-sim-hang
 
@@ -29,6 +27,4 @@ QMI/MBIM, AT!GSTATUS truncation and eSIM CCHO risk; restrict engineering command
 - **Type / confidence:** `esim-hazard` / `external-field-report`
 - **Regression contracts:** no blind CCHO sweep across Sierra tty candidates; model allowlist and owner lease required for APDU
 - **Safety:** No automatic eSIM-port probing on Sierra.
-- **Original source:** issue / release / pinned source
 
-<!-- upstream-another modem manager-v3.5.2:end -->

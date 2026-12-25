@@ -27,6 +27,6 @@
   "radio": {
     "dialect": "sierra",
     "status": "reference",
-    "source": "Sierra AirPrime EM74xx/MC74xx AT command reference (!SELRAT, !BAND, !ENTERCND); another modem manager 3.5.5 Sierra Gobi LTE profile (AT!GSTATUS?, AT!LTEINFO?, AT!BAND, AT!SELRAT after AT!ENTERCND); no field report of ours"
+    "source": "Sierra AirPrime EM74xx/MC74xx AT command reference (!SELRAT, !BAND, !ENTERCND); another modem manager Sierra Gobi LTE profile (AT!GSTATUS?, AT!LTEINFO?, AT!BAND, AT!SELRAT after AT!ENTERCND); no field report of ours"
   }
 }

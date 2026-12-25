@@ -5,7 +5,7 @@
 > [!NOTE]
 > English translation of all eleven chapters of the Russian manual. Code identifiers, paths, CLI commands and API fields are left untranslated.
 >
-> The underlying manual was written mainly against r151; its headings and navigation were compared to `0.15.0-r197` on 2026-11-16, **but not every LuCI page was retested**. Check current behavior and limitations against the code, [CHANGELOG](CHANGELOG.md), and the [ubus API](UBUS-API.md). Historical requirements in the technical specification are not proof that every feature ships.
+> The translation follows the Russian manual of `0.16.0-alpha1-r70` (2026-12-22), **but not every LuCI page was retested**. Check current behavior and limitations against the code, [CHANGELOG](CHANGELOG.md), and the [ubus API](UBUS-API.md). Historical requirements in the technical specification are not proof that every feature ships.
 
 Quoted interface labels reflect the Russian LuCI translation; equivalent English labels may differ slightly. LuCI follows the interface language; the Telegram bot has its own language setting.
 
@@ -124,6 +124,7 @@ From top to bottom:
 - **Channels table** (Detailed mode): priority number, channel, device, status, editable route metric, today's traffic, peak throughput, connectivity latency and explanation. Arrow controls reorder channels; a secondary line shows the last check time.
 - **Modems:** card/table toggle. A card contains model or custom name, operator, RAT and signal bars, role (main, backup, manual-only), traffic and throughput, Internet check result with stale-data marking, a modem-web shortcut, and number of recoveries per hour. Detailed mode additionally shows RSRP/SINR, aggregation, serving-cell MIMO, temperature, APN (r168), resettable recovery counter (r177), and SIM state (r175: inserted/operator, missing, PIN/PUK required, unknown because not registered). Controls: Connect/Disconnect, Check. Menu: Make primary, Disable connection, Suspend management, Run speed test (~20 s / 30–100 MB of SIM traffic), Remove from list (unplugged devices only).
 - **Unknown modem:** incomplete profile notice and report export.
+- **Connection history** (r70, collapsed): for each channel, how long and how often it had no Internet; below, the events: switches with their reason, outages with their length, the whitelist mode. The time the router was off is not counted as an outage.
 - **Ports and devices:** USB hubs, modems, interfaces/drivers and connection event history.
 - **All SMS** (collapsed in Detailed mode): combined messages from all modems.
 - **Looks like a modem:** a USB device with modem-like ports/vendor that did not match the classification rules. The administrator may classify it as modem / not modem; ModemManager-owned devices are accepted without asking (r179).
@@ -230,6 +231,7 @@ Under **Modem → MedveModem → Whitelist restrictions** (r185), the UI collect
 
 - **Current state:** per-channel unrestricted, whitelist-only, Internet via tunnel despite whitelist restrictions, or no response.
 - **Service checks:** through a selected channel or each channel in turn; a matrix of service × channel is shown. This is the same test available on the modem page, taking roughly 10 seconds and under 1 MB per channel.
+- **Whitelist emulation** (r26): for 5–30 minutes only what a whitelist leaves reachable passes through the chosen channel. The card shows whether MedveModem sees the whitelist, whether the whitelist mode came on and whether the Internet works through the tunnel. It touches that one device only, without a network or firewall reload, and ends by itself, with **Stop now** or at a reboot. The service does not know about it: alerts sent in these minutes are real.
 - **Local proxies** (r189): proxies for package downloads when direct GitHub/OpenWrt downloads are blocked. Detects mixed proxy from podkop, podkop-plus, forkop, NetShift, SSClash, nikki and other clash/mihomo implementations. **Test** probes GitHub and downloads.openwrt.org through a proxy. **Fix** creates a local override of host/port/login/password without altering the external application's configuration; an empty password retains the previous password. **Add proxy** creates a user-defined entry tested before autodetected ones. Custom entries are UCI `proxy` sections in `/etc/config/medvemodem`.
 - **Whitelist mode** (podkop 0.8, forkop 2) moved here from Settings.
 - **Whitelist detection:** whitelist-test addresses moved here; primary connectivity-check addresses remain in Settings.
@@ -255,7 +257,7 @@ Only the bound administrator receives replies. Since r149, the **☰ Menu** comm
 
 | Command | Purpose |
 |---|---|
-| `/menu` | Dashboard with section buttons |
+| `/menu` | Dashboard with section buttons: modems, channels, SMS and USSD, network and whitelists, history and journal, settings |
 | `/status` | Router/modem Internet status, downtime and number of failures over 24 h, service CPU/memory and MM/QModem restarts |
 | `/modems` | Modem list and per-device cards; active Internet modem is listed first |
 | `/channels` / `/uplinks` | Ordered uplinks, connection state and whitelist-only restriction |
@@ -263,7 +265,10 @@ Only the bound administrator receives replies. Since r149, the **☰ Menu** comm
 | `/send` | Compose and confirm SMS using selected modem, number/contact and text; only when SMS/USSD sending is allowed |
 | `/ussd` | USSD requests, operator presets and interactive responses; same permission |
 | `/network` | Main route and per-modem addresses, external IPs, podkop/forkop tunnel status, service tests and whitelist restriction page |
-| `/quota` | Traffic quotas |
+| `/whitelists` | Operator whitelists |
+| `/quota` | Traffic and data limits |
+| `/ping` | Check an address through a chosen channel, e.g. `/ping 1.1.1.1` |
+| `/report` | Diagnostic report as a file; look through it before passing it on |
 | `/events` | Recent events with explanations |
 | `/log` | Modem logs as a file |
 | `/logall` | Redacted complete router log as a file |

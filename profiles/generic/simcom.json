@@ -3,7 +3,7 @@
   "id": "simcom",
   "fit": "family",
   "extends": "generic-modemmanager",
-  "description": "SIMCom modules (USB 1e0e): SIM7100/SIM7600 (with profiles of their own for 9001, 9003, 9011), SIM7906, SIM8200/SIM8202 and A7600; serial ports on option, data over QMI, MBIM, ECM or RNDIS by the module's USB PID setting. ModemManager owns them (its simtech plugin). Reference only, not on our bench. Sources: ModemManager src/plugins/simtech, the imported catalog (10 IDs), another modem manager modem/usb list 3.9.43; the owner, 2026-11-13",
+  "description": "SIMCom modules (USB 1e0e): SIM7100/SIM7600 (with profiles of their own for 9001, 9003, 9011), SIM7906, SIM8200/SIM8202 and A7600; serial ports on option, data over QMI, MBIM, ECM or RNDIS by the module's USB PID setting. ModemManager owns them (its simtech plugin). Reference only, not on our bench. Sources: ModemManager src/plugins/simtech, the imported catalog (10 IDs), another modem manager; the owner, 2026-11-13",
   "match": {
     "bus": "usb",
     "vid": "1e0e",

@@ -500,7 +500,7 @@ Corpus: **119 curated observations** (101 from large HTML archives; 18 from earl
 
 **Reported observation:** Нагрузочный upload вызывал частые reboot каждые ~2–3 минуты. Кабели не помогли; отдельное питание улучшило стабильность, но a router maker's firmware утратил возможность power-cycle.
 
-**Outcome limitation:** После a router maker's firmware 4.2.6→4.3.6 модем завис на «ожидание сети», fix в посте не найден.
+**Outcome limitation:** После a router maker's firmware модем завис на «ожидание сети», fix в посте не найден.
 
 **MedveModem implication (derived, not a statement by the author):** USB current & external-power detection; power-reset unavailable when externally powered; record OS regression.
 
@@ -510,9 +510,9 @@ Corpus: **119 curated observations** (101 from large HTML archives; 18 from earl
 
 **Source:** [4PDA topic](https://4pda.to/forum/index.php?showtopic=1066668) · 11.03.24, 14:34 · offline `4pda-1106442-1066668/1066668/part-017.html#message-8220` · source `4pda-1106442-1066668-no-images.zip` · message-text SHA256 `6491312232ea2a0b114346d41664e019fed6d4d1cc9d8c83611b077707e3cc76`
 
-**Reported observation:** На a router maker's firmware 4.0.7 после software restart USB-модем не обнаруживался; при 12V 5A дефект оставался.
+**Reported observation:** На a router maker's firmware после software restart USB-модем не обнаруживался; при 12V 5A дефект оставался.
 
-**Outcome limitation:** Откат a router maker's firmware 4.0.7→4.0.5 восстановил обнаружение после 4 повторных reboot модема.
+**Outcome limitation:** Откат a router maker's firmware восстановил обнаружение после 4 повторных reboot модема.
 
 **MedveModem implication (derived, not a statement by the author):** Host firmware version в provenance и regression USB re-enumeration after soft-restart.
 
@@ -522,7 +522,7 @@ Corpus: **119 curated observations** (101 from large HTML archives; 18 from earl
 
 **Source:** [4PDA topic](https://4pda.to/forum/index.php?showtopic=1066668) · 08.09.24, 18:30 · offline `4pda-1106442-1066668/1066668/part-022.html#message-10960` · source `4pda-1106442-1066668-no-images.zip` · message-text SHA256 `b0ef0d3c43b57205ef30964fac4918a97c2c9064a82d7a1794696f6b7713cf89`
 
-**Reported observation:** До a router maker's firmware 4.2 beta3 L860 reboot 3–4 раза/день.
+**Reported observation:** До a router maker's firmware L860 reboot 3–4 раза/день.
 
 **Outcome limitation:** После upgrade в течение трёх дней отвалов не было (короткое окно).
 

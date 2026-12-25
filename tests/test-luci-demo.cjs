@@ -64,7 +64,8 @@ assert.match(evalJS('DEMO.log.find(e => e.kind === "demo").detail'), /permitted 
 evalJS('MOCK_LANG = "ru"; demoReset()');
 
 const html = fs.readFileSync(path.join(root, 'docs/mockups/luci-app-medvemodem-live.html'), 'utf8');
-for (const name of ['data-demo-i18n="tab.whitelist"', 'data-demo-i18n="stand.title"', 'id="mm-demo"', 'id="demo-scenario"', 'id="demo-probe"', 'window.MOCK_PAGE', 'data-p="whitelist"',
+for (const name of ['data-demo-i18n="tab.whitelist"', 'data-demo-i18n="stand.title"', 'id="mm-demo"', 'id="demo-scenario"', 'id="demo-probe"', 'demoLocation', 'data-p="whitelist"',
                     'Foxconn T99W175', 'Quectel EP06-E', 'Huawei E3372h'])
   assert(html.includes(name), `generated demo missing ${name}`);
+assert(!/new Function|\beval\(/.test(html), 'an app\'s file viewer forbids code made from strings');
 console.log('PASS: 8 scenarios, 4 links, failover, whitelist/Podkop, reset, generated HTML');

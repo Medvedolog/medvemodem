@@ -81,10 +81,9 @@ Important entries include:
   - `modem_support.pcie.rm551e-gl`
 - normalized record: `reference/evidence/vendor-family-observations.json`
 
-<!-- upstream-another modem manager-v3.5.2:start -->
-## Field incidents — a field report another modem manager
+## Field incidents
 
-**External field reports / source comments, not MedveModem bench verification.** Pin `c2bd09cbef546c12b4fdd80d105993eaa3fb569b` (2026-10-15). No recipe below is enabled in runtime profiles.
+**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
 
 ### rm551-rawqmi-at-poll-freeze
 
@@ -94,7 +93,6 @@ Important entries include:
 - **Type / confidence:** `control-backend` / `external-field-report`
 - **Regression contracts:** zero unleased background AT reads when no_at is set; data-plane freeze != modem disappearance
 - **Safety:** Disable ALL hidden AT consumers, including eSIM/SMS/UI, under no_at.
-- **Original source:** issue / release / pinned source
 
 ### rm551-qmicli-unsupported-t
 
@@ -104,7 +102,6 @@ Important entries include:
 - **Type / confidence:** `false-diagnosis` / `external-field-report`
 - **Regression contracts:** treat cli-argument/usage failure as tooling failure, not modem hang; block recovery escalation on unsupported argument
 - **Safety:** Probe supported CLI flags by installed tool version.
-- **Original source:** issue / release / pinned source
 
 ### rm551-virtual-hub-usbpower
 
@@ -114,7 +111,6 @@ Important entries include:
 - **Type / confidence:** `recovery-hazard` / `external-field-report`
 - **Regression contracts:** root hub/virtual controller must never be considered validated switchable modem port; absence after USB reset requires bounded stop, not reset loop
 - **Safety:** No unattended root-hub disable or unbind.
-- **Original source:** issue / release / pinned source
 
 ### rm551-live-band-double-cfun
 
@@ -124,6 +120,4 @@ Important entries include:
 - **Type / confidence:** `radio-mutation` / `external-field-report`
 - **Regression contracts:** read back band before deciding reset; deduplicate restart across competing managers
 - **Safety:** Do not generalize live apply to all Quectel firmwares.
-- **Original source:** issue / release / pinned source
 
-<!-- upstream-another modem manager-v3.5.2:end -->

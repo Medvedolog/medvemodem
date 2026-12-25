@@ -93,7 +93,7 @@ command is not on the X20 firmware. QMI has no cell-lock message, and writing th
 over DIAG is not done. The engine offers no cell lock on this family (`cell_lock_rats` absent); modes and LTE bands only.
 
 Checked again 2026-12-16 (the owner: «покури в MBIM и QMI»), against libqmi 1.35.2 and libmbim 1.31.2 headers (Ubuntu
-packages) and another modem manager 4.2.4:
+packages) and another modem manager:
 - QMI NAS has no cell or EARFCN lock: `set_system_selection_preference` takes modes, LTE and NR5G SA/NSA band masks,
   acquisition order and network selection (a PLMN), nothing finer; `network_scan`/`force_network_search` only search.
 - The Foxconn QMI service (`QMI_SERVICE_FOX`) has one message, `get_firmware_version`.
@@ -180,10 +180,9 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for provenance.
 <!-- 4pda-field-2026-10-15:end -->
 
 
-<!-- upstream-another modem manager-v3.5.2:start -->
-## Field incidents — a field report another modem manager
+## Field incidents
 
-**External field reports / source comments, not MedveModem bench verification.** Pin `c2bd09cbef546c12b4fdd80d105993eaa3fb569b` (2026-10-15). No recipe below is enabled in runtime profiles.
+**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
 
 ### t77-usbmode-config-zero
 
@@ -193,7 +192,6 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for provenance.
 - **Type / confidence:** `composition-hazard` / `external-field-report`
 - **Regression contracts:** do not call composition 0 a valid data mode; keep last-known-good bConfigurationValue; only reapply config when data interfaces absent, not on healthy link
 - **Safety:** Editing /etc/usb-mode.json alters another package; do not apply automatically in MedveModem.
-- **Original source:** issue / release / pinned source
 
 ### t77-fastboot-pin67
 
@@ -203,7 +201,6 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for provenance.
 - **Type / confidence:** `bootloader-rescue` / `external-field-report`
 - **Regression contracts:** exclude EDL 05c6:9008; do not classify working 81e4/81e6 as bootloader; limit attempts and avoid concurrent flasher
 - **Safety:** fastboot reboot is never a flash; manual opt-in in MedveModem; repeated bootloader entry requires fixing wiring.
-- **Original source:** issue / release / pinned source
 
 ### hp-lt4120-usbmode-config-zero
 
@@ -213,7 +210,6 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for provenance.
 - **Type / confidence:** `composition-hazard` / `external-field-report`
 - **Regression contracts:** working-data-interface must veto config:0; missing data after deconfigure must be diagnosed before reset
 - **Safety:** Different model than T77W968; share only failure-mode, not vendor AT dialect.
-- **Original source:** issue / release / pinned source
 
 ### Composition and boot-mode recipes (reference only)
 
@@ -222,4 +218,3 @@ Exact operation stages, exit checks and prerequisites: [composition matrix](../C
 - **`dw5821e-usb-config-restoration`** — `DRIVER_COMPOSITION_REPAIR`; 413c:81d7/81e0 config 0 with no cdc-wdm/wwan → last known good USB bConfigurationValue; explicit approval required; Never treat config=0 as a selectable working mode.
 - **`foxconn-fastboot-exit`** — `BOOTLOADER_EXIT_ONLY`; DW5821e true fastboot ff/42/03 or 413c:81d6 / 81e1 → normal USB modem, after one reboot; explicit approval required; 413c:81e4 and 413c:81e6 are WORKING DW5829e compositions, not fastboot.
 
-<!-- upstream-another modem manager-v3.5.2:end -->

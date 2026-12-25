@@ -55,47 +55,6 @@ A community script reports working USSD through ModemManager mmcli 3GPP USSD met
 **Evidence:**
 - tg-lte-modemy-2026-10-01 msg 1340412, 2026-05-06, ITDog Chat
 
-### other scripts
-
-**Confidence:** `attached-package-artifact` · **Risk:** `operational`
-
-Attached other scripts packages show an explicit evolution from board-gated reauthorization of every root USB bus in 1.0-r3/r4 to VID:PID-scoped reauthorization of recognized modem devices in 1.2-r1/r2.
-
-**Details:**
-- 1.0-r3/r4 generated fix-usb-reinit on selected router boards and toggled authorized on every /sys/bus/usb/devices/usb* root bus.
-- 1.2-r1/r2 added modem.list and fix-modem-reinit, iterating physical USB devices and reauthorizing only matching modem VID:PID entries.
-- The 1.2-r1 announcement explicitly says reinit should become router-model independent and target the modem itself.
-- The hotplug package still starts/stops smstools3 globally around supported modem add/remove events, exposing the single-global-SMS-owner heritage.
-
-**MedveModem implications:**
-- Recovery should be device-scoped by resolved attachment identity; root-hub-wide reset is an escalation hazard.
-- External SMS/process ownership must be per modem/resource rather than global when true multi-modem support is required.
-
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 530883, 2025-06-26, attachment other scripts.0-r3_all.ipk
-- tg-lte-modemy-2026-10-01 msg 537970, 2025-06-29, attachment other scripts.0-r4_all.ipk, other scripts
-- tg-lte-modemy-2026-10-01 msg 559916, 2025-07-08, attachment other scripts.2-r1_all.ipk, other scripts
-- tg-lte-modemy-2026-10-01 msg 671461, 2025-08-25, attachment other scripts.2-r2_all.ipk, other scripts
-
-### another modem manager-102-attached-package-architecture
-
-**Confidence:** `attached-package-artifact` · **Risk:** `reference`
-
-An another modem manager 1.0.2 IPK attached by a router maker's firmware provides direct package-level evidence of the historical stack: USB hotplug dispatch, fixed model port tables, one global network.modem interface, mmcli -m any discovery, companion modeminfo/mmconfig/atinout/smstools3 configuration and board-specific broad USB reinit.
-
-**Details:**
-- Package control metadata names another modem manager 1.0.2, source path /home/other scriptsclaus/rr-modemfeed/packages/net/another modem manager, and maintainer Aleksandr Danilov.
-- Its 99-another modem manager hotplug suppresses starting a second /usr/bin/another modem manager while one is already running.
-- The package removes ModemManager's tty hotplug hook, configures one global network.modem, and carries per-model historical tty port tables.
-- Its board-specific fix-usb-reinit toggles authorization on all root USB buses on a small router whitelist.
-
-**MedveModem implications:**
-- This is direct provenance for other scripts/a router maker's firmware orchestration rather than evidence that modeminfo/mmconfig/atinout/smstools3 themselves were authored by other scripts.
-- MedveModem should keep event coalescing/rescan, explicit device_id and attachment-scoped recovery instead of importing the single-global-modem assumptions.
-
-**Evidence:**
-- tg-modemy-2026-10-01 msg 195423, 2025-06-23, attachment another modem manager_1.0.2_all.ipk, a router maker's firmware
-
 ## Foxconn T99W175 / SDX55
 
 ### t99-9025-live-qmi-mm

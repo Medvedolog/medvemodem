@@ -14,12 +14,10 @@ AT on ttyACM0 can reboot device; never probe without verified profile.
 ## Related reference
 
 - [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
-- another modem manager source map
 
-<!-- upstream-another modem manager-v3.5.2:start -->
-## Field incidents — a field report another modem manager
+## Field incidents
 
-**External field reports / source comments, not MedveModem bench verification.** Pin `c2bd09cbef546c12b4fdd80d105993eaa3fb569b` (2026-10-15). No recipe below is enabled in runtime profiles.
+**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
 
 ### mikrotik-r11e-at-reset
 
@@ -29,6 +27,4 @@ AT on ttyACM0 can reboot device; never probe without verified profile.
 - **Type / confidence:** `never-at` / `external-field-report`
 - **Regression contracts:** zero AT probes on ttyACM0, including ATI; keep diagnostics independent of forbidden tty
 - **Safety:** Never use read-only AT as a discovery test on this interface.
-- **Original source:** issue / release / pinned source
 
-<!-- upstream-another modem manager-v3.5.2:end -->

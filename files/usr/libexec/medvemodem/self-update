@@ -111,7 +111,7 @@ needs_update() {
 }
 
 # apk add of the downloaded files without the network first: with their dependencies installed nothing is fetched, and on
-# a whitelisted default route apk's index fetch never gave up (a field report in another modem manager 4.1.x, 2026-11-28);
+# a whitelisted default route apk's index fetch never gave up (a field report in another modem manager, 2026-11-28);
 # a missing dependency falls back to the usual add. opkg installs a local file without the lists already.
 apk_add() {
 	apk add --no-network --allow-untrusted "$@" 2>&1 && return 0

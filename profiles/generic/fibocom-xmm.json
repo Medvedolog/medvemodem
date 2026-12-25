@@ -21,6 +21,6 @@
   "radio": {
     "dialect": "xmm",
     "status": "field-reported",
-    "source": "another modem manager 3.2.2 L850/L860 profiles; Telegram field notes (CFUN=15 after freq_lock on L860-GL-16 fw 18601)"
+    "source": "another modem manager L850/L860 profiles; Telegram field notes (CFUN=15 after freq_lock on L860-GL-16 fw 18601)"
   }
 }

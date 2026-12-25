@@ -170,8 +170,8 @@ T99W175 в режиме MBIM, ZTE MF192 и MF833V также включены в
 
 | Модель | USB ID | Способы управления | Статус | Профиль |
 |---|---|---|---|---|
+| SIM7500 / SIM7600 и 5G SIM8200 с тем же ID, QMI | `1e0e:9001` | ModemManager | по справочным данным | `simcom-sim7600-9001` |
 | SIM7500 / SIM7600, MBIM | `1e0e:9003` | ModemManager, MedveModem (MBIM) | по справочным данным | `simcom-sim7600-9003` |
-| SIM7500 / SIM7600, QMI | `1e0e:9001` | ModemManager | по справочным данным | `simcom-sim7600-9001` |
 | SIM7500 / SIM7600, RNDIS | `1e0e:9011` | ModemManager | по справочным данным | `simcom-sim7600-9011` |
 | остальные модули SIMCom | `1e0e:*` | ModemManager, MedveModem (QMI), MedveModem (MBIM) | семейство | `simcom` |
 
