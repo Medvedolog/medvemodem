@@ -117,21 +117,31 @@ printf '%s' "$moves" | {
 		k=$((k + 1))
 		tmp=$((40000 + k))
 		if move_one "$fam" "$dev" "$from" "$tmp"; then
-			echo "$fam $dev $tmp $to"
+			echo "$fam $dev $tmp $to $from"
 		else
 			echo "fail" >&3
 		fi
 	done 3>"${TMPDIR:-/tmp}/.route-metric.$$"
 } > "${TMPDIR:-/tmp}/.route-metric-p.$$"
 [ -s "${TMPDIR:-/tmp}/.route-metric.$$" ] && status=1
-while read -r fam dev tmp to; do
+back=
+while read -r fam dev tmp to from; do
 	[ -n "$dev" ] || continue
 	if ! move_one "$fam" "$dev" "$tmp" "$to"; then
 		status=1
-		# not left on the temporary metric: back where it was asked from is not known here, so the target's
-		# neighbour stays; the engine reads the routes again and tries once more
-		echo "route-metric: $dev left at metric $tmp" >&2
+		back="$back$fam $dev $tmp $from
+"
 	fi
 done < "${TMPDIR:-/tmp}/.route-metric-p.$$"
+# a target another route holds: back where it was, once the others are placed, or the first free metric after it. Left on
+# the temporary one the channel stood behind every other for good (audit of r70: the engine takes it for a penalty)
+printf '%s' "$back" | while read -r fam dev tmp from; do
+	k=0
+	while [ "$k" -lt 10 ]; do
+		move_one "$fam" "$dev" "$tmp" "$((from + k))" 2>/dev/null && continue 2
+		k=$((k + 1))
+	done
+	echo "route-metric: $dev left at metric $tmp" >&2
+done
 rm -f "${TMPDIR:-/tmp}/.route-metric.$$" "${TMPDIR:-/tmp}/.route-metric-p.$$"
 exit $status

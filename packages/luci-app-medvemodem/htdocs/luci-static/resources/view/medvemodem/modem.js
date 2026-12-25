@@ -25,78 +25,8 @@ function dialWords(x) {
 		(steps.length ? '. ' + _('Steps: %s').format(steps.join(' → ')) : '');
 }
 var CSS_VERSION = mm.VERSION, cutsOf = mm.cutsOf, zoneOf = mm.zoneOf, fillOf = mm.fillOf, sinrOf = mm.sinrOf, TECH_WORDS = mm.TECH_WORDS, text = mm.text, failText = mm.failText, duration = mm.duration, bytes = mm.bytes, techWords = mm.techWords, signalIcon = mm.signalIcon, opBadge = mm.opBadge, level = mm.level, CHEV = mm.CHEV, chev = mm.chev, pageHead = mm.pageHead, barsNode = mm.barsNode, setBars = mm.setBars, TONE_PILL = mm.TONE_PILL, secOpen = mm.secOpen, secRemember = mm.secRemember, num = mm.num, LANG = mm.LANG, secret = mm.secret, privacy = mm.privacy, ncRows = mm.ncRows, ncSummary = mm.ncSummary, ncTable = mm.ncTable, NC_ERROR = mm.NC_ERROR, dnsRows = mm.dnsRows, dnsSummary = mm.dnsSummary, dnsTable = mm.dnsTable, CHAIN_LINKS = mm.CHAIN_LINKS, CHAIN_WHY = mm.CHAIN_WHY, dnsDetail = mm.dnsDetail, cacheGet = mm.cacheGet, cacheSet = mm.cacheSet, knownLess = mm.knownLess, bannerShow = mm.bannerShow;
-/* the cards of a tab in the operator's order, kept in this browser per tab for every modem (the owner, 2026-11-24: «передвигать
- * вверх вниз и запоминать в браузере»). A tab's top-level card, or a row of two (mm-grid2), moves as one; what is not a card
- * (notes, banners) keeps its place. A card the saved order does not name (a new version's) stays after the card it follows
- * by default. */
-function orderKey(n) {
-	if (n.mmKey) return n.mmKey;
-	if (!n.classList || !n.classList.contains('mm-grid2')) return null;
-	var ks = Array.prototype.filter.call(n.children, function(c) { return c.mmKey; }).map(function(c) { return c.mmKey; });
-	return ks.length ? ks.join('+') : null;
-}
-function orderSaved(name) {
-	try { var v = JSON.parse(localStorage.getItem('mm:order:' + name) || 'null'); return Array.isArray(v) ? v : null; } catch (e) { return null; }
-}
-function orderMerge(dflt, saved) {
-	if (!saved) return dflt.slice();
-	var out = saved.filter(function(k, i) { return dflt.indexOf(k) >= 0 && saved.indexOf(k) === i; });
-	dflt.forEach(function(k, i) {
-		if (out.indexOf(k) >= 0) return;
-		var at = 0;
-		for (var j = i - 1; j >= 0; j--) { var p = out.indexOf(dflt[j]); if (p >= 0) { at = p + 1; break; } }
-		out.splice(at, 0, k);
-	});
-	return out;
-}
-function orderPanel(name, panel) {
-	var kids = Array.prototype.slice.call(panel.children), items = {}, slots = [], dflt = [];
-	kids.forEach(function(n, i) { var k = orderKey(n); if (k && !items[k]) { items[k] = n; slots.push(i); dflt.push(k); } });
-	if (dflt.length < 2) return;
-	var place = function(order) {
-		var seq = kids.slice();
-		order.forEach(function(k, i) { seq[slots[i]] = items[k]; });
-		seq.forEach(function(n) { panel.appendChild(n); });
-		panel.appendChild(bar);
-	};
-	var current = function() { return Array.prototype.map.call(panel.children, orderKey).filter(function(k) { return k && items[k]; }); };
-	var shown = function(n) { return !n.hidden && (!n.mmKey ? Array.prototype.some.call(n.children, function(c) { return c.mmKey && !c.hidden; }) : true); };
-	var save = function(order) {
-		try { if (order.join('|') === dflt.join('|')) localStorage.removeItem('mm:order:' + name); else localStorage.setItem('mm:order:' + name, JSON.stringify(order)); }
-		catch (e) { /* no storage: the order holds for this view */ }
-		reset.hidden = order.join('|') === dflt.join('|');
-	};
-	var move = function(k, by) {
-		var order = current(), i = order.indexOf(k), j = i + by;
-		while (j >= 0 && j < order.length && !shown(items[order[j]])) j += by;	/* a hidden card is passed over */
-		if (i < 0 || j < 0 || j >= order.length) return;
-		order.splice(i, 1); order.splice(j, 0, k);
-		place(order); save(order);
-	};
-	Object.keys(items).forEach(function(k) {
-		var n = items[k], secs = n.mmKey ? [n] : Array.prototype.filter.call(n.children, function(c) { return c.mmKey; });
-		secs.forEach(function(sec) {
-			var row = sec.querySelector('.mm-sec-h > .mm-row');
-			if (!row) return;
-			row.insertBefore(E('span', { 'class': 'mm-row mm-move' }, [
-				E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-move-up', title: _('Move up: %s').format(sec.mmTitle),
-					'aria-label': _('Move up: %s').format(sec.mmTitle), click: function(ev) { ev.stopPropagation(); move(k, -1); } }, '↑'),
-				E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-move-down', title: _('Move down: %s').format(sec.mmTitle),
-					'aria-label': _('Move down: %s').format(sec.mmTitle), click: function(ev) { ev.stopPropagation(); move(k, 1); } }, '↓')]), row.firstChild);
-		});
-	});
-	var edit = E('button', { type: 'button', 'class': 'mm-link mm-order-edit', 'aria-pressed': 'false', click: function() {
-		var on = !panel.classList.contains('mm-ordering');
-		panel.classList.toggle('mm-ordering', on);
-		edit.setAttribute('aria-pressed', String(on));
-		edit.textContent = on ? _('Finish ordering') : _('Change the order');
-	} }, _('Change the order'));
-	var reset = E('button', { type: 'button', 'class': 'mm-link mm-order-reset', hidden: '', click: function() { place(dflt); save(dflt); } }, _('Restore the order'));
-	var bar = E('p', { 'class': 'mm-row mm-faint mm-order-bar' }, [edit, reset]);
-	var order = orderMerge(dflt, orderSaved(name));
-	place(order);
-	reset.hidden = order.join('|') === dflt.join('|');
-}
+/* an older common.js in the browser's cache (right after an update) has none: the cards keep their order then */
+var orderPanel = mm.orderPanel || function() {};
 var smsLinked = mm.smsLinked, smsCode = mm.smsCode, copyText = mm.copyText, smsMatches = mm.smsMatches, smsOperator = mm.smsOperator;
 
 var getDevice = rpc.declare({ object: 'medvemodem', method: 'device', params: ['id'], reject: true });
@@ -229,6 +159,7 @@ var uciDelete = rpc.declare({ object: 'uci', method: 'delete', params: ['config'
 /* the modem's settings live in the medvemodem package (config device / option id), read on the fly by the engine */
 var uciGet = rpc.declare({ object: 'uci', method: 'get', params: ['config', 'type'], reject: true });
 var uciAdd = rpc.declare({ object: 'uci', method: 'add', params: ['config', 'type', 'values'], reject: true });
+var uciAddNamed = rpc.declare({ object: 'uci', method: 'add', params: ['config', 'type', 'name', 'values'], reject: true });
 var uciSet = rpc.declare({ object: 'uci', method: 'set', params: ['config', 'section', 'values'], reject: true });
 var uciDelOption = rpc.declare({ object: 'uci', method: 'delete', params: ['config', 'section', 'option'], reject: true });
 var uciCommit = rpc.declare({ object: 'uci', method: 'commit', params: ['config'], reject: true });
@@ -664,7 +595,7 @@ function esimWhy(r, switching) {
 var STEPS = { started: _('Startup', 'recovery step'), snapshot: _('Saving the modem\'s state'), 'owner-quiesced': _('Releasing from ModemManager'),
 	'owner-command': _('A command to the modem'), 'leases-released': _('Freeing the ports'), 'control-remapped': _('Remapping the control ports'),
 	'ports-reported': _('Handing the ports to ModemManager'), 'interface-down': _('Interface down'), 'interface-up': _('Interface up'),
-	'port-disabled': _('USB port off'), 'port-enabled': _('USB port on'), unbound: _('Driver unbound'), bound: _('Driver bound'), deauthorized: _('Modem off the USB bus'), authorized: _('Modem on the USB bus'),
+	'port-disabled': _('USB port off'), 'port-enabled': _('USB port on'), unbound: _('Driver unbound'), bound: _('Driver bound'), deauthorized: _('Modem off the USB bus'), authorized: _('Modem on the USB bus'), 'usb-configuration-back': _('USB mode put back after the reset'),
 	verifying: _('Waiting for the modem to initialise'), succeeded: _('Done'), failed: _('Failed') };
 /* what keeps the name and the settings with the modem (name_follows) */
 var NAME_FOLLOWS = { serial: _('The name and the settings are bound to the modem\'s serial number: in another USB port they stay.'),
@@ -681,10 +612,18 @@ var HOSTFIX = { applied: _('binding'), bound: _('bound by the router'), 'not-nee
 	blocked: _('held by another driver'), failed: _('binding error') };
 var OWNERS = { modemmanager: 'ModemManager', 'netifd-qmi': 'MedveModem · QMI', 'netifd-mbim': 'MedveModem · MBIM',
 	'medvemodem-at': 'MedveModem · AT', qmodem: 'QModem', hilink: _('Built-in modem router (HiLink)'), unresolved: _('Not determined'), none: _('Not assigned') };
+/* a phone sharing its internet is no modem router with a web of its own (the owner, 2026-12-21) */
+function ownerName(d, c) { return c === 'hilink' && /^phone-/.test(((d || {}).profile || {}).id || '') ? _('The smartphone OS') : OWNERS[c]; }
 
 /* the hash: #<device_id>, or #svc:<device_id> from a tile's «Исправить» (opens «Сервис») */
 function deviceId() {
-	try { return decodeURIComponent(String(location.hash || '').replace(/^#/, '').replace(/^(svc|sms|radio|set|sim|rescue):/, '')); } catch (e) { return ''; }
+	try { return decodeURIComponent(String(location.hash || '').replace(/^#/, '').replace(/^(svc|sms|radio|set|sim|rescue):/, '').split('|')[0]); } catch (e) { return ''; }
+}
+/* #sms:<id>|<number>: the conversation a message of the dashboard's SMS feed belongs to (the owner, 2026-12-21);
+ * «|», not «/»: a device id in the hash may stand unencoded, its own «/» in it (usb-port:platform/soc/…) */
+function wantedSmsNumber() {
+	var m = /^#sms:[^|]*\|(.+)$/.exec(String(location.hash || ''));
+	try { return m ? decodeURIComponent(m[1]) : null; } catch (e) { return null; }
 }
 function wantsService() { return /^#(svc|rescue):/.test(String(location.hash || '')); }
 /* the dashboard's «крайние меры» (#rescue:<id>; the owner, 2026-11-09: «иногда оправдано направить пользователя») */
@@ -763,6 +702,12 @@ function modesText(m) {
 	return m && Array.isArray(m.allowed) && m.allowed.length ? m.allowed.map(function(x) { return MODE_WORDS[x] || x; }).join(' + ') : '';
 }
 /* "eutran-3", "ngran-78", "utran-1" -> LTE: B3; 5G: n78; 3G: 1, grouped and in band order */
+/* the technology a band belongs to («ngran-78» → 5g) */
+function bandTech(b) {
+	var m = /^(eutran|ngran|utran|g)-?\d+$/.exec(String(b));
+	return !m ? '2g' : m[1] === 'eutran' ? '4g' : m[1] === 'ngran' ? '5g' : m[1] === 'utran' ? '3g' : '2g';
+}
+
 function bandsText(list_) {
 	var g = { lte: [], nr: [], umts: [], gsm: [] }, out = [];
 	(Array.isArray(list_) ? list_ : []).forEach(function(b) {
@@ -931,14 +876,20 @@ var SEC_CLOSED = { events: 1, stab: 1, neigh: 1, ant: 1, rset: 1, netcheck: 1, r
  * mismatch both files are fetched past the cache and the page reloads once.
  */
 var SMS_LOOK_MS = 4000;	/* how long a message read now stays filled */
-var VIEW_VERSION = '0.16.0-alpha1-r60';
+var VIEW_VERSION = '0.16.0-alpha1-r70';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
 		sessionStorage.setItem('mm:refetched', VIEW_VERSION + '/' + mm.VERSION); } catch (e) { return false; }
 	var env = (window.L && L.env) || {}, v = env.resource_version ? '?v=' + env.resource_version : '', base = env.base_url || '/luci-static/resources';
-	Promise.all(['medvemodem/common', 'view/medvemodem/dashboard', 'view/medvemodem/modem', 'view/medvemodem/settings'].map(function(p) {
-		return fetch(base + '/' + p + '.js' + v, { cache: 'reload' }).catch(function() {});
+	/* every file of ours the page loaded, and the four views, each read to its end: a reload cuts a body short and the cache
+	 * keeps the old file (podkop-exp 0.8.28's bench) */
+	var seen = (window.performance && performance.getEntriesByType ? performance.getEntriesByType('resource') : [])
+		.map(function(e) { return e.name; }).filter(function(n) { return /\/medvemodem\//.test(n) && /\.(js|css)(\?|$)/.test(n); });
+	var files = ['medvemodem/common', 'view/medvemodem/dashboard', 'view/medvemodem/modem', 'view/medvemodem/settings']
+		.map(function(p) { return base + '/' + p + '.js' + v; }).concat(seen).filter(function(f, i, a) { return a.indexOf(f) === i; });
+	Promise.all(files.map(function(f) {
+		return fetch(f, { cache: 'reload' }).then(function(r) { return r.arrayBuffer(); }).catch(function() {});
 	})).then(function() { location.reload(); });
 	return true;
 }
@@ -1017,6 +968,7 @@ return view.extend({
 			this.tabsWrap = E('div', { 'class': 'mm-tabs-wrap' }, strip)
 		].concat(panels));
 		this.radioNote = this.root.querySelector('[data-ref="r_note"]');
+		this.smsWant = wantedSmsNumber();
 		this.show(wantsService() ? 'service' : wantsSms() ? 'sms' : wantsRadio() ? 'radio' : wantsSettings() ? 'settings' : wantsSim() ? 'sim' : 'overview');
 		text(this.hero.title, this.id ? _('Modem') : _('No modem chosen'));
 		this.pollFn = this.update.bind(this);
@@ -1476,7 +1428,7 @@ return view.extend({
 		if (/[\x00-\x1f]/.test(description)) { this.say(_('Description: without control characters.')); return Promise.resolve(); }
 		if (!/^\+?\d{3,20}$/.test(number)) { this.say(_('Number: digits and “+” at the start, for example +79161234567.')); return Promise.resolve(); }
 		if (this.contactName(number)) { this.say(_('This number is already in the book.')); return Promise.resolve(); }
-		return uciAdd('medvemodem', 'contact', { name: name.slice(0, 40), description: description.slice(0, 80), number: number }).then(function() { return uciCommit('medvemodem'); })
+		return uciAddNamed('medvemodem', 'contact', mm.contactId(), { name: name.slice(0, 40), description: description.slice(0, 80), number: number }).then(function() { return uciCommit('medvemodem'); })
 			.then(function() { self.smsUi.bookName.value = ''; self.smsUi.bookDesc.value = ''; self.smsUi.bookNumber.value = ''; self.say(''); return self.loadContacts(); })
 			.catch(function(e) { self.say(_('Saving error: %s').format(failText(e))); });
 	},
@@ -1507,7 +1459,7 @@ return view.extend({
 			});
 			var take = fresh.slice(0, Math.max(0, room)), over = fresh.length - take.length;
 			if (!found.length) { self.say(_('No contacts with a phone number in the file.')); return; }
-			return take.reduce(function(p, c) { return p.then(function() { return uciAdd('medvemodem', 'contact', { name: c.name || c.number, description: c.description, number: c.number }); }); }, Promise.resolve())
+			return take.reduce(function(p, c) { return p.then(function() { return uciAddNamed('medvemodem', 'contact', mm.contactId(), { name: c.name || c.number, description: c.description, number: c.number }); }); }, Promise.resolve())
 				.then(function() { return take.length ? uciCommit('medvemodem') : null; })
 				.then(function() {
 					self.say([_('Imported: %d.').format(take.length), dup ? _('Already in the book: %d.').format(dup) : '',
@@ -1756,6 +1708,8 @@ return view.extend({
 		this.smsThreads = threads;
 		this.smsOrder = order;
 		this.smsList();
+		/* the conversation asked for from the dashboard's feed opens once its messages are here */
+		if (this.smsWant && threads[this.smsWant]) { this.smsCurrent = this.smsWant; this.smsWant = null; }
 		/* the open conversation stays open across polls; the newest one opens first on a wide screen */
 		if (this.smsCurrent === undefined || (this.smsCurrent && !threads[this.smsCurrent]))
 			this.smsCurrent = order.length ? order[0] : null;
@@ -2070,6 +2024,7 @@ return view.extend({
 				h.model, h.pill])]),
 			nm.box,
 			E('div', { 'class': 'mm-hero-say' }, [h.sayB, h.sayText]),
+			h.old = E('p', { 'class': 'mm-faint mm-hero-old', hidden: '' }, _('ModemManager\'s data is stale or unavailable.')),
 			h.chain = E('ol', { 'class': 'mm-chain', 'aria-label': _('Diagnosis by chain'), hidden: '' }),
 			h.chainSay = E('p', { 'class': 'mm-faint mm-chain-say', hidden: '' }),
 			h.grid = E('div', { 'class': 'mm-hero-grid' }, [
@@ -2205,7 +2160,7 @@ return view.extend({
 		c.cellOnly.forEach(function(n) { n.hidden = routed; });
 		/* the interface's settings are MedveModem's, the modem may be another service's: said apart (the owner's DW5821e,
 		 * 2026-12-09: «пишет что управляется MedveModem, хотя по факту там ModemManager») */
-		var ctl = (d.owner || {}).control, ctlName = ctl && ctl !== 'unresolved' && ctl !== 'none' ? (OWNERS[ctl] || ctl) : '';
+		var ctl = (d.owner || {}).control, ctlName = ctl && ctl !== 'unresolved' && ctl !== 'none' ? (ownerName(d, ctl) || ctl) : '';
 		text(c.who, !k.interface ? _('No interface is created for this modem; MedveModem creates one when connecting.') :
 			k.managed ? _('The interface “%s” is set up by MedveModem').format(k.interface) + (k.adopted ? ' (' + _('management handed over') + ')' : '') + '.' :
 			_('The interface “%s” is set up outside MedveModem (in the firmware image or by hand).').format(k.interface));
@@ -2641,28 +2596,38 @@ return view.extend({
 		this.antCard = this.sec('ant', _('Antennas · RSRP'), [this.antBody, this.antCall, this.antTx, this.antWhy, this.heatLine]);
 		/* network mode and bands, the same card whoever drives the modem (spec 25.9.12); changes with a rollback (stage 2) */
 		this.rsWhy = E('p', { 'class': 'mm-faint mm-rs-why', hidden: '' });
-		this.rsCard = this.sec('rset', _('Network mode and bands'), [this.dl([['rs_modes', _('Allowed')], ['rs_pref', _('Priority')],
-			['rs_bands', _('Bands')], ['rs_nr', _('5G mode')], ['rs_lock', _('Cell lock')], ['rs_supported', _('The modem supports'), 'expert'], ['rs_via', _('Source'), 'expert']]), this.rsWhy,
-			this.rsRead = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-rs-read', hidden: '',
-				click: this.readRadioSettings.bind(this, true) }, _('Read again')),
+		/* one card «Сеть» (the owner, 2026-12-21: «визуально дублируют друг друга»): the mode and bands a block inside it,
+		 * under its own heading; the bands once (the «Network setup» line above and the form's boxes, no «supports» list),
+		 * and the lines hidden while the form is open */
+		this.rsGist = E('span', { 'class': 'mm-faint mm-sec-gist' });
+		this.rsDl = this.dl([['rs_modes', _('Allowed')], ['rs_pref', _('Priority')],
+			['rs_nr', _('5G mode')], ['rs_lock', _('Cell lock')], ['rs_via', _('Source'), 'expert']]);
+		this.rsCard = E('div', { 'class': 'mm-rset' }, [E('h4', { 'class': 'mm-group' }, [_('Network mode and bands'), ' ', this.rsGist]), this.rsDl, this.rsWhy,
 			this.rsChange = this.radioChangeBox(), this.rsEdit = this.radioEditor()]);
-		this.rsCard.classList.add('mm-rset');
-		this.rsGist = this.rsCard.querySelector('.mm-sec-gist');
 		this.antGist = this.antCard.querySelector('.mm-sec-gist');
+		/* one «Обновить» in the Network card's header: the state and, where the modem is asked, the mode and the bands
+		 * (the owner, 2026-12-21); off while the modem is frozen or a change of the mode is under way */
+		var view = this;
+		this.rsRead = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-rs-read', click: function() {
+			var self = view;
+			if (self.pollFn) self.pollFn();
+			if (self.rsCanRead) self.readRadioSettings(true);
+		} }, _('Refresh'));
+		var net = this.rows(_('Network'), [['r_tech', _('Technology')], ['r_operator', _('Operator')], ['r_band', _('Bands')],
+				['r_reg', _('Registration')],
+				['r_plmn', _('Network code'), 'expert'], ['r_cell', _('Cell (TAC / CID)'), 'expert'], ['r_enb', _('Base station'), 'expert'], ['r_map', _('Base station on a map')],
+				['r_dist', _('Distance to the cell'), 'expert'], ['r_quality', _('Signal quality'), 'expert']], 'net');
+		net.querySelector('.mm-sec-b').appendChild(this.rsCard);
+		net.querySelector('.mm-sec-h .mm-row').prepend(this.rsRead);
 		return [
 			/* «Быстрый опрос» (the owner, 2026-12-15): antennas, carriers and levels every 3 s for aiming an antenna; a row
 			 * without a card's key keeps the top of the tab whatever the cards' order */
 			this.fastReadBox(),
-			this.rows(_('Network'), [['r_tech', _('Technology')], ['r_operator', _('Operator')], ['r_band', _('Bands')],
-				['r_rs', _('Network setup'), 'expert'], ['r_reg', _('Registration')],
-				['r_plmn', _('Network code'), 'expert'], ['r_cell', _('Cell (TAC / CID)'), 'expert'], ['r_enb', _('Base station'), 'expert'], ['r_map', _('Base station on a map')],
-				['r_dist', _('Distance to the cell'), 'expert'], ['r_quality', _('Signal quality'), 'expert']], 'net'),
+			net,
 			/* the antennas before the carriers, on every modem (the owner, 2026-11-03) */
 			this.antCard,
 			this.caCard,
 			E('div', { 'class': 'mm-grid2' }, [lte, nr]),
-			/* on «Сеть и сигнал», beside the signal the bands are chosen by (the owner, 2026-10-19) */
-			this.rsCard,
 			this.histCard(),
 			this.trafCard(),
 			this.neighCard,
@@ -3125,7 +3090,14 @@ return view.extend({
 				(j.error ? ' ' + _('Not measured: %s.').format(mm.speedErr(j)) : ''));
 		}).catch(function(e) {
 			say(_('The measurement did not run: %s.').format(e && e.message || e));
-		}).then(function() { sp.running = false; sp.button.disabled = !(self.nc && self.nc.dev); if (mine) self.fr.stop(); });
+		}).then(function() {
+			sp.running = false; sp.button.disabled = !(self.nc && self.nc.dev); if (mine) self.fr.stop();
+			/* a minute in the head card, then the card is as before (the owner, 2026-12-23); «Диагностика» keeps the result */
+			if (!self.hero || !self.hero.speedBox) return;
+			var box = self.hero.speedBox;
+			clearTimeout(self.speedTimer);
+			self.speedTimer = setTimeout(function() { if (!sp.running) box.hidden = true; }, self.speedKeepMs || 60000);
+		});
 	},
 
 	showSpeed: function(j) {
@@ -3777,6 +3749,7 @@ return view.extend({
 		var f = (d || {}).frozen, present = (d || {}).present === true;
 		this.frzNode.hidden = !present && !f;
 		this.frozen = !!f;
+		if (this.rsRead) this.rsReadState();
 		this.frzState.className = 'mm-callout mm-freeze-state' + (f ? ' is-warn' : '');
 		text(this.frzState, f ? _('The modem management is paused') + (words(f.who) ? ' (' + words(f.who) + ')' : '') +
 			(typeof f.at === 'number' ? ' ' + new Date(f.at * 1000).toLocaleString(LANG) : '') + ': ' + _('services do not touch it.') : _('The management is not paused.'));
@@ -4674,6 +4647,10 @@ return view.extend({
 		/* a working backup in its own colour, not the main one's green (the owner, 2026-10-19) */
 		h.pill.className = 'mm-pill ' + (ew ? TONE_PILL.paused : tone === 'ok' && role === 'backup_ready' && !running && present ? 'is-backup' : TONE_PILL[tone]);
 		text(h.sayB, b); text(h.sayText, say);
+		/* this modem's own poll hung while ModemManager answers for the others: its last card is old (issue #24) */
+		var old = present && !d.frozen && !ew && (d.owner || {}).control === 'modemmanager' && mm.stale === true;
+		h.old.hidden = !old;
+		[h.net, h.badge, h.bars, h.sig].forEach(function(n) { n.classList.toggle('mm-is-old', old); });
 		this.applyChain(d.diagnosis);
 		var badge = present ? opBadge(mm.operator_code, words(mm.operator), (d.sim_operator || {}).code) : null;
 		h.badge.replaceChildren.apply(h.badge, badge ? [badge] : []);
@@ -4764,7 +4741,7 @@ return view.extend({
 		var roles = d.port_roles || {}, ctl = roles.control || {}, atp = roles.at || {}, own = (d.owner || {}).control;
 		var CTLP = { qmi_wwan: 'QMI', cdc_mbim: 'MBIM', cdc_ncm: 'NCM', rndis_host: 'RNDIS', cdc_ether: 'ECM' };
 		text(r.p_ctl, [CTLP[ctl.driver] || ctl.driver || '', ctl.node || '', ctl.driver ? _('driver %s').format(ctl.driver) : '',
-			OWNERS[own] || own || ''].filter(Boolean).join(' · '));
+			ownerName(d, own) || own || ''].filter(Boolean).join(' · '));
 		text(r.p_sess, [sess.proto ? 'netifd proto ' + sess.proto : '', sess.interface ? _('interface %s').format(sess.interface) : '',
 			net.l3_device || ''].filter(Boolean).join(' · '));
 		text(r.p_at, atp.node ? atp.node + (atp.source ? ' (' + ({ profile: _('from the profile'), operator: _('chosen by hand'), probe: _('found by a probe'),
@@ -4775,7 +4752,10 @@ return view.extend({
 		/* the word and its number at every level (the owner, 2026-11-08: «Основной» had lost the dBm and the SINR) */
 		function strength(v, rat) { return typeof v !== 'number' ? '' : STRENGTH[zone('rsrp', v, rat)] + ': ' + db(v, _('dBm')); }
 		function noise(v, rat) { return typeof v !== 'number' ? '' : NOISE[zone('sinr', v, rat)] + ': ' + db(v, _('dB')); }
-		text(r.r_tech, techWords(mm.access_tech)); text(r.r_operator, words(mm.operator));
+		
+		/* the owner, 2026-12-23: a cell that offers 5G the modem does not have now is said in words, not as «5G» */
+		text(r.r_tech, mm.nr_offered ? _('%s. The cell supports 5G, but it is not in use now').format(techWords(mm.access_tech)) : techWords(mm.access_tech));
+		 text(r.r_operator, words(mm.operator));
 		var reg = ({ home: _('home network'), roaming: _('roaming'), searching: _('searching for a network'), denied: _('registration refused'), idle: _('no search running') })[mm.registration] || words(mm.registration);
 		/* r33 (the owner, 2026-11-30: an FM350 on a dead eSIM profile sat in 2G, nothing said): 2G alone is said for what it means */
 		var at2 = list(mm.access_tech), only2g = at2.length > 0 && at2.every(function(t) { return ['gsm', 'gsm-compact', 'gprs', 'edge'].indexOf(t) >= 0; });
@@ -4815,7 +4795,7 @@ return view.extend({
 		/* the SIM as ModemManager reads it: identifiers are shown to the operator (2026-10-09) */
 		this.applySim(d, mm);
 		this.applyName(d);
-		text(r.owner, OWNERS[(d.owner || {}).control] || words((d.owner || {}).control));
+		text(r.owner, ownerName(d, (d.owner || {}).control) || words((d.owner || {}).control));
 		text(r.dial, dialWords((d.connection || {}).dial));
 		var cp = d.capabilities || {};
 		text(r.nocap, [cp.sms && cp.sms.ok === false ? _('SMS and USSD: %s').format(why(cp.sms.why || '')) : '',
@@ -5087,8 +5067,6 @@ return view.extend({
 		this.histNode.hidden = false;
 		text(r.rs_modes, modesText(rs.modes));
 		text(r.rs_pref, rs.modes ? (MODE_WORDS[rs.modes.preferred] || rs.modes.preferred || _('none')) : '');
-		text(r.rs_bands, rs.bands_any ? _('all the modem supports') : bandsText(rs.bands));
-		text(r.rs_supported, bandsText(rs.supported_bands));
 		/* the FM350's 5G architecture (E5GOPT): SA, NSA or both */
 		text(r.rs_nr, rs.nr_mode ? NR_WORDS[rs.nr_mode] || rs.nr_mode : '');
 		/* r94: the cell lock where the modem has one (FM350: LTE; T99W175: LTE and 5G); set from a cell's «Lock» */
@@ -5113,24 +5091,25 @@ return view.extend({
 			.format(modesText({ allowed: list(rs.narrowed.offered) })) : '';
 		text(this.rsWhy, unread && !this.rsError ? _('Reading the settings: %s…').format(why) : why ? _('Unavailable: %s.').format(why) : nw);
 		this.rsWhy.hidden = !why && !nw;
-		this.rsRead.hidden = !read || this.level === 'normal';
-		this.rsRead.disabled = !!this.rsReading;
+		this.rsCanRead = read || unread;	/* «Refresh» reads the settings not read yet too: a first reading may have failed */
+		this.rsReadState();
 		if (this.rsGist) text(this.rsGist, modesText(rs.modes));
-		/* the same setting in a line on «Сеть и сигнал», where the bands are chosen by the signal (review 2026-10-17) */
-		if (r.r_rs) {
-			var self = this, what = rs.modes || rs.bands || rs.bands_any ? modesText(rs.modes) + (rs.bands_any ? ' ' + _('· all bands') :
-				list(rs.bands).length ? ' · ' + bandsText(rs.bands) : '') : '';
-			r.r_rs.replaceChildren.apply(r.r_rs, what ? [E('span', {}, what), ' ', E('button', { type: 'button', 'class': 'mm-link mm-rs-goto',
-				click: function() { self.goTo(self.rsCard); } }, _('Change'))] : []);
-		}
+		/* no «Настройка сети» line any more: the mode and the bands stand in the same card below (the owner, 2026-12-21) */
 		this.applyRadioChange(rs);
 		/* QModem's and the AT readers answer on request: once per page when the card is in view; a T99 under
 		 * ModemManager too, for its cell lock that ModemManager has not (the engine reads it over AT) */
 		var lockUnread = rs.via === 'modemmanager' && (rs.dialect === 'foxconn-sdx' || rs.dialect === 'quectel-ep06') && !rs.cell_lock_rats;
 		/* the lock beside ModemManager is read whatever card is in view: «Lock» stands by the cells, wherever they are shown
 		 * (r34.1, the owner 2026-12-01: the T99's neighbours with no «Lock» while the settings card was folded away) */
-		if ((lockUnread || (unread && !this.rsCard.hidden)) && this.rsAsked !== rs.via + '/' + rs.dialect && this.present) {
-			this.rsAsked = rs.via + '/' + rs.dialect;
+		/* once per attachment: the engine drops its reading when the modem comes back on USB, and the page left open never
+		 * asked again, so the bands could not be changed until it was reloaded (2026-12-23) */
+		var asked = [rs.via, rs.dialect, (this.data || {}).generation].join('/');
+		/* a reading that failed (the AT port busy with another job) is tried again, 10 s apart and five times at most */
+		var fresh = this.rsAsked !== asked, again = !fresh && this.rsReadFailed && this.rsTries < 5 && Date.now() - this.rsAskedAt >= 10000;
+		if ((lockUnread || (unread && !this.rsCard.hidden)) && (fresh || again) && !this.rsReading && !this.frozen && this.present) {
+			this.rsAsked = asked;
+			this.rsTries = fresh ? 1 : this.rsTries + 1;
+			this.rsAskedAt = Date.now();
 			this.readRadioSettings(false);
 		}
 	},
@@ -5145,7 +5124,17 @@ return view.extend({
 		if (at && ['netifd-qmi', 'netifd-mbim', 'medvemodem-at'].indexOf(ctl) >= 0 &&
 			(d.radio_settings || {}).dialect === 'quectel-ep06')
 			return Object.assign({}, mm, { cells: at.cells });
-		return list(mm.cells).length || !at ? mm : Object.assign({}, mm, { cells: at.cells });
+		if (!at) return mm;
+		if (!list(mm.cells).length) return Object.assign({}, mm, { cells: at.cells });
+		/* the carriers without their cell number: the AT answer's primary cell lends its TAC, CI and network (an FM350) */
+		var ap = list(at.cells).filter(function(c) { return c.serving && c.ci; })[0];
+		if (!ap || list(mm.cells).some(function(c) { return c.serving && c.ci; })) return mm;
+		var done = false;
+		return Object.assign({}, mm, { cells: list(mm.cells).map(function(c) {
+			if (done || !c.serving || c.type !== ap.type || (c.pci != null && ap.pci != null && String(c.pci) !== String(ap.pci))) return c;
+			done = true;
+			return Object.assign({}, c, { tac: ap.tac, ci: ap.ci, plmn: c.plmn || ap.plmn });
+		}) });
 	},
 
 	atFresh: function() {
@@ -5194,8 +5183,11 @@ return view.extend({
 	askCells: function(d, mm) {
 		var self = this, dialect = (d.radio_settings || {}).dialect, now = Date.now();
 		var levels = list(mm.cells).length > 0 && this.wantsLevels(d, mm);
+		/* serving cells without their cell number (an FM350's carriers): its AT answer has the TAC and the CI (the owner, 2026-12-21) */
+		var noCi = list(mm.cells).some(function(c) { return c.serving; }) && !list(mm.cells).some(function(c) { return c.serving && c.ci; }) &&
+			!((mm.location || {}).cid);
 		if (this.current !== 'radio' || d.present !== true || (dialect === 'quectel-ep06' && ['netifd-qmi', 'netifd-mbim', 'medvemodem-at'].indexOf((d.owner || {}).control) < 0) ||
-			(list(mm.cells).length && !levels && dialect !== 'quectel-ep06') || ['foxconn-sdx', 'foxconn-t77', 'fibocom-mtk', 'quectel', 'quectel-ep06'].indexOf(dialect) < 0 ||
+			(list(mm.cells).length && !levels && !noCi && dialect !== 'quectel-ep06') || ['foxconn-sdx', 'foxconn-t77', 'fibocom-mtk', 'quectel', 'quectel-ep06'].indexOf(dialect) < 0 ||
 			this.cellsBusy || (this.cellsAsked && now - this.cellsAsked < 30000)) return;
 		this.cellsAsked = now; this.cellsBusy = true;
 		(levels ? getCells(this.id, true) : getCells(this.id)).then(function(r) {
@@ -5241,7 +5233,12 @@ return view.extend({
 		this.rsBandsBox = E('div', { 'class': 'mm-chips mm-rs-bands' });
 		this.rsNr = E('select', { 'class': 'mm-input mm-rs-nrsel', change: function() { self.radioEditCheck(); } },
 			['sa+nsa', 'sa', 'nsa'].map(function(m) { return E('option', { value: m }, NR_WORDS[m]); }));
-		this.rsAny = E('input', { type: 'checkbox', 'class': 'mm-rs-anyband', change: function() { self.radioEditCheck(); } });
+		this.rsAny = E('input', { type: 'checkbox', 'class': 'mm-rs-anyband', change: function() {
+			/* «all bands» ticks every band of the technologies marked, the boxes shown as they will be */
+			if (self.rsAny.checked)
+				[].forEach.call(self.rsBandsBox.querySelectorAll('input'), function(b) { b.checked = !b.disabled; });
+			self.radioEditCheck();
+		} });
 		this.rsAnyLabel = E('label', { 'class': 'mm-check' }, [this.rsAny, ' ' + _('all bands the modem has')]);
 		this.rsSay = E('p', { 'class': 'mm-faint mm-rs-say' });
 		this.rsApply = E('button', { type: 'button', 'class': 'mm-btn is-primary mm-rs-apply', click: mm.busy(function() { return self.radioApply(false); }) }, _('Apply'));
@@ -5266,7 +5263,17 @@ return view.extend({
 		});
 		this.rsModes.textContent = '';
 		techs.forEach(function(t) {
-			var box = E('input', { type: 'checkbox', value: t, change: function() { self.radioEditCheck(); } });
+			/* a technology unticked takes its bands with it, ticked again gives them back (the owner's FM350, 2026-12-17:
+			 * 5G off left the n-bands ticked) */
+			var box = E('input', { type: 'checkbox', value: t, change: function() {
+				/* back with the bands the modem still keeps for it (a T99 does): all of them only when it told none, or the
+				 * bands taken off before came on with it */
+				var kept = rs.bands_any ? [] : list(rs.bands).filter(function(b) { return bandTech(b) === t; });
+				[].forEach.call(self.rsBandsBox.querySelectorAll('input'), function(b) {
+					if (bandTech(b.value) === t) b.checked = box.checked && (!kept.length || kept.indexOf(b.value) >= 0);
+				});
+				self.radioEditCheck();
+			} });
 			box.checked = list(modes.allowed).indexOf(t) >= 0 || list(modes.allowed).indexOf('any') >= 0;
 			self.rsModes.appendChild(E('label', { 'class': 'mm-check' }, [box, ' ' + (MODE_WORDS[t] || t)]));
 		});
@@ -5278,10 +5285,21 @@ return view.extend({
 		this.rsPref.value = modes.preferred && modes.preferred !== 'none' ? modes.preferred : '';
 		var known = list(rs.supported_bands).length ? list(rs.supported_bands) : list(rs.bands);
 		this.rsBandsBox.textContent = '';
-		known.forEach(function(b) {
-			var box = E('input', { type: 'checkbox', value: b, change: function() { self.radioEditCheck(); } });
-			box.checked = rs.bands_any || list(rs.bands).indexOf(b) >= 0;
-			self.rsBandsBox.appendChild(E('label', { 'class': 'mm-check' }, [box, ' ' + bandsText([b]).replace(/^[^:]*:\s*/, '')]));
+		/* a row per technology under its name (the owner, 2026-12-20: «нет разбивки при выборе 3g, 4g, 5g») */
+		var rows = {};
+		['2g', '3g', '4g', '5g'].forEach(function(t) {
+			known.forEach(function(b) {
+				if (bandTech(b) !== t)
+					return;
+				if (!rows[t])
+					/* the technology, then its bands in columns of one width: B1…B71 and n1…n79 line up (the owner, 2026-12-21) */
+					self.rsBandsBox.appendChild(E('div', { 'class': 'mm-rs-row', 'data-tech': t },
+						[E('span', { 'class': 'mm-dim mm-rs-tech' }, MODE_WORDS[t] || t.toUpperCase()), rows[t] = E('div', { 'class': 'mm-rs-cells' })]));
+				var box = E('input', { type: 'checkbox', value: b, change: function() { self.radioEditCheck(); } });
+				box.checked = rs.bands_any || list(rs.bands).indexOf(b) >= 0;
+				/* a band is a toggle, lit while on (the owner, 2026-12-21: «всё скомкано … посмотри как у коллег»: their bands are buttons) */
+				rows[t].appendChild(E('label', { 'class': 'mm-rs-band' }, [box, bandsText([b]).replace(/^[^:]*:\s*/, '')]));
+			});
 		});
 		/* «all bands» where the owner can write it: ModemManager, or QModem / the Foxconn AT dialects that listed them */
 		this.rsAnyLabel.hidden = !(rs.via === 'modemmanager' || ((rs.via === 'qmodem' || (rs.via === 'at' && /^(foxconn-|fibocom-mtk$)/.test(rs.dialect || ''))) &&
@@ -5293,6 +5311,7 @@ return view.extend({
 		 * the bands alone sent it, with a flight mode) */
 		this.rsNrWas = this.rsNr.value;
 		this.rsForm.hidden = false;
+		this.rsDl.hidden = true;
 		this.rsOpen.hidden = true;
 		this.rsSure.hidden = true;
 		this.rsApply.hidden = false;
@@ -5301,6 +5320,7 @@ return view.extend({
 
 	radioEditClose: function() {
 		this.rsForm.hidden = true;
+		this.rsDl.hidden = false;
 		this.rsOpen.hidden = false;
 	},
 
@@ -5318,6 +5338,16 @@ return view.extend({
 	radioEditCheck: function() {
 		var rsNow = this.rsLast || {}, on5g = [].some.call(this.rsModes.querySelectorAll('input:checked'), function(b) { return b.value === '5g'; });
 		this.rsNrRow.hidden = !rsNow.nr_mode || !on5g;
+		var on = [].map.call(this.rsModes.querySelectorAll('input:checked'), function(b) { return b.value; }), anyOn = this.rsAny.checked && !this.rsAnyLabel.hidden;
+		/* a band of a technology not marked cannot be chosen; under «all bands» none is chosen by hand */
+		[].forEach.call(this.rsBandsBox.querySelectorAll('input'), function(b) {
+			var off = on.indexOf(bandTech(b.value)) < 0;
+			if (off) b.checked = false;
+			b.disabled = off || anyOn;
+		});
+		/* an unmarked technology's row is hidden, not greyed: no rows of bare numbers (the owner, 2026-12-21) */
+		[].forEach.call(this.rsBandsBox.querySelectorAll('.mm-rs-row'), function(r) { r.hidden = on.indexOf(r.dataset.tech) < 0; });
+		[].forEach.call(this.rsBandsBox.querySelectorAll('label.mm-rs-band'), function(l) { l.classList.toggle('is-on', l.firstChild.checked); });
 		var w = this.radioEditWant(), say = '';
 		this.rsBandsBox.classList.toggle('mm-off', w.bands === 'any');
 		if (!w.modes.allowed.length) say = _('Mark at least one technology.');
@@ -5338,7 +5368,14 @@ return view.extend({
 			return Promise.resolve();
 		}
 		this.rsSure.disabled = true;
-		return (w.nr_mode ? setRadio(this.id, w.modes, w.bands, null, undefined, w.nr_mode) : setRadio(this.id, w.modes, w.bands, null)).then(function(r) {
+		/* the engine writes over AT or QModem only from a reading under 10 minutes old: read again first, as the cell lock
+		 * does. An FM350 stayed on «4G only»: the change was refused with «read the settings first» and the page had no
+		 * such button any more (the owner's r70, 2026-12-23) */
+		var id = this.id, ready = (this.rsLast || {}).via === 'modemmanager' ? Promise.resolve() :
+			readRadio(id, true).catch(function() { /* the write says what is wrong */ });
+		return ready.then(function() {
+			return w.nr_mode ? setRadio(id, w.modes, w.bands, null, undefined, w.nr_mode) : setRadio(id, w.modes, w.bands, null);
+		}).then(function(r) {
 			self.rsError = r.refused || r.error ? _('not changed: %s').format(why(r.refused || r.error)) : null;
 			if (!self.rsError) self.radioEditClose();
 			if (r.radio_settings) self.applyRadioSettings(r.radio_settings);
@@ -5421,6 +5458,7 @@ return view.extend({
 			if (this.present) this.readRadioSettings(true);
 		}
 		this.rsChangeState = st;
+		if (this.rsRead) this.rsReadState();
 		this.rsChange.className = 'mm-callout mm-rs-change' + (st === 'rollback_failed' || st === 'failed' ? ' is-err' : st === 'waiting' || st === 'rolling_back' || st === 'not_held' ? ' is-warn' : '');
 		this.rsKeep.hidden = !(st === 'waiting' || st === 'applied');
 		this.rsBack.hidden = !(st === 'waiting' || st === 'applied' || st === 'kept');
@@ -5435,17 +5473,26 @@ return view.extend({
 		if ((!rs.writable || rs.cell_lock_only) && !this.rsForm.hidden) this.radioEditClose();
 	},
 
+	rsReadState: function() {
+		/* a change that ended keeps its line for an hour: only one under way holds the button (audit of r70) */
+		var st = this.rsChangeState, busy = !!this.rsReading || !!this.frozen || st === 'applying' || st === 'waiting' || st === 'rolling_back';
+		this.rsRead.disabled = busy;
+		this.rsRead.title = this.frozen ? _('the modem is frozen') : busy ? _('The change is being applied…') : '';
+	},
+
 	readRadioSettings: function(refresh) {
 		var self = this;
 		this.rsReading = true;
-		this.rsRead.disabled = true;
+		this.rsReadState();
 		return readRadio(this.id, refresh).then(function(r) {
 			self.rsError = r.refused || r.error ? _('could not read: %s').format(why(r.refused || r.error)) : null;
 			self.rsReading = false;
+			self.rsReadFailed = !!self.rsError;
 			self.applyRadioSettings(r.radio_settings || self.rsLast || {});
 		}).catch(function(e) {
 			self.rsError = _('could not read: %s').format(failText(e));
 			self.rsReading = false;
+			self.rsReadFailed = true;
 			self.applyRadioSettings(self.rsLast || {});
 		});
 	},
@@ -5503,8 +5550,12 @@ return view.extend({
 		text(r.r_band, serving.length ? on.map(bandName).join(' + ') + (lteCount > 1 ? ' (' + _('aggregation of %d carriers').format(lteCount) + ')' : '') +
 			(idle.length ? '; ' + _('set up, but not used now: %s').format(idle.map(bandName).join(', ')) : '') : '');
 		text(r.r_plmn, loc.mcc && loc.mnc ? loc.mcc + '-' + loc.mnc : words(mm.operator_code));
-		secret(r.r_cell, loc.tac || loc.lac || loc.cid ? [loc.tac || loc.lac, loc.cid].filter(Boolean).join(' / ') : '');
 		var pcell = serving.filter(function(c) { return c.role === 'primary' || c.role === 'serving'; })[0] || serving[0];
+		/* a modem read over AT (an FM350) has no ModemManager location: the serving cell's own TAC and CI then
+		 * (the owner, 2026-12-21: «номер соты у fm350» not shown) */
+		if (!(loc.tac || loc.lac || loc.cid) && pcell && (pcell.tac || pcell.ci))
+			loc = Object.assign({}, loc, { tac: pcell.tac, cid: pcell.ci });
+		secret(r.r_cell, loc.tac || loc.lac || loc.cid ? [loc.tac || loc.lac, loc.cid].filter(Boolean).join(' / ') : '');
 		var en = pcell && pcell.type === 'lte' ? enbOf(pcell.ci || loc.cid) : null;
 		secret(r.r_enb, en ? _('eNB %s, sector %s').format(en.enb, en.sector) + (pcell.pci ? ' · PCI ' + pcell.pci : '') : '');
 		text(r.r_dist, taDistance(pcell));
@@ -5921,6 +5972,7 @@ return view.extend({
 			getStatus().then(function(st) {
 				var now_ = self.data;
 				if (id !== self.id || !now_) return;
+				var hd = document.querySelector('.mm-root .mm-head'); if (hd && hd.mmEngine) hd.mmEngine((st || {}).version);
 				self.applyMMR(st, now_); self.applyPkg(st, now_); self.applyOwnerWhy(st, now_);
 			}, function() {}).finally(function() { self.stBusy = false; });
 		}

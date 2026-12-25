@@ -8,11 +8,11 @@ import * as ui from './ui.uc';
 import * as lang from './lang.uc';
 import { CONTROL, DIR, state, testPath } from './conf.uc';
 import { enqueue } from './queue.uc';
-import { VER, view as draw, statusLine as line } from './updview.uc';
+import { VER, view as draw, statusLine as line, outcome } from './updview.uc';
 
 const T = lang.T;
 const SELFUP = testPath('MEDVEMODEM_BOT_SELFUP', '/usr/libexec/medvemodem/self-update');
-const SEEN = DIR + '/update-seen';
+const SEEN = DIR + '/update-seen', PENDING = DIR + '/update-pending';
 const CHECK_EVERY = 12 * 3600, READ_EVERY = 900;
 
 function read() {
@@ -28,6 +28,19 @@ function read() {
 // a new version said once (the version kept in the bot's state directory)
 function tick(now) {
     if (!fs.access(SELFUP, 'x')) return;
+    // the update asked from here: its outcome said once the bot is back (read every 30 s)
+    if (now - (state.updPendAt || 0) >= 30) {
+        state.updPendAt = now;
+        let p = null;
+        try { p = json(fs.readfile(PENDING, 256) || ''); } catch (e) { p = null; }
+        if (type(p?.v) == 'string' && type(p?.at) == 'int') {
+            let text = outcome(read(), p.v, now - p.at);
+            if (text != null || now - p.at > 3600) {
+                fs.unlink(PENDING);
+                if (text != null) enqueue(text, 'info', {html:true, raw:true});
+            }
+        }
+    }
     if (state.updCheckAt == null) state.updCheckAt = now - CHECK_EVERY + 300;
     if (now - state.updCheckAt >= CHECK_EVERY) {
         state.updCheckAt = now;
@@ -67,6 +80,7 @@ function onPress(p, answer, edit) {
     if (p.kind == 'update_go') {
         if (!ui.stampFresh(p.stamp, time())) { answer(T('Button expired', 'Кнопка устарела')); edit(draw(st, CONTROL)); return; }
         if (st.state == 'running') { answer(T('An update is already running', 'Обновление уже идёт')); return; }
+        fs.writefile(PENDING, sprintf('%J', {v:st.latest, at:time()}));
         system(SELFUP + ' start --lang=' + (lang.get() == 'en' ? 'en' : 'ru') + ' >/dev/null 2>&1');
         answer(T('Started', 'Запущено'));
         edit({text:'⬆️ ' + sprintf(T('The update to %s is running: the bot restarts and writes when it is back. The log is in LuCI.',

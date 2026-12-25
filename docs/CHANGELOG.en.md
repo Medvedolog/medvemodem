@@ -2,8 +2,162 @@
 
 Newest changes first. For acceptance checks specific to a build, see its release description in [GitHub Releases](https://github.com/Medvedolog/medvemodem/releases). This English history follows the [Russian changelog](CHANGELOG.md); earlier pre-release and source-only notes below are retained as historical snapshots.
 
+## 0.16.0-alpha1-r70 — 22.12.2026
+Bench build: pending
+
+Since r60, the last public release: `docs/releases/RELEASE-HIGHLIGHTS-ALPHA1-R70.md`. Since r69:
+
+- The bot's menu went from ten buttons to seven: the status is the main page, the traffic is in "Channels", the journal
+  shares a section with the connection history.
+- The bot says why a modem is offline and shows the speed, the APN, unread SMS and temperatures.
+- `/ping` through any channel, `/report` (the diagnostics as a file), the devices at home, a SIM slot or an eSIM profile
+  switched after a confirmation.
+- Whitelist notices name the channels, the backups too, and the server podkop or forkop moved to, each time.
+- Heat alerts by SMS name the modem instead of its internal id.
+- An SMS recipient's names survive an update without touching settings not saved yet.
+- The report hides an eSIM chip's EID, a bot token and Russian numbers written without "+".
+- Channel notices name the modem, not its network port; the history records a switch when a modem vanished with its channel.
+- The FM350 returns from 4G only to 5G: the page reads the modem's settings by itself before it writes them.
+- The temperature of the DW5821e / T77W968 reaches the bot and the alerts, once the modem is connected.
+- The network mode and bands are read again when a modem comes back while its page is open; it took a page reload before.
+- The speed test's numbers leave the modem's card after a minute; “Diagnostics” keeps them.
+- Putting the channel order back no longer leaves a modem last when the WAN or a frozen modem holds its place, and connections
+  start anew at once when the main channel changes.
+- Whitelists: the bot does not say their end twice, nor "enabled" again once it learns the server's name.
+- The operator's page is no longer taken for the modem's own when both sit in one large subnet.
+- "Refresh" in the Network card works right after a mode change, not an hour later.
+- Installing QModem no longer runs beside another package installation.
+- The report hides phone numbers written with spaces and passwords in proxy addresses.
+- A modem full of long SMS (about 190 and more) shows its list again instead of "no answer": modems MedveModem drives
+  itself, over AT.
+- The connection history stays open over a page reload, and the state's mark no longer slides down when it opens.
+- After a short break the internet is checked at once: a modem already connected again used to count as offline for up to
+  40 s more, and the traffic moved to a backup for nothing.
+- "The kernel has not moved the route yet" shows only when the channels really stand in the wrong order.
+- The bot tells of a modem that lost its connection and sits idle, and no longer says "Connection restored" when the
+  connection was only turned off.
+- A modem keeps its USB mode over a reset: one put into QMI by a script outside MedveModem is no longer left in MBIM.
+- A modem's event history is no longer filled with carrier aggregation: its frequent changes do not push failures out.
+- A modem removed by hand leaves the connection history too; its channel and outages used to stay there until they expired.
+- The card says 5G only when there is a 5G carrier: an LTE cell that merely offers 5G is LTE now (QMI modems under ModemManager; the
+  FM350 since r69).
+  The modem page and the bot say when the cell supports 5G and it is not in use now.
+- Telit modems and some Quectel ones run over AT keep their 5G label: since r69 a real 5G connection could read as LTE.
+- A network mode that lost the internet no longer stays in the settings when the way back to the old one failed.
+- A modem that refuses another order of the same technologies is said to refuse it, not to have kept it.
+- 5G can be turned back on under ModemManager: a modem that takes the technologies but keeps its own order of priority is no longer
+  taken for a refusal and rolled back to LTE (T99W175).
+- Turning 5G or another technology back on no longer turns on the bands you had taken off.
+- Backup channels keep the chosen order when a modem comes back on USB.
+- Recovery no longer interrupts a connection attempt of the engine's own, and a modem is retried right after a radio restart.
+- The report hides the serial numbers of all modems, not only of its own one.
+- A USB stick answering with its own web page is said to be offline itself, not restricted by the operator.
+
+## 0.16.0-alpha1-r69 — 22.12.2026
+Bench build: `bench-v0.16.0_alpha1-r69-41def93`
+
+- The bot no longer goes silent after "Save" in its settings: notifications switched themselves off with the box ticked.
+- The tick of who gets the SMS alerts survives an update. If it is already gone, tick it once more.
+- The APN is picked by the SIM for a modem MedveModem drives itself too, an FM350 for example.
+- "Connection history" in columns, a block per channel; a modem taken off keeps its name instead of `usb1`; in the bot an
+  event of another day has its date; the time the router was off is not counted as an internet outage.
+- The bot's page is shorter: commands and notifications a row each, a route's error shown whole; the bot's pages say it
+  too when they are out of date after an update.
+- No false "processor busy for long" alarm on an idle router; the message gives the load average too.
+- A modem overheating is noticed with its page closed: its temperature is read every 5 minutes, if the modem reports it and
+  its AT port is not held by ModemManager or QModem.
+- A repeated overheating is no longer lost: it is said as soon as the 30-minute pause ends. A hot modem that drops off USB
+  and comes back does not send an SMS every time.
+- "Cooled down" and "memory is fine again" follow every alarm that was said; low memory is given in megabytes and percent.
+- Sierra modems' heat reaches the alerts too; a modem taken out no longer stays "hot" in the service's status.
+- SMS alerts are not tried through a modem that is unplugged, and one never sent does not use up the hourly limit.
+
+## 0.16.0-alpha1-r68 — 21.12.2026
+Bench build: `bench-v0.16.0_alpha1-r68-5e9fd37`
+
+- A page opened before an update says it is older or newer than the service and reloads past the cache with one button.
+- Built on OpenWrt 25.12.7.
+- LuCI's «Service» and the bot's status say why the service last started: with the router, after an update (from which
+  version), a restart or after a crash, and how long it ran before.
+- Alerts for a hot router or modem, the memory running out and a processor busy for long (with the top three processes):
+  in the bot and by SMS; each kind and its thresholds under Settings → Notifications → Heat, memory and processor.
+
+## 0.16.0-alpha1-r67 — 21.12.2026
+Bench build: `bench-v0.16.0_alpha1-r67-73836ce`
+
+- Bands are chosen with toggle buttons, the enabled ones lit; an unmarked technology's row is hidden instead of showing
+  bare numbers. The "Network setup" line listing every band is gone: the bands are in the same card below.
+- FM350: the "Network and signal" tab shows the cell number (TAC / CID), the base station and the map link.
+- SMS feed: the modem's name opens its card, a message opens its conversation on that modem's SMS tab.
+- On start the bot waits for the first internet check (a minute at most) instead of "Internet: checking", and says why it
+  started: a router boot, an update, a restart by hand or after a failure, and how long it had run.
+
+## 0.16.0-alpha1-r66 — 21.12.2026
+Bench build: `bench-v0.16.0_alpha1-r66-0ee0ffe`
+
+- The FM350 in "LTE only" no longer shows "5G · LTE+NR NSA": the technology comes from the cells the modem works on, not
+  from the operator's answer or a "5G" in its name.
+- After a recovery the modem gets a minute to register again before "no internet" is said (a false alarm after a network
+  mode change).
+- The network mode and bands are inside the "Network" card: one "Refresh" in its header, the band lists said once, the
+  summary hidden while the form is open. The bands stand in an even grid; an unmarked technology's boxes stay visible, greyed.
+- Bot page: a direct route that actually goes through the router's tunnel is named so; the MedveModem service is named only
+  when it is not running; the summary counts routes, not checks.
+
+## 0.16.0-alpha1-r65 — 2026-12-20
+Bench build: `bench-v0.16.0_alpha1-r65-67a9d59`
+
+- The FM350 in "LTE only" gives internet again: after a re-registration in LTE the connection was taken as up with no data. MedveModem now writes the APN into the attach context the modem registers on in LTE as well.
+- The bot wizard no longer calls a token wrong when Telegram simply cannot be reached from the router: the token is saved and checked at the connection step. A mistyped token stays in the field; spaces and a line break are dropped.
+- The bot status is shorter: one "Telegram" row instead of two, one "Permissions" row; rows with nothing wrong are hidden. The routes table no longer jumps during a check.
+- The "Network mode and bands" form lists the bands in a row per technology (3G, LTE, 5G); the row of an unmarked technology is greyed.
+- On a phone the event journal wraps inside its card instead of running off to the right; the "network mode kept" and "recovery brought the session up, but no internet" events have no English tails.
+- In the "Basic" level the backup channel settings no longer show the empty "Fine tuning" and "Your scripts" headings.
+
+## 0.16.0-alpha1-r64 — 2026-12-20
+Bench build: `bench-v0.16.0_alpha1-r64-e870baf`
+
+- A SIM asking for PUK2 is no longer taken as locked: the modem connects as usual.
+- A QMI frame format mismatch (raw-IP / 802.3) is named as the cause, not «no session».
+- The modem's address and DNS come from its data context, never an IMS, SOS or MMS one.
+- New profiles: Compal RXM-G1 (only when ModemManager names the model), HP lt4120, MikroTik R11e-LTE, Telit FN990,
+  ZTE MF286 and MF289F.
+- Network mode and bands: unticking 5G unticks its bands; «all bands» shows every band ticked. «4G only» no longer
+  went out with the n-bands.
+
+## 0.16.0-alpha1-r63 — 18.12.2026
+Bench build: `bench-v0.16.0_alpha1-r63-ad7bf80`
+
+- One stalled or slow modem no longer holds up the others: ModemManager is polled per modem, each request with its
+  own time limit; an MBIM modem that does not answer the antenna read is skipped for a while.
+- Channel history on the dashboard (under the channel table) and in the bot: switches between modems with their
+  reason, whitelist mode on and off, drops with their length; a summary per day, week or month of time without
+  internet, under whitelists and on backup, and the time the service was not running.
+- The modem's USB power cycle works on more routers (power regulators and GPIOs from the board description).
+- No `coreutils-timeout` package needed to bound commands: MedveModem does it itself.
+- Audit fixes: recovery data freshness, ModemManager list and card checks, retries.
+
+## 0.16.0-alpha1-r62 — 2026-12-17
+Bench build: `bench-v0.16.0_alpha1-r62-c2f9ee8`
+
+- **Updates finish:** an update started from the bot or LuCI is no longer cut off when the service that started it
+  restarts (on OpenWrt snapshots it left a new engine with the old web interface). The bot reports how it ended.
+- The warning about route entries left by the previous engine («not of the expected shape») no longer repeats.
+- Dashboard: shorter peak («↓71 ↑33 Mbit/s»), whole megabytes for today, one chevron for every fold, the device with
+  its interface («wwan1 (mm1)»).
+- The USB tree and the bot's USB list name a modem by its model, its own USB string in brackets.
+- The warning that a HiLink web did not give every SMS box is logged once, not every minute.
+- Settings → QModem no longer recommends QModem for the FM350 and EP06: MedveModem runs them itself.
+
+## 0.16.0-alpha1-r61 — 2026-12-16
+Bench build: `bench-v0.16.0_alpha1-r61-7825125`
+
+- **Engine restructured, behaviour unchanged:** the service's main file is split into modules (configuration, AT
+  commands, ModemManager, sessions, recovery, uplink selection, driver binding) and shrank from 20k to 6.4k lines.
+  Anything that behaves differently from r60 is a bug: please report it.
+
 ## 0.16.0-alpha1-r60 — 2026-12-16
-Bench build: to come
+Bench build: `bench-v0.16.0_alpha1-r60-5eaf140`
 
 - **Quectel RM520N/RM500Q, EM12-G, EM160R: LTE cell lock** (`AT+QNWLOCK="common/4g"`) when the MedveModem service drives
   the modem: read, written on its own without mode or band edits, rolled back from its snapshot. EM12-G and EM160R lock

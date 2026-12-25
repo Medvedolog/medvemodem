@@ -95,6 +95,7 @@ return view.extend({
 		group(events, _('Notifications'));
 		o = events.option(form.Flag, 'enabled', _('Send modem notifications'));
 		o.default = '1';
+		o.rmempty = false;	/* written, not removed as the default: a bot before r70 took its absence for «off» */
 		o = events.option(form.ListValue, 'mode', _('Which'));
 		o.value('smart', _('Smart mode (groups brief outages)'));
 		o.value('all', _('All confirmed events'));
@@ -105,6 +106,7 @@ return view.extend({
 		 ['whitelist', _('Whitelists on backup channels'), _('Alerts when an operator whitelist starts or ends on a backup channel, using the same delay as SMS alerts (MedveModem → Whitelists).')],
 		 ['services', _('ModemManager and QModem restarts'), null],
 		 ['kernel', _('Router hardware faults: USB controller, power, hangs'), null],
+		 ['health', _('Heat, memory and processor'), _('The router or a modem too hot, the router’s memory running out, its processor busy for long. Thresholds: MedveModem → Settings → Notifications.')],
 		 ['quota', _('Data caps'), null],
 		 ['restart', _('“MedveModem restarted”'), _('Sends a single silent summary after a service restart or update.')]].forEach(function(t) {
 			o = events.option(form.Flag, t[0], t[1]);
@@ -271,7 +273,7 @@ return view.extend({
 			el('p', { 'class': 'alert-message warning' }, [_('Package medvemodem-bot is not installed or its config is unavailable.')])]);
 		var self = this;
 		return this.makeForm().render().then(function(formNode) {
-			return el('div', { 'class': 'mm-bot-panel' }, [formNode, self.passwordPanel(data[1]), self.actions()]);
+			return el('div', { 'class': 'mm-bot-panel' }, [bc.versionBar(), formNode, self.passwordPanel(data[1]), self.actions()]);
 		});
 	}
 });

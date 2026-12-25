@@ -12,7 +12,7 @@
  *
  * {"ok": bool, "link": "device"|"network"|"session"|"internet"|"dns"|null,
  *  "reason": "absent"|"composition"|"service-mode"|"modeswitch-rule"|"sim-missing"|"sim-locked"|
- *            "registration-denied"|"searching"|"not-registered"|"no-session"|"session-failed"|
+ *            "registration-denied"|"searching"|"not-registered"|"qmi-frame-format-mismatch"|"no-session"|"session-failed"|
  *            "whitelist"|"no-answer"|"dns-failed"|null,
  *  "detail": text or null (the engine's own words: a session error, a check's target),
  *  "standby": bool (the session is up and checked, but the default route goes elsewhere),

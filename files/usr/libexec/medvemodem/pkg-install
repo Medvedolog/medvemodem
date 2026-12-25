@@ -194,23 +194,15 @@ check_ids() {
 	done
 }
 
-# The lock names the start that took it. Another start takes it over only from an owner that is gone (or, with no
-# owner written yet, from a lock over a minute old), and by a rename only one can win: CI 2026-10-20 had two starts
-# both run — the second removed the first's fresh lock in the moment before any pid was written.
+# One run at a time. The pid file is the lock: the one who starts writes its own pid in it, the run then its own. The
+# check and the write go under flock, held for that moment only and by no child: a lock directory left by a killed run
+# went to two starts at once (raced 2026-12-23). A dead pid holds nothing, so there is nothing to take over.
 take_lock() {
-	local o
-	if mkdir "$RUN/lock" 2>/dev/null; then echo $$ > "$RUN/lock/owner"; return 0; fi
-	running && return 1
-	o=$(cat "$RUN/lock/owner" 2>/dev/null)
-	if [ -z "$o" ]; then
-		[ -n "$(find "$RUN/lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1
-	elif kill -0 "$o" 2>/dev/null; then
-		return 1
-	fi
-	mv "$RUN/lock" "$RUN/lock.stale.$$" 2>/dev/null || return 1
-	rm -rf "$RUN/lock.stale.$$"
-	mkdir "$RUN/lock" 2>/dev/null || return 1
-	echo $$ > "$RUN/lock/owner"
+	(
+		flock 8 2>/dev/null
+		running && exit 1
+		put_pid $$
+	) 8>"$RUN/start.lock"
 }
 
 # The same package-manager lock used by medvemodem-install.sh and self-update.
@@ -220,20 +212,24 @@ PM_HELD=0
 # Child shell returns this shell's PID without relying on templated dollar escaping.
 LOCK_PID=$(sh -c 'printf %s "$PPID"')
 pm_lock() {
-	local owner
 	mkdir -p "${PM_LOCK%/*}" || return 1
-	if mkdir "$PM_LOCK" 2>/dev/null; then echo "$LOCK_PID" > "$PM_LOCK/owner"; PM_HELD=1; return 0; fi
-	owner=$(cat "$PM_LOCK/owner" 2>/dev/null)
-	if [ -n "$owner" ]; then
-		case "$owner" in *[!0-9]*|'') return 1 ;; esac
-		kill -0 "$owner" 2>/dev/null && return 1
-	else
-		[ -n "$(find "$PM_LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1
-	fi
-	mv "$PM_LOCK" "$PM_LOCK.stale.$LOCK_PID" 2>/dev/null || return 1
-	rm -rf "$PM_LOCK.stale.$LOCK_PID"
-	mkdir "$PM_LOCK" 2>/dev/null || return 1
-	echo "$LOCK_PID" > "$PM_LOCK/owner"
+	# looked at and taken over under flock: two that saw the same dead owner both got it (raced 2026-12-23)
+	(
+		# no flock on this build: a dead owner's lock is left alone, two could take it over at once
+		flock 8 2>/dev/null || [ ! -d "$PM_LOCK" ] || exit 1
+		if ! mkdir "$PM_LOCK" 2>/dev/null; then
+			owner=$(cat "$PM_LOCK/owner" 2>/dev/null)
+			if [ -n "$owner" ]; then
+				case "$owner" in *[!0-9]*) exit 1 ;; esac
+				kill -0 "$owner" 2>/dev/null && exit 1
+			else
+				[ -n "$(find "$PM_LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ] || exit 1
+			fi
+			rm -rf "$PM_LOCK"
+			mkdir "$PM_LOCK" 2>/dev/null || exit 1
+		fi
+		echo "$LOCK_PID" > "$PM_LOCK/owner"
+	) 8>"$PM_LOCK.guard" || return 1
 	PM_HELD=1
 }
 pm_unlock() {
@@ -248,13 +244,7 @@ start() {
 	[ -n "$PM" ] || { echo '{"ok":false,"error":"no package manager"}'; exit 1; }
 	[ -L "$RUN" ] && { echo '{"ok":false,"error":"cannot write the run directory"}'; exit 1; }
 	mkdir -p "$RUN" || { echo '{"ok":false,"error":"cannot write the run directory"}'; exit 1; }
-	# one run at a time, taken atomically: two buttons pressed together passed a pid check and ran apk side by
-	# side (review 2026-10-17). A lock left by a run that died is taken over.
 	take_lock || { echo '{"ok":false,"error":"running"}'; exit 1; }
-	running && { rm -rf "$RUN/lock"; echo '{"ok":false,"error":"running"}'; exit 1; }
-	# the lock is owned at once: until the run below writes its own pid, this process stands for it, so a
-	# start in between does not take the lock for a dead one (review 2026-10-17)
-	put_pid $$
 	rm -f "$RUN/result"
 	echo "$*" > "$RUN/target"
 	: > "$LOG"
@@ -268,8 +258,7 @@ say() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 finish() {
 	printf '%s\n%s\n' "$1" "$2" > "$RUN/result"
-	rm -f "$RUN/pid"
-	rm -rf "$RUN/lock"
+	rm -f "$RUN/pid"	# last: from here on another may start
 	logger -t medvemodem "components install: $1: $2" 2>/dev/null
 	exit 0
 }

@@ -58,6 +58,21 @@ unknown. Our reading (an inference, not proven on their board): the SIM and AT p
 reset does, and our storm has the same shape on stable power — the guessed gateway is a cause to rule out before power.
 Upstream has no issue or fix for the gateway itself.
 
+## Contexts, IMS and 5G SA (a field report, 2026-12-22; not our bench)
+
+China Unicom, firmware 81600.0000.00.29.23.22, `0e8d:7127`:
+
+- **5G SA needs an APN in the context.** Context 0 with an empty APN works on LTE (the attach brings one) and is refused on
+  SA: `+CME ERROR: 5841`, 5848 on the first boot. A wrong operator's APN: 5847.
+- **cid 1 can be the IMS (VoLTE) profile** (`+CGDCONT: 1,"IPV4V6","ims"`). A data dial on cid 1 overwrites it;
+  `AT+CGDCONT=1` gives the factory profile back. The report dials data on **cid 5** with an explicit APN: up on LTE and SA,
+  IPv4 and IPv6. The RNDIS device carries whichever context is active. MedveModem dials cid 1; the choice waits for a
+  bench read (`AT+CGDCONT?`, `AT+CGACT?`, `AT+CGCONTRDP`).
+- **`+CGEV` for another cid is not our loss:** the IMS context comes and goes on its own.
+- **`0e8d:7101` is an FM350 after a power sag:** it enumerates again with this id and no usable ports; a power cycle of the
+  modem brings 7127 back. Look at the power supply, not at the SIM or the operator.
+- The MTU the network gave is in `AT+CGCONTRDP`; read it by its place in the line, not as the last number.
+
 ## FCC unlock
 
 other scripts contributes a useful FM350-specific recipe absent from the first Zoo draft:

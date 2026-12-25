@@ -135,6 +135,8 @@
 .mm-verdict-mark { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; font-weight: 800; }
 .mm-verdict.is-ok .mm-verdict-mark { background: var(--success-color-medium, #1a7f37); color: var(--on-success-color, #ffffff); }
 .mm-verdict.is-err .mm-verdict-mark { background: var(--error-color-medium, #cf222e); color: var(--on-error-color, #ffffff); }
+/* at the title, not half way down a table and an open history (a tester, 2026-12-24) */
+.mm-summary:not(.is-short) .mm-verdict-mark { align-self: start; }
 .mm-verdict-title { font-size: 16px; font-weight: 700; color: var(--text-color-highest, #1f2328); }
 .mm-verdict-sub { color: var(--text-color-medium, #59636e); font-weight: 500; }
 /* folded: the verdict and the path in one line; backups and failover hide */
@@ -148,6 +150,7 @@
 .mm-verdict.is-short .mm-verdict-title { white-space: nowrap; font-size: 15px; }
 .mm-verdict.is-short .mm-verdict-sub { display: none; }
 .mm-verdict.is-short .mm-chans { display: none; }	/* the Expert channels table folds with the rest (the owner, 2026-10-25) */
+.mm-verdict.is-short .mm-chanhist { display: none; }
 .mm-verdict.is-short .mm-verdict-sub:first-of-type { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* a phone (the owner, 2026-10-26): the mark small at the title, the fold stays top right, the channels as blocks of
  * «head: value» lines instead of an eight-column table scrolled sideways */
@@ -441,7 +444,9 @@ p.mm-risk { font: inherit; white-space: normal; padding: 0; border: 0; border-ra
 .mm-row > .mm-report-issue { white-space: normal; max-width: 100%; }
 
 /* Timeline */
-.mm-tl { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content max-content 1fr; column-gap: 14px; }
+.mm-tl { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); column-gap: 14px; }
+/* the words wrap inside the card on a phone, a long detail included (the owner, 2026-12-20: «события уезжают») */
+.mm-tl li .d { min-width: 0; overflow-wrap: anywhere; }
 .mm-tl li { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; gap: 2px 14px; padding: 7px 0; border-bottom: 1px solid var(--border-color-low, #e6eaef); font-size: 13px; font-weight: 500; align-items: baseline; }
 .mm-tl li:last-child { border-bottom: 0; }
 .mm-journal-head { justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
@@ -455,7 +460,7 @@ p.mm-risk { font: inherit; white-space: normal; padding: 0; border: 0; border-ra
 .mm-tl .k { font-weight: 700; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
 .mm-tl .k.usb { color: var(--warn-color-medium, #946300); } .mm-tl .k.net { color: var(--primary-color-medium, #0969da); }
 .mm-tl .k.rec { color: var(--success-color-medium, #1a7f37); } .mm-tl .k.err { color: var(--error-color-medium, #cf222e); } .mm-tl .k.dim { color: var(--text-color-medium, #59636e); }
-@container (max-width: 520px) { .mm-tl { grid-template-columns: max-content 1fr; } .mm-tl li .t { grid-row: span 2; } .mm-tl li .k { grid-column: 2; } .mm-tl li .d { grid-column: 2; } }
+@container (max-width: 520px) { .mm-tl { grid-template-columns: max-content minmax(0, 1fr); } .mm-tl li .t { grid-row: span 2; } .mm-tl li .k { grid-column: 2; } .mm-tl li .d { grid-column: 2; } }
 
 /* Status overview include */
 .mm-inc { display: grid; gap: 0; }
@@ -755,6 +760,17 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-rs-edit { margin-top: 8px; }
 .mm-rs-form { display: grid; gap: 10px; margin-top: 8px; }
 .mm-rs-bands.mm-off { opacity: .5; pointer-events: none; }
+.mm-rs-bands { display: grid; gap: 6px; }
+.mm-rs-row { display: grid; gap: 4px; }
+.mm-rs-tech { font-weight: 600; }
+/* the bands as toggles in columns of one width: B1…B71 and n1…n79 line up, a lit one is on (the owner, 2026-12-21) */
+.mm-rs-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.8em, 1fr)); gap: 6px; }
+.mm-rs-band { position: relative; display: flex; justify-content: center; padding: 4px 2px; border-radius: 6px; cursor: pointer;
+	border: 1px solid var(--border-color-high, #d0d7de); user-select: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mm-rs-band.is-on { background: var(--primary-color-medium, #0969da); border-color: var(--primary-color-medium, #0969da); color: #fff; }
+.mm-rs-band input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.mm-rs-band:focus-within { outline: 2px solid var(--primary-color-medium, #0969da); outline-offset: 1px; }
+.mm-rs-bands.mm-off .mm-rs-band { cursor: default; }
 .mm-rs-change { margin-top: 8px; display: grid; gap: 8px; }
 /* the SIM's monthly quota (spec 20.9): near the limit, then spent */
 .mm-q-warn { color: var(--warn-color-medium, #946300); font-weight: 600; }
@@ -1240,3 +1256,45 @@ details:not([open]) > .mm-pop { display: none; }
 .mm-root .mm-app-qr { display: inline-block; padding: 8px; background: #fff; border-radius: 6px; line-height: 0; }
 .mm-root .mm-app-qr .mm-qr { display: block; max-width: 100%; height: auto; }
 .mm-root .mm-app-pw { font-size: 1.1em; letter-spacing: .05em; user-select: all; }
+
+.mm-chanhist { margin-top: .75em; }
+.mm-chanhist > summary { cursor: pointer; font-weight: 600; }
+.mm-chanhist-body { margin-top: .5em; }
+.mm-chanhist-bar { margin-bottom: .5em; gap: .35em; }
+.mm-chanhist-sum { display: flex; flex-wrap: wrap; gap: 6px; margin: .5em 0; padding: 0; list-style: none; }
+.mm-chanhist-sum li { margin: 0; padding: 3px 10px; border: 1px solid var(--border-color-low, #d8dee4); border-radius: 8px; font-size: 13px; }
+/* a channel's access changes unfold under its row (the owner, 2026-12-21) */
+.mm-whitelist .mm-wl-chan > summary { cursor: pointer; list-style: none; }
+.mm-whitelist .mm-wl-chan > summary::-webkit-details-marker { display: none; }
+.mm-whitelist .mm-wl-chan[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.mm-whitelist .mm-wl-chan-events { border: 1px solid var(--border-color-low, #d8dee4); border-top: 0; border-radius: 0 0 8px 8px; padding: 6px 12px; }
+/* the connection history as a tree, a channel a branch (the owner, 2026-12-21) */
+.mm-chtree { border: 1px solid var(--border-color-low, #d8dee4); border-radius: 8px; overflow: hidden; }
+.mm-chtree:empty { display: none; }
+.mm-chtree-ch + .mm-chtree-ch { border-top: 1px solid var(--border-color-low, #d8dee4); }
+.mm-chtree-ch > summary { cursor: pointer; display: grid; grid-template-columns: 1em minmax(0, 1fr) 9.5em 7em 7em; gap: 2px 12px; align-items: baseline; padding: 8px 12px; list-style: none; }
+.mm-chtree-ch > summary::-webkit-details-marker { display: none; }
+.mm-chtree-ch > summary::before { content: '▸'; color: var(--text-color-medium, #59636e); }
+.mm-chtree-ch[open] > summary::before { content: '▾'; }
+.mm-chtree-ch.is-quiet > summary { cursor: default; }
+.mm-chtree-ch.is-quiet > summary::before { visibility: hidden; }
+.mm-chtree-ch > summary > strong { overflow-wrap: anywhere; }
+.mm-chanhist > summary, .mm-chanhist-sum li, .mm-chtree-ch > summary > strong, .mm-chtree-what, .mm-chtree-span { color: var(--text-color-highest, #1f2328); }
+.mm-chtree-ch > p { margin: 0; padding: 0 12px 8px calc(24px + 1em); }
+.mm-chtree-n { font-size: 13px; color: var(--text-color-medium, #59636e); }
+.mm-chtree-n.is-bad { color: var(--text-color-highest, #1f2328); font-weight: 600; }
+.mm-chtree-ev { margin: 0; padding: 0 12px 6px calc(24px + 1em); list-style: none; }
+.mm-chtree-ev li { display: grid; grid-template-columns: 11em minmax(0, 1.4fr) 9.5em minmax(0, 1.2fr); gap: 2px 12px; margin: 0; padding: 5px 0; border-top: 1px solid var(--border-color-low, #d8dee4); font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .mm-chtree-ch > summary { display: flex; flex-wrap: wrap; }
+  .mm-chtree-ch > summary::before { width: 1em; flex: none; }
+  .mm-chtree-ch > summary > strong { flex: 1 1 calc(100% - 1em - 12px); }
+  .mm-chtree-n { white-space: nowrap; }
+  .mm-chtree-ev li { grid-template-columns: minmax(0, 1fr) auto; }
+  .mm-chtree-ev li time, .mm-chtree-ev li > :last-child { grid-column: 1 / -1; }
+  .mm-chtree-ev li > :empty { display: none; }
+}
+/* the page and the engine of different versions (the owner, 2026-12-21): a line under the head, on every page */
+.mm-verbar { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--warn-color-medium, #9a6700); background: var(--warn-color-low, #fff8c5); color: var(--text-color-highest, #1f2328); }
+.mm-verbar[hidden] { display: none; }
+.mm-toast .mm-stale-reload { margin-left: 8px; }

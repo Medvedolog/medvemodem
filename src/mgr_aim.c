@@ -62,7 +62,7 @@ static const char aim_script[] =
 	"[ \"$7\" = setup ] && \"$m\" -m \"$i\" --signal-setup=3 >/dev/null 2>&1\n"
 	"\"$m\" -J -m \"$i\" --signal-get 2>/dev/null && printf '\\n'\n"
 	"w=$(printf '%s' \"$mj\" | tr ',[]' '\\n\\n\\n' | sed -nE 's#.*\"(cdc-wdm[0-9]+) \\((qmi|mbim)\\)\".*#\\1 \\2#p' | head -n 1)\n"
-	"q=$(command -v \"$3\" 2>/dev/null || PATH=/usr/sbin:/usr/bin:/sbin:/bin command -v \"$3\" 2>/dev/null); t=$(command -v timeout 2>/dev/null)\n"
+	"q=$(command -v \"$3\" 2>/dev/null || PATH=/usr/sbin:/usr/bin:/sbin:/bin command -v \"$3\" 2>/dev/null); t=$(command -v timeout 2>/dev/null); if [ -z \"$t\" ]; then b=$(command -v medvemodem 2>/dev/null); [ -z \"$b\" ] && [ -x /usr/sbin/medvemodem ] && b=/usr/sbin/medvemodem; [ -n \"$b\" ] && t=\"$b _timeout\"; fi\n"
 	"[ -n \"$q\" ] && [ -n \"$w\" ] || exit 0\n"
 	"o=; [ \"${w#* }\" = mbim ] && o=--device-open-mbim\n"
 	"for r in lte 5gnr; do\n"

@@ -47,6 +47,8 @@ function loadNotices(c) {
 }
 loadNotices(cursor);
 // a kind of notification switched off on the settings page: backup, services, quota, restart (on unless '0')
+// an absent switch is on, 'enabled' too: LuCI removes an option that equals its default when the page is saved, and the bot
+// that asked for '1' went silent after any «Save» (the owner's r69 bench, 2026-12-22)
 function noticeOn(kind) { return live.notices[kind] != '0'; }
 let secret = cursor.get('medvemodem-bot-secret', 'main', 'token') || '';
 let uid = '' + (user.user_id || '');

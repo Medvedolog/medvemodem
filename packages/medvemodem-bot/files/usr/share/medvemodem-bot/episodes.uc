@@ -14,6 +14,11 @@ function update(map, id, kind, oldValue, newValue, now, mode, emit) {
     let ident = id + '/' + kind;
     let entry = map[ident];
     let bad = isBad(kind, newValue);
+    // taken down on purpose: no recovery («restored» was told, 2026-12-24), and an outage not told yet is none any more
+    if (kind == 'session' && newValue == 'idle') {
+        if (entry && entry.open && !entry.notice) { entry.open = false; entry.last = now; }
+        return;
+    }
     // a session that is connecting or an internet that is being checked has not come back yet: neither state
     // closes an outage, or «down → checking → down» reads as a recovery and a blip
     let good = !bad && newValue != 'unknown' && newValue != '' && newValue != null &&
@@ -88,7 +93,9 @@ function seed(map, id, kind, current, now) {
 // a backup channel under a whitelist (the owner, 2026-11-27: the SMS came for the FM350 in backup, the bot said nothing): told
 // after holdS of it as the SMS alerts are, its end after clearS of the whole internet with how long it lasted. paths: the
 // engine's uplink paths ({device, name, role}); book: {device: {since, told, ok, name}}; returns [{on, device, name, secs}].
-// A channel that became the main one is the reach episodes' (their own notice): its entry goes without a word
+// A channel that became the main one under it is the reach episodes' (their own notice): its entry goes without a word; one
+// that became the main with the whole internet back is told as a backup is (the owner, 2026-12-22). An entry told stays
+// through the change of roles (audit of r70); reach: the router's own notice named this channel and will name its end
 const WL_HOLD = {backup_not_ready:true, checking:true, down:true};
 function whitelists(book, paths, now, holdS, clearS) {
     let out = [], seen = {};
@@ -100,8 +107,11 @@ function whitelists(book, paths, now, holdS, clearS) {
             if (!e) e = book[p.device] = {since:now, told:false, ok:null};
             e.name = p.name;
             e.ok = null;
+            e.reach = false;	/* a backup now: its end is told here */
             if (!e.told && now - e.since >= holdS) { e.told = true; push(out, {on:true, device:p.device, name:p.name, secs:now - e.since}); }
-        } else if (e && p.role == 'backup_ready' && e.told) {
+        } else if (e && e.told && p.role == 'limited') {
+            e.ok = null;	/* the main one now, the whitelist goes on */
+        } else if (e && e.told && !(e.reach && p.role == 'carrying') && (p.role == 'backup_ready' || p.role == 'carrying')) {
             if (e.ok == null) e.ok = now;
             if (now - e.ok >= clearS) { push(out, {on:false, device:p.device, name:e.name, secs:e.ok - e.since}); delete book[p.device]; }
         } else if (e && !WL_HOLD[p.role])

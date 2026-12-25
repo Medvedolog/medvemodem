@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
@@ -882,4 +883,286 @@ void web_mgr_stop(void)
 	web_models_loaded = false;
 	json_object_put(web_pw_seen);
 	web_pw_seen = NULL;
+}
+
+/*
+ * ---- web forward: the web pages of modems in router mode through the router's own address ----
+ * (the owner, 2026-10-20: a PC with a proxy client in TUN mode sent 192.168.8.1 into its tunnel; the router's LAN
+ * address it reaches). Each such modem with a session gets a port of its own, the same across restarts (from its id),
+ * and web-forward builds one nftables table of DNATs from the LAN. core.web_forward '0' turns it off.
+ * Open on asking only, for a while (audit 2026-10-21): LuCI's link asks web_open, the forward lives
+ * core.web_forward_minutes (15; '0' keeps it always open) after.
+ */
+#define WEBFWD_BASE 8081
+#define WEBFWD_SPAN 19
+static json_object *webfwd_open;	/* device_id -> monotonic ms it closes at */
+static char webfwd_applied[1024] = "?";	/* "id port host dev\n" per modem, as the helper last ran; "?" clears leftovers */
+static char webfwd_planned[1024];	/* the same for every modem that may have one: its port whether open or not */
+static struct uloop_process webfwd_proc;
+static bool webfwd_running;
+
+static bool webfwd_enabled(void)
+{
+	json_object *c = core_uci();
+
+	return !(c && jstr(c, "web_forward") && !strcmp(jstr(c, "web_forward"), "0"));
+}
+
+/* a modem that is itself a router with a web page: HiLink, UFI; not a phone (it has no page) */
+void webfwd_note(json_object *rec, json_object *st, json_object *sess)
+{
+	json_object *prof = json_object_object_get(rec, "profile");
+	const char *prefer = jstr(prof, "prefer_owner"), *pid = jstr(prof, "id") ? jstr(prof, "id") : "";
+	const char *gw = jstr(json_object_object_get(sess, "netifd"), "gateway4");
+
+	char first[24];
+	json_object *a4 = json_object_object_get(json_object_object_get(sess, "netifd"), "ipv4_addresses");
+
+	/* a UFI whose SIM has no data gives a lease without a gateway: its web is the first address of the subnet
+	 * (the owner's UZ801, 2026-10-30: «и веб ярлычок тоже») */
+	if ((!gw || !*gw) && json_object_is_type(a4, json_type_array) && json_object_array_length(a4))
+		gw = mm_subnet_first_host(json_object_get_string(json_object_array_get_idx(a4, 0)), first, sizeof(first));
+	if (prefer && !strcmp(prefer, "hilink") && strncmp(pid, "phone-", 6) && gw && *gw && strspn(gw, "0123456789.") == strlen(gw))
+		json_object_object_add(st, "web_host", json_object_new_string(gw));
+	else
+		json_object_object_del(st, "web_host");
+}
+
+static long long webfwd_ttl_ms(void)
+{
+	json_object *c = core_uci();
+	const char *m = jstr(c, "web_forward_minutes");
+	long long v = m && *m && strspn(m, "0123456789") == strlen(m) ? atoll(m) : 15;
+
+	return v > 1440 ? 1440 * 60000LL : v * 60000LL;
+}
+
+/* how long this modem's forward stays open, in ms; -1 always, 0 closed */
+static long long webfwd_left(const char *id)
+{
+	long long ttl = webfwd_ttl_ms(), until;
+
+	if (!ttl)
+		return -1;
+	until = json_object_get_int64(json_object_object_get(webfwd_open, id));
+	return until > now_mono_ms() ? until - now_mono_ms() : 0;
+}
+
+static int webfwd_cmp(const void *a, const void *b)
+{
+	return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static char webfwd_pending[1024];	/* what the running helper applies: «applied» only once it says so */
+static long long webfwd_retry_at;	/* a failed apply is tried again from here (30 s) */
+
+static void webfwd_exited(struct uloop_process *p, int ret)
+{
+	(void)p;
+	webfwd_running = false;
+	/* applied when nft took it (second audit 2026-10-21: a failure was taken for done and never tried again) */
+	if (!ret) {
+		snprintf(webfwd_applied, sizeof(webfwd_applied), "%s", webfwd_pending);
+		return;
+	}
+	ULOG_WARN("web-forward: the modem web pages could not be forwarded (status %d); tried again in 30 s\n", ret);
+	webfwd_retry_at = now_mono_ms() + (uplink_override_ms ? 5 * uplink_override_ms : 30000);
+}
+
+/* the port a modem's page has through the router (open or not), 0 for none */
+static int webfwd_port(const char *id)
+{
+	char key[200];
+	const char *at;
+
+	snprintf(key, sizeof(key), "%s ", id);
+	for (at = webfwd_planned; (at = strstr(at, key)); at++)
+		if (at == webfwd_planned || at[-1] == '\n')
+			return atoi(at + strlen(key));
+	return 0;
+}
+
+/* another modem's page planned at the same address (two HiLinks both at 192.168.8.1): the router reaches only one of
+ * them there, whichever its route to that address goes through, so both ports open the same page (second audit
+ * 2026-10-21, R03) */
+static bool webfwd_shared(const char *id)
+{
+	char host[64] = "", other[64];
+	const char *line;
+
+	for (line = webfwd_planned; *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : line + strlen(line)) {
+		size_t n = strlen(id);
+
+		if (!strncmp(line, id, n) && line[n] == ' ' && sscanf(line + n, " %*d %63s", host) == 1)
+			break;
+	}
+	if (!*host)
+		return false;
+	for (line = webfwd_planned; *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : line + strlen(line)) {
+		size_t n = strlen(id);
+
+		if (!strncmp(line, id, n) && line[n] == ' ')
+			continue;
+		if (sscanf(line, "%*s %*d %63s", other) == 1 && !strcmp(other, host))
+			return true;
+	}
+	return false;
+}
+
+void webfwd_turn(void)
+{
+	const char *ids[16], *argv[4];
+	char want[sizeof(webfwd_applied)] = "", plan[sizeof(webfwd_planned)] = "", path[PATH_MAX], spec[PATH_MAX];
+	bool taken[WEBFWD_SPAN] = { false };
+	size_t used = 0, planned = 0;
+	int n = 0, i;
+	FILE *f;
+	pid_t pid;
+
+	if (webfwd_running)
+		return;
+	if (uplinks && webfwd_enabled()) {
+		json_object_object_foreach(uplinks, id, st) {
+			if (strncmp(id, "dev:", 4) && jstr(st, "web_host") && jstr(st, "dev") && n < 16)
+				ids[n++] = id;
+		}
+	}
+	/* the ports from the ids, sorted, so the same modems get the same ports whatever the order they came in */
+	qsort(ids, (size_t)n, sizeof(ids[0]), webfwd_cmp);
+	for (i = 0; i < n; i++) {
+		json_object *st = json_object_object_get(uplinks, ids[i]);
+		unsigned int h = 2166136261u;
+		const char *c;
+		int k;
+
+		for (c = ids[i]; *c; c++)
+			h = (h ^ (unsigned char)*c) * 16777619u;
+		for (k = 0; k < WEBFWD_SPAN && taken[(h + (unsigned)k) % WEBFWD_SPAN]; k++)
+			;
+		if (k == WEBFWD_SPAN)
+			break;
+		taken[(h + (unsigned)k) % WEBFWD_SPAN] = true;
+		if (planned + strlen(ids[i]) + 64 < sizeof(plan))
+			planned += (size_t)snprintf(plan + planned, sizeof(plan) - planned, "%s %d %s %s\n", ids[i],
+						    WEBFWD_BASE + (int)((h + (unsigned)k) % WEBFWD_SPAN), jstr(st, "web_host"), jstr(st, "dev"));
+		if (!webfwd_left(ids[i]))
+			continue;	/* not asked for, or its time is over */
+		if (used + strlen(ids[i]) + 64 < sizeof(want))
+			used += (size_t)snprintf(want + used, sizeof(want) - used, "%s %d %s %s\n", ids[i],
+						 WEBFWD_BASE + (int)((h + (unsigned)k) % WEBFWD_SPAN), jstr(st, "web_host"), jstr(st, "dev"));
+	}
+	snprintf(webfwd_planned, sizeof(webfwd_planned), "%s", plan);
+	if (!strcmp(want, webfwd_applied) || now_mono_ms() < webfwd_retry_at)
+		return;
+	snprintf(spec, sizeof(spec), "%s/web-forward.spec", run_dir);
+	mkdir(run_dir, 0755);
+	if (!(f = fopen(spec, "w")))
+		return;
+	/* the helper takes "port host dev": the id stays here */
+	for (const char *line = want; *line; ) {
+		const char *end = strchr(line, '\n'), *sp = strchr(line, ' ');
+
+		if (!end || !sp || sp > end)
+			break;
+		fprintf(f, "%.*s\n", (int)(end - sp - 1), sp + 1);
+		line = end + 1;
+	}
+	fclose(f);
+	helper_path("web-forward", path, sizeof(path));
+	argv[0] = path;
+	argv[1] = "apply";
+	argv[2] = spec;
+	argv[3] = NULL;
+	if ((pid = failover_exec(argv)) > 0) {
+		webfwd_running = true;
+		webfwd_proc.pid = pid;
+		webfwd_proc.cb = webfwd_exited;
+		uloop_process_add(&webfwd_proc);
+		snprintf(webfwd_pending, sizeof(webfwd_pending), "%s", want);
+	}
+}
+
+void webfwd_view(const char *id, json_object *c)
+{
+	if (webfwd_port(id) > 0) {
+		long long left = webfwd_left(id);
+
+		json_object_object_add(c, "web_port", json_object_new_int(webfwd_port(id)));
+		/* -1: always open; else the seconds it stays open, 0 for closed (LuCI's link opens it) */
+		json_object_object_add(c, "web_open_s", json_object_new_int64(left < 0 ? -1 : left / 1000));
+		if (webfwd_shared(id))
+			json_object_object_add(c, "web_shared_host", json_object_new_boolean(true));
+	}
+}
+
+void webfwd_retain(json_object *devices)
+{
+	json_object *gone;
+
+	if (!webfwd_open)
+		return;
+	gone = json_object_new_array();
+	json_object_object_foreach(webfwd_open, id, v) {
+		(void)v;
+		if (!devices || !json_object_object_get(devices, id))
+			json_object_array_add(gone, json_object_new_string(id));
+	}
+	for (size_t i = 0; i < json_object_array_length(gone); i++)
+		json_object_object_del(webfwd_open, json_object_get_string(json_object_array_get_idx(gone, i)));
+	json_object_put(gone);
+}
+
+void webfwd_stop(void)
+{
+	json_object_put(webfwd_open);
+	webfwd_open = NULL;
+	/* the forwards to the modems' pages leave with the engine: a stopped service forwards nothing */
+	if ((*webfwd_applied && strcmp(webfwd_applied, "?")) || *webfwd_pending) {
+		char path[PATH_MAX];
+		const char *argv[] = { path, "clear", NULL };
+		pid_t pid;
+
+		helper_path("web-forward", path, sizeof(path));
+		if ((pid = failover_exec(argv)) > 0)
+			while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)	/* a signal must not leave a zombie (audit STAB-03) */
+				;
+	}
+}
+
+enum { WO_ID, __WO_MAX };
+const struct blobmsg_policy web_open_policy[] = {
+	[WO_ID] = { .name = "id", .type = BLOBMSG_TYPE_STRING },
+};
+
+/* LuCI's «Открыть веб-интерфейс»: the modem's forward opens (again) for core.web_forward_minutes; the reply has the port */
+int m_web_open(struct ubus_context *ctx, struct ubus_object *obj,
+	       struct ubus_request_data *req, const char *method, struct blob_attr *msg)
+{
+	struct blob_attr *tb[__WO_MAX];
+	json_object *rec, *o;
+	const char *id;
+	long long ttl = webfwd_ttl_ms();
+	int rc;
+
+	(void)obj; (void)method;
+	blobmsg_parse(web_open_policy, __WO_MAX, tb, blob_data(msg), blob_len(msg));
+	if (!tb[WO_ID])
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	rec = mm_registry_find(&registry, blobmsg_get_string(tb[WO_ID]));
+	if (!rec)
+		return UBUS_STATUS_NOT_FOUND;
+	id = jstr(rec, "device_id");
+	if (!webfwd_enabled() || webfwd_port(id) <= 0)
+		return UBUS_STATUS_NOT_SUPPORTED;
+	if (!webfwd_open)
+		webfwd_open = json_object_new_object();
+	if (ttl)
+		json_object_object_add(webfwd_open, id, json_object_new_int64(now_mono_ms() + ttl));
+	webfwd_turn();
+	o = json_object_new_object();
+	json_object_object_add(o, "port", json_object_new_int(webfwd_port(id)));
+	json_object_object_add(o, "open_s", json_object_new_int64(ttl ? ttl / 1000 : -1));
+	rc = reply_json(ctx, req, NULL, o);
+	json_object_put(o);
+	return rc;
 }

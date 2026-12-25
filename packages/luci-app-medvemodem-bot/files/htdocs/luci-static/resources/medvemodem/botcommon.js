@@ -3,10 +3,13 @@
 'require rpc';
 'require uci';
 'require ui';
+'require medvemodem.common as mm';
 
 /*
  * What the bot's three pages share (r85, the owner 2026-10-23): «Обзор» (view/medvemodem/bot.js), «Мастер настройки» (bot-setup.js), «Настройки» (bot-settings.js).
  */
+var VERSION = '0.16.0-alpha1-r70';	/* = the engine's version (tests/test_bench_notes.py) */
+var rpcEngine = rpc.declare({ object: 'medvemodem', method: 'status', reject: false });
 var rpcStatus = rpc.declare({ object: 'medvemodem.bot', method: 'status', reject: false });
 var rpcQueue = rpc.declare({ object: 'medvemodem.bot', method: 'queue_status', reject: false });
 var rpcTransport = rpc.declare({ object: 'medvemodem.bot', method: 'transport_status', reject: false });
@@ -152,7 +155,8 @@ function indicator() {
 	var dot = el('span', { 'class': 'mm-bot-lamp', 'data-state': 'off', 'aria-hidden': 'true',
 		style: 'display:inline-block;width:.75rem;height:.75rem;border-radius:50%;margin-right:.45rem;vertical-align:middle;flex:none;background:' + LAMP.off });
 	var words = el('span');
-	var node = el('span', { style: 'display:inline-flex;align-items:center;flex-wrap:wrap' }, [dot, words]);
+	/* inline: a long text wraps beside its lamp, never below it, and is not cut to «…» whole (r69 2026-12-22) */
+	var node = el('span', {}, [dot, words]);
 	node.set = function(state, text) {
 		dot.setAttribute('data-state', state);
 		dot.style.background = LAMP[state] || LAMP.off;
@@ -203,11 +207,19 @@ function setupDone(st, routeOk) {
 	done.left = ['token', 'route', 'run', 'admin'].filter(function(k) { return !done[k]; }).length;
 	return done;
 }
+/* the bar of common.js on the bot's pages: these files older or newer than the service; no answer of it, no bar */
+function versionBar() {
+	var bar = mm.versionBar ? mm.versionBar(VERSION, 'btn cbi-button') : null;
+	if (bar)
+		rpcEngine().then(function(r) { if (r && r.version) bar.mmEngine(r.version); }).catch(function() {});
+	return bar || '';
+}
 /* the pages' styles, once */
 function css() {
 	if (document.getElementById('mmb-css')) return;
 	document.head.appendChild(el('style', { id: 'mmb-css' }, [
-		'.mmb-check-detail{min-width:110px}.mmb-check-detail summary{cursor:pointer;white-space:nowrap}.mmb-check-detail summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}.mmb-check-full{max-width:290px;padding:.4em 0;font-weight:400;overflow-wrap:anywhere}.mmb-check-detail .mmb-probe{margin:.2em 0 .4em}.mmb-role-empty{opacity:.5}.mmb-route-details{max-width:960px;border:1px solid rgba(127,127,127,.24);border-radius:7px;padding:.65em .9em}.mmb-route-summary{cursor:pointer;font-weight:600;line-height:1.6}.mmb-route-summary:focus-visible{outline:2px solid currentColor;outline-offset:3px}.mmb-route-scroll{max-width:100%;overflow-x:auto}.mmb-route-details[open] .mmb-route-summary{margin-bottom:.8em}.mmb-row{display:flex;justify-content:space-between;gap:1em;padding:.45em 0;border-bottom:1px solid rgba(127,127,127,.15)}.mmb-row-label{color:#888;flex:0 1 auto;min-width:0}.mmb-row-val{font-weight:500;text-align:right;min-width:0;overflow-wrap:anywhere}@media (max-width:600px){.mmb-row{flex-direction:column;gap:.2em}.mmb-row-val{text-align:left}}.mmb-card{max-width:760px;border:1px solid rgba(127,127,127,.25);border-radius:8px;padding:1em 1.2em;margin:.6em 0}.mmb-steps{display:flex;flex-wrap:wrap;gap:.4em;margin:.4em 0 .8em;padding:0;list-style:none}.mmb-steps button{border:1px solid rgba(127,127,127,.35);border-radius:999px;padding:.25em .8em;background:none;color:inherit;cursor:pointer;font:inherit}.mmb-steps button[aria-current="step"]{border-color:#2e9d4f;font-weight:700}.mmb-steps button.is-done{opacity:.7}.mmb-nav{display:flex;flex-wrap:wrap;gap:.5em;margin-top:1em}.mmb-line{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.5rem 0}.mmb-danger{border:1px solid #cc2b2b;border-radius:6px;padding:.8em;margin-top:.6em;max-width:640px}.mmb-routes{width:100%;max-width:960px;table-layout:fixed}.mmb-routes th:nth-child(1){width:36%}.mmb-routes th:nth-child(2){width:14%}.mmb-routes th:nth-child(3),.mmb-routes th:nth-child(4){width:25%}.mmb-check-detail summary{overflow:hidden;text-overflow:ellipsis}.mmb-routes td{overflow-wrap:anywhere;vertical-align:middle}.mmb-routes tr.is-current td{font-weight:600}@media (max-width:700px){.mmb-routes thead{display:none}.mmb-routes,.mmb-routes tbody,.mmb-routes tr,.mmb-routes td{display:block;width:auto}.mmb-routes tr{border:1px solid rgba(127,127,127,.25);border-radius:6px;margin:.4em 0;padding:.3em .5em}.mmb-routes td{padding:.15em 0;border:0}.mmb-routes td[data-title]::before{content:attr(data-title) ": ";color:#888;font-weight:400}}'
+		'.mm-bot-panel .mm-verbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;max-width:960px;margin:.6em 0;padding:8px 12px;border-radius:8px;border:1px solid var(--warn-color-medium,#9a6700);background:var(--warn-color-low,#fff8c5);color:var(--text-color-highest,#1f2328)}.mm-bot-panel .mm-verbar[hidden]{display:none}.mm-bot-panel .mm-verbar .mm-row{display:flex;flex-wrap:wrap;gap:6px}' +
+		'.mmb-check-detail{min-width:110px}.mmb-check-detail summary{cursor:pointer;overflow-wrap:anywhere}.mmb-check-detail summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}.mmb-check-full{max-width:290px;padding:.4em 0;font-weight:400;overflow-wrap:anywhere}.mmb-check-detail .mmb-probe{margin:.2em 0 .4em}.mmb-role-empty{opacity:.5}.mmb-route-details{max-width:960px;border:1px solid rgba(127,127,127,.24);border-radius:7px;padding:.65em .9em}.mmb-route-summary{cursor:pointer;font-weight:600;line-height:1.6}.mmb-route-summary:focus-visible{outline:2px solid currentColor;outline-offset:3px}.mmb-route-scroll{max-width:100%;overflow-x:auto}.mmb-route-details[open] .mmb-route-summary{margin-bottom:.8em}.mmb-row{display:flex;justify-content:space-between;gap:1em;padding:.45em 0;border-bottom:1px solid rgba(127,127,127,.15)}.mmb-row[hidden]{display:none}.mmb-row-label{color:#888;flex:0 1 auto;min-width:0}.mmb-row-val{font-weight:500;text-align:right;min-width:0;overflow-wrap:anywhere}@media (max-width:600px){.mmb-row{flex-direction:column;gap:.2em}.mmb-row-val{text-align:left}}.mmb-card{max-width:760px;border:1px solid rgba(127,127,127,.25);border-radius:8px;padding:1em 1.2em;margin:.6em 0}.mmb-steps{display:flex;flex-wrap:wrap;gap:.4em;margin:.4em 0 .8em;padding:0;list-style:none}.mmb-steps button{border:1px solid rgba(127,127,127,.35);border-radius:999px;padding:.25em .8em;background:none;color:inherit;cursor:pointer;font:inherit}.mmb-steps button[aria-current="step"]{border-color:#2e9d4f;font-weight:700}.mmb-steps button.is-done{opacity:.7}.mmb-nav{display:flex;flex-wrap:wrap;gap:.5em;margin-top:1em}.mmb-line{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.5rem 0}.mmb-danger{border:1px solid #cc2b2b;border-radius:6px;padding:.8em;margin-top:.6em;max-width:640px}.mmb-routes{width:100%;max-width:960px;table-layout:fixed}.mmb-routes th:nth-child(1){width:36%}.mmb-routes th:nth-child(2){width:14%}.mmb-routes th:nth-child(3),.mmb-routes th:nth-child(4){width:25%}.mmb-routes td{overflow-wrap:anywhere;vertical-align:middle}.mmb-routes tr.is-current td{font-weight:600}@media (max-width:700px){.mmb-routes thead{display:none}.mmb-routes,.mmb-routes tbody,.mmb-routes tr,.mmb-routes td{display:block;width:auto}.mmb-routes tr{border:1px solid rgba(127,127,127,.25);border-radius:6px;margin:.4em 0;padding:.3em .5em}.mmb-routes td{padding:.15em 0;border:0}.mmb-routes td[data-title]::before{content:attr(data-title) ": ";color:#888;font-weight:400}}'
 	]));
 }
 
@@ -232,5 +244,5 @@ return baseclass.extend({
 	telegramId: telegramId, validInterface: validInterface, validEndpoint: validEndpoint, validPriority: validPriority,
 	routeMessage: routeMessage, clashAdvice: clashAdvice, routeState: routeState, routeInfo: routeInfo, CHECK_WORDS: CHECK_WORDS, whyWords: whyWords, notify: notify,
 	row: row, indicator: indicator, uciGet: uciGet, proxies: proxies, statusCall: statusCall, readAll: readAll,
-	setupDone: setupDone, css: css, checkWords: checkWords, KIND_WORDS: KIND_WORDS
+	setupDone: setupDone, versionBar: versionBar, css: css, checkWords: checkWords, KIND_WORDS: KIND_WORDS
 });

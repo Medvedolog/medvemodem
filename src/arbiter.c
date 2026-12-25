@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "arbiter.h"
 
@@ -139,4 +140,23 @@ int mm_arbiter_silent_on(const char *lines, const char *plain)
 			same = 1;
 	}
 	return asked >= 2 && same;
+}
+
+int mm_page_of_modem(const char *host, unsigned int addr, unsigned int mask)
+{
+	static const char *const names[] = { "hi.link", "m.hi.link", "homerouter.cpe" };
+	unsigned int a, b, c, d;
+	char tail;
+	size_t i;
+
+	for (i = 0; host && i < sizeof(names) / sizeof(names[0]); i++)
+		if (!strcasecmp(host, names[i]))
+			return 1;
+	if (!host || !mask || mask == 0xffffffffu || sscanf(host, "%u.%u.%u.%u%c", &a, &b, &c, &d, &tail) != 4 ||
+	    a > 255 || b > 255 || c > 255 || d > 255)
+		return 0;
+	/* a stick's own LAN: a private network, a small one. The operator's page may lie in its CGNAT or its 10/8 */
+	if (mask < 0xfffff000u || !(addr >> 24 == 10 || addr >> 20 == 0xac1 || addr >> 16 == 0xc0a8))
+		return 0;
+	return ((a << 24 | b << 16 | c << 8 | d) & mask) == (addr & mask);
 }

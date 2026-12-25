@@ -67,6 +67,76 @@ bool simid_iccid_from_crsm(const char *raw, char *out, size_t size)
 	return true;
 }
 
+/* the bytes of a CRSM answer the card gave: their count, 0 when it refused */
+static size_t crsm_bytes(const char *raw, unsigned char *out, size_t max)
+{
+	const char *p = raw ? strstr(raw, "+CRSM:") : NULL, *q;
+	int sw1 = -1, sw2 = -1;
+	unsigned int v;
+	size_t n = 0;
+
+	if (!p || sscanf(p, "+CRSM: %d,%d", &sw1, &sw2) != 2 || sw1 != 144 || sw2 != 0 ||
+	    !(q = strchr(p, ',')) || !(q = strchr(q + 1, ',')))
+		return 0;
+	for (q++; *q == ' ' || *q == '"'; q++)
+		;
+	for (; n < max && isxdigit((unsigned char)q[0]) && isxdigit((unsigned char)q[1]) && sscanf(q, "%2x", &v) == 1; q += 2)
+		out[n++] = (unsigned char)v;
+	return n;
+}
+
+bool simid_spn_from_crsm(const char *raw, char *out, size_t size)
+{
+	unsigned char b[32];
+	size_t n = crsm_bytes(raw, b, sizeof(b)), i, o = 0;
+
+	if (n < 2)
+		return false;
+	if (b[1] == 0x80) {		/* UCS2, high byte first */
+		for (i = 2; i + 1 < n && !(b[i] == 0xff && b[i + 1] == 0xff); i += 2) {
+			unsigned int c = (unsigned int)b[i] << 8 | b[i + 1];
+
+			if (c < 0x20 || (c >= 0xd800 && c < 0xe000) || o + 4 > size)
+				return false;
+			if (c < 0x80) {
+				out[o++] = (char)c;
+			} else if (c < 0x800) {
+				out[o++] = (char)(0xc0 | c >> 6);
+				out[o++] = (char)(0x80 | (c & 0x3f));
+			} else {
+				out[o++] = (char)(0xe0 | c >> 12);
+				out[o++] = (char)(0x80 | (c >> 6 & 0x3f));
+				out[o++] = (char)(0x80 | (c & 0x3f));
+			}
+		}
+	} else {			/* the part of the GSM alphabet that is ASCII; a name with anything else is not guessed */
+		for (i = 1; i < n && b[i] != 0xff; i++) {
+			if (b[i] < 0x20 || b[i] == 0x24 || b[i] == 0x40 || (b[i] > 0x5a && b[i] < 0x61) || b[i] > 0x7a || o + 1 >= size)
+				return false;
+			out[o++] = (char)b[i];
+		}
+	}
+	while (o && out[o - 1] == ' ')
+		o--;
+	out[o] = '\0';
+	return o > 0;
+}
+
+bool simid_gid1_from_crsm(const char *raw, char *out, size_t size)
+{
+	unsigned char b[20];
+	size_t n = crsm_bytes(raw, b, sizeof(b)), i;
+	bool blank = true;
+
+	for (i = 0; i < n; i++)
+		blank = blank && b[i] == 0xff;
+	if (blank || n * 2 + 1 > size)
+		return false;
+	for (i = 0; i < n; i++)
+		snprintf(out + i * 2, 3, "%02X", b[i]);
+	return true;
+}
+
 static const char *modem_info_value(json_object *info, const char *key)
 {
 	size_t i;

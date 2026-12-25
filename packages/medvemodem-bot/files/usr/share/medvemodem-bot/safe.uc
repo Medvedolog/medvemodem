@@ -163,13 +163,13 @@ function ranged(v, lo, hi) {
 const ACTION_CODES = {drivers:true, modemmanager:true, 'modeswitch-rule':true, 'modeswitch-pending':true, 'sim-pin':true,
                       'sim-puk':true, 'fcc-unlock':true, 'foreign-interface':true};
 
+// «idle» of an interface the engine runs, netifd down on it and not by hand (autostart off): an outage, never told before 2026-12-24
+function idleDown(s, raw) { return raw.present === true && !raw.frozen && s.state == 'idle' && s.managed === true && s.netifd?.autostart === true && (s.netifd.state == 'down' || s.netifd.state == 'unavailable'); }
 function modem(raw, key) {
-    if (type(raw) != 'object' || type(raw.device_id) != 'string')
-        return null;
+    if (type(raw) != 'object' || type(raw.device_id) != 'string') return null;
     let mm = raw.modemmanager || {}, sess = raw.session || {}, up = raw.uplink || {};
     let quota = raw.quota || {}, signal = mm.signal || {}, owner = raw.owner || {};
-    let nr = signal['5g'] || {};
-    let reach = up.reach || {};
+    let nr = signal['5g'] || {}, reach = up.reach || {};
     let lab = raw.sim_label || {}, own = type(mm.own_numbers) == 'array' ? mm.own_numbers : [];
     return {
         schema_version: 1,
@@ -196,11 +196,11 @@ function modem(raw, key) {
         sim_operator_code: type(raw.sim_operator?.code) == 'string' && match(raw.sim_operator.code, /^[0-9]{5,6}$/) ?
                            raw.sim_operator.code : null,
         registration: label(mm.registration),
-        access_tech: words(mm.access_tech),
+        access_tech: words(mm.access_tech), nr_offered: mm.nr_offered === true,
         recovery: label((raw.recovery || {}).state),
         // the network device the session runs on: the main link is matched by it, not by the modem's name (two T99 of
         // one name, second audit 2026-10-21)
-        session: {state: label(sess.state), interface: label(sess.interface), device: label(sess.netifd?.l3_device)},
+        session: {state: idleDown(sess, raw) ? 'disconnected' : label(sess.state), interface: label(sess.interface), device: label(sess.netifd?.l3_device)},
         signal: {
             quality_percent: numeric(mm.signal_quality),
             lte_rsrp_dbm: dbm((signal.lte || {}).rsrp),
@@ -238,7 +238,7 @@ function uplink(raw) {
     if (type(raw) != 'object') return r;
     r.internet = label(raw.internet);
     if (type(raw.carrier) == 'object')
-        r.carrier = {name: label(raw.carrier.name), device: label(raw.carrier.device)};
+        r.carrier = {name: label(raw.carrier.name), device: label(raw.carrier.device), id: devId(raw.carrier.device_id)};
     for (let p in (type(raw.paths) == 'array' ? raw.paths : [])) {
         if (length(r.paths) >= 16) break;
         // the modem's id, to name the channel as the modem list does; a wired WAN's interface (wan, wwan)
@@ -250,7 +250,7 @@ function uplink(raw) {
                            index(err, "the modem's web says: no SIM") == 0 ? 'no_sim' :
                            index(err, "the modem's web says: the SIM") == 0 ? 'bad_sim' :
                            index(err, "the modem's web says: no mobile network") == 0 ? 'no_network' : null,
-                      metric: type(p.metric) == 'int' && p.metric >= 0 && p.metric < 1000000 ? p.metric : null,
+                      metric: type(p.metric) == 'int' && p.metric >= 0 && p.metric < 1000000 ? p.metric : null, ms: type(p.reach) == 'object' ? ranged(p.reach.latency_ms, 0, 60000) : null, today: numeric(p.today_bytes),
                       interface: type(p.interface) == 'string' && match(p.interface, /^[A-Za-z0-9_.-]{1,32}$/) ? p.interface : null});
     }
     // the links failover never makes main by itself (core.failover_manual): network device names
@@ -313,7 +313,7 @@ const MOVE_CAUSE = {absent:['the modem is not on USB', 'модем не обна
     composition:['the modem was not fully recognised', 'модем распознан не полностью'], 'service-mode':['the modem is in service mode', 'модем в служебном режиме'],
     'no-link':['no cable link', 'нет линка по кабелю'], whitelist:['only the operator\'s whitelist works', 'доступны только сайты из белого списка оператора'],
     restricted:['the operator restricted access', 'оператор ограничил доступ'], 'no-answer':['the check addresses did not answer', 'проверочные адреса не отвечают'],
-    'dns-failed':['DNS does not answer', 'DNS не отвечает']};
+    'modem-offline':['the modem itself is not connected to the internet', 'сам модем не подключён к интернету'], 'dns-failed':['DNS does not answer', 'DNS не отвечает']};
 const EVENT_TITLES = {'quota-warn':['Data cap warning reached', 'Достигнут порог лимита трафика'],
     'quota-exceeded':['Data cap reached', 'Лимит трафика исчерпан'],
     'session-down':['Connection dropped', 'Подключение прервано'], 'session-up':['Connection established', 'Подключение установлено'],
@@ -390,8 +390,8 @@ function reading(safe, m) {
     if (!safe.operator && type(m.operator) == 'string' && m.operator != code) safe.operator = label(m.operator);
     // a reading with an operator is a modem in the network (as LuCI lights its bars)
     if (!safe.registration && (safe.operator || safe.operator_code)) safe.registration = 'home';
-    if (!length(safe.access_tech) && type(m.access_technology) == 'string')
-        safe.access_tech = words(AT_TECH[m.access_technology] || [m.access_technology]);
+    if (!length(safe.access_tech) && type(m.access_technology) == 'string') {
+        safe.access_tech = words(AT_TECH[m.access_technology] || [m.access_technology]); safe.nr_offered = m.nr_offered === true; }
     return safe;
 }
 

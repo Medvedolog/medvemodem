@@ -80,6 +80,10 @@ These values are not T99W175 masks.
 ### ULCA
 The field corpus establishes `AT^ULCA?` and `AT^ULCA` (enable). It does not establish a reliable disable form, so Zoo does not invent one.
 
+A live DW5821e (MBIM, firmware T77W968.F1.0.0.5.2.GC.013, 2026-12-24) answers the read with one bare line, `ULCA is enabled`, then
+`OK`. The answer of a modem with it off has not been seen. Enabled does not mean in use: the same modem uploaded 4.3 Mbit/s that
+day and up to 17.5 Mbit/s the day before; the cell decides.
+
 ### Telemetry
 The current another modem manager profile parses `AT^CA_INFO?;^DEBUG?` for serving and secondary carriers, PCI, EARFCN, RSRP/RSRQ/RSSI/SINR, RI, CQI, Tx power and antenna-chain data, with WCDMA fallbacks.
 

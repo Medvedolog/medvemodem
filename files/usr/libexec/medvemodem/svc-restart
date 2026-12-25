@@ -16,8 +16,14 @@ for s in "$@"; do
 		echo "svc-restart: $s is not installed" >&2
 		continue
 	fi
-	if command -v timeout >/dev/null 2>&1; then
-		timeout 60 "$INITD/$s" restart >/dev/null 2>&1
+	to=$(command -v timeout 2>/dev/null)
+	if [ -z "$to" ]; then
+		to=$(command -v medvemodem 2>/dev/null)
+		[ -z "$to" ] && [ -x /usr/sbin/medvemodem ] && to=/usr/sbin/medvemodem
+		[ -n "$to" ] && to="$to _timeout"
+	fi
+	if [ -n "$to" ]; then
+		$to 60 "$INITD/$s" restart >/dev/null 2>&1
 	else
 		"$INITD/$s" restart >/dev/null 2>&1
 	fi

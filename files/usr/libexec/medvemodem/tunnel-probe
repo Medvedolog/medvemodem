@@ -152,7 +152,13 @@ done
 
 # 3. sing-box's own fetch through each tunnel outbound
 TO=
-command -v timeout >/dev/null 2>&1 && TO="timeout 15"
+if command -v timeout >/dev/null 2>&1; then
+	TO="timeout 15"
+elif command -v medvemodem >/dev/null 2>&1; then
+	TO="medvemodem _timeout 15"
+elif [ -x /usr/sbin/medvemodem ]; then
+	TO="/usr/sbin/medvemodem _timeout 15"
+fi
 if command -v "$SINGBOX" >/dev/null 2>&1; then
 	for f in $singbox_configs; do
 		tags=$(jsonfilter -i "$f" -e '@.outbounds[*].tag' 2>/dev/null)

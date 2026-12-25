@@ -68,7 +68,7 @@ function netView(note) {
     // the engine's last look at other modem helpers (its neighbours helper, every 10 min)
     try { nb = state.bus ? state.bus.call('medvemodem', 'neighbours', {}) : null; } catch (e) { nb = null; }
     return ui.netPage({links:netLinks(addr), cache:state.net, note, now:time(), busy:!!state.netJob, neighbours:nb,
-                       wlmode:state.uplinks?.wlmode, tunnel:state.uplinks?.tunnel, control:CONTROL});
+                       wlmode:state.uplinks?.wlmode, tunnel:state.uplinks?.tunnel, dns:state.dnsWarn, control:CONTROL});
 }
 // «🚧 Белые списки»: the engine's channels and whitelist mode, the blocking test's last answer
 function wlView(note) {

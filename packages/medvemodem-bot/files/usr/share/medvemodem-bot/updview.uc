@@ -35,4 +35,27 @@ function statusLine(st) {
                                ui.C(st.latest), ui.C(installed(st)));
 }
 
-export { VER, installed, view, statusLine };
+// after «⬆️ Обновить» (the tester, 2026-12-17: «хорошо бы сделать уведомление в ТГ-боте об успешном обновлении»; his run
+// was stopped half-way, the engine r60 and LuCI r50): what the bot says once it is back, null while there is nothing to
+// say yet. target: the version asked; waited: seconds since the button
+function norm(v) { return type(v) == 'string' ? replace(v, /_/g, '-') : ''; }
+function outcome(st, target, waited) {
+    if (type(st) != 'object' || st.state == 'running') return null;
+    let i = st.installed || {}, want = norm(target);
+    let parts = [i.engine, i.luci, ...(i.bot ? [i.bot, i.luci_bot] : [])];
+    let whole = length(parts) && length(filter(parts, (v) => norm(v) != want)) == 0;
+    if (st.state == 'done' && whole)
+        return '✅ ' + sprintf(T('MedveModem is updated to %s: the service, its LuCI pages%s.',
+                                 'MedveModem обновлён до %s: служба, веб-интерфейс%s.'), ui.C(target),
+                               i.bot ? T(' and the bot', ' и бот') : '');
+    if (st.state == 'failed')
+        return '⚠️ ' + sprintf(T('The update to %s did not go through: %s. Installed: %s.',
+                                 'Обновление до %s не прошло: %s. Установлена версия %s.'), ui.C(target),
+                               ui.esc(st.result || '—'), ui.C(installed(st)));
+    if (st.state != 'done' && waited < 600) return null;
+    return '⚠️ ' + sprintf(T('The update to %s stopped half-way: the service %s, its LuCI pages %s. Run the update again.',
+                             'Обновление до %s прервалось: служба %s, веб-интерфейс %s. Запустите обновление ещё раз.'),
+                           ui.C(target), ui.C(i.engine || '—'), ui.C(i.luci || '—'));
+}
+
+export { VER, installed, view, statusLine, outcome };

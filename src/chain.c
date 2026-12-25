@@ -2,6 +2,7 @@
 #include "chain.h"
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 static json_object *get(json_object *o, const char *key)
@@ -79,7 +80,8 @@ json_object *mm_chain(json_object *rec)
 	if (is(fail, "sim-missing"))
 		return verdict("network", "sim-missing", NULL, states, false);
 	if (is(str(mm, "state"), "locked") || (str(mm, "unlock_required") && strcmp(str(mm, "unlock_required"), "none") &&
-					       strcmp(str(mm, "unlock_required"), "sim-pin2")))
+					       strcmp(str(mm, "unlock_required"), "sim-pin2") &&
+					       strcmp(str(mm, "unlock_required"), "sim-puk2")))
 		return verdict("network", "sim-locked", str(mm, "unlock_required"), states, false);
 	if (is(reg, "denied"))
 		return verdict("network", "registration-denied", NULL, states, false);
@@ -88,6 +90,17 @@ json_object *mm_chain(json_object *rec)
 	states[1] = connected || is(reg, "home") || is(reg, "roaming") ? "ok" : NULL;
 
 	/* 3. the session */
+	{
+		json_object *qf = get(mm, "qmi_format");
+		if (!qf)
+			qf = get(sess, "frame_format");
+		if (qf && json_object_get_boolean(get(qf, "mismatch"))) {
+			char qd[96];
+			const char *dr = str(qf, "driver"), *md = str(qf, "modem");
+			snprintf(qd, sizeof(qd), "driver %s, modem %s", dr ? dr : "?", md ? md : "?");
+			return verdict("session", "qmi-frame-format-mismatch", qd, states, false);
+		}
+	}
 	if (!connected)
 		return verdict("session", is(state, "failed") ? "session-failed" : "no-session",
 			       str(sess, "reason") ? str(sess, "reason") : first(get(get(sess, "netifd"), "errors")), states, false);
@@ -98,6 +111,9 @@ json_object *mm_chain(json_object *rec)
 		bool limited = json_object_get_boolean(get(reach, "limited"));
 
 		/* plain HTTP goes to the operator's own page (r156: a Tele2 SIM with no money, internet-block.t2.ru) */
+		/* a router-mode stick without its own data connection answers with its web page */
+		if (str(reach, "modem_page"))
+			return verdict("internet", "modem-offline", str(reach, "modem_page"), states, false);
 		if (str(reach, "redirect"))
 			return verdict("internet", "restricted", str(reach, "redirect"), states, false);
 		return verdict("internet", limited ? "whitelist" : "no-answer", str(reach, "target"), states, false);

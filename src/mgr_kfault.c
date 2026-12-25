@@ -117,6 +117,8 @@ static void kf_say(const char *kind, json_object *k)
 		json_object_object_add(e, "who", json_object_new_string(who));
 	json_object_object_add(e, "at", json_object_get(json_object_object_get(k, "first")));
 	broadcast("medvemodem.kernel", e);
+	if (!strcmp(kind, "oom"))
+		health_oom(who);
 	json_object_put(e);
 }
 
@@ -189,6 +191,8 @@ void kfault_start(void)
 	FILE *f = fopen(bf ? bf : "/proc/sys/kernel/random/boot_id", "r");
 	json_object *run, *flash;
 
+	health_start();	/* the router's temperature, memory and processor (mgr_health.c) */
+
 	*kf_boot = 0;
 	if (f) {
 		if (fgets(kf_boot, sizeof(kf_boot), f))
@@ -224,6 +228,7 @@ void kfault_start(void)
 
 void kfault_stop(void)
 {
+	health_stop();
 	uloop_timeout_cancel(&kf_timer);
 	json_object_put(kf_now);
 	json_object_put(kf_prev);
@@ -254,6 +259,7 @@ json_object *kfault_status(void)
 	json_object *o = json_object_new_object();
 
 	json_object_object_add(o, "kinds", kf_kinds(kf_now));
+	json_object_object_add(o, "health", health_status());	/* mgr_health.c: what it last read */
 	if (kf_prev) {
 		json_object *p = json_object_new_object();
 

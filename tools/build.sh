@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the MedveModem packages in the official OpenWrt SDK container.
 #
-#   tools/build.sh <arch> <release> [qmodem-source]   e.g. tools/build.sh aarch64_cortex-a53 25.12.6
+#   tools/build.sh <arch> <release> [qmodem-source]   e.g. tools/build.sh aarch64_cortex-a53 25.12.7
 #
 # Run from the repository root; needs Docker. The packages land in dist/<arch>-<release>/:
 # medvemodem, luci-app-medvemodem, medvemodem-bot, luci-app-medvemodem-bot and medvemodem-lpac

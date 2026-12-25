@@ -58,6 +58,7 @@
 - [MikroTik R11e-LTE](modems/mikrotik-r11e.md)
 - [Telit LM960 / LN960 / FN990](modems/telit-lm-fn.md)
 - [iPhone USB tethering](modems/iphone-tether.md)
+- [TD Tech MT5700M-CN — NCM, Huawei-style AT, no profile yet](modems/tdtech-mt5700.md)
 
 ## Как устроено
 

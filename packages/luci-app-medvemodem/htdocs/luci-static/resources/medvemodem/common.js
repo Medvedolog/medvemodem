@@ -9,7 +9,7 @@
 
 /* the stylesheet carries the package version: LuCI versions its own scripts, not an app's
  * <link>, and a browser keeps an old dashboard.css after an upgrade (seen on the bench, 0.7.2) */
-var VERSION = '0.16.0-alpha1-r60';	/* = the engine's version */
+var VERSION = '0.16.0-alpha1-r70';	/* = the engine's version */
 
 /* a value as a list: the module has its own (a view's list is not in its scope; r26 broke the icon on this) */
 function list(v) { return Array.isArray(v) ? v : v == null || v === '' ? [] : [v]; }
@@ -49,7 +49,7 @@ function reachError(e) {
 		/^the connection was cut right after it opened/.test(e) ? _('connection reset immediately — carrier portal or block (zero balance?)') :
 		/^not the internet: the plain check passes, but no strict request/.test(e) ? _('no answer to the strict access checks twice in a row, though the simple test passes') :
 		/^not the internet: the certificate of/.test(e) ? _('forged certificate: a carrier proxy or the modem itself answers instead of the internet') :
-		/^not the internet: /.test(e) ? _('a carrier or modem page answers instead of the internet (zero balance, block or no network)') : e;
+		/^not the internet: /.test(e) ? _('a carrier or modem page answers instead of the internet (zero balance, block or no network)') : CHANHIST_DETAIL[e.toLowerCase()] || e;
 }
 function plural(n, one, few, many) {
 	var a = Math.abs(n) % 100, b = a % 10;
@@ -321,13 +321,66 @@ function pageHead(title, sub, onLevel, here) {
 		click: function() { on = !on; priv.setAttribute('aria-pressed', String(on)); text(priv, on ? _('Identifiers hidden') : _('Hide identifiers'));
 			setPrivacy(on); if (onLevel) onLevel(level()); } }, on ? _('Identifiers hidden') : _('Hide identifiers'));
 	document.documentElement.classList.toggle('mm-private', on);
-	var head = E('div', { 'class': 'mm-head' }, [E('div', {}, [E('h2', {}, title), sub]), E('div', { 'class': 'mm-row' }, [priv, menu])]);
+	var vbar = versionBar(), head = E('div', { 'class': 'mm-head' }, [E('div', {}, [E('h2', {}, title), sub]), E('div', { 'class': 'mm-row' }, [priv, menu]), vbar]);
+	head.mmEngine = vbar.mmEngine;
 	head.syncLevel = function(k) {
 		summary.firstChild.textContent = LEVELS[k] + ' ';
 		Array.prototype.forEach.call(pop.children, function(b, i) { var on = Object.keys(LEVELS)[i] === k;
 			b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on)); });
 	};
 	return head;
+}
+/* a version as numbers to order: 0.16.0-alpha1-r68 (the page) or 0.16.0_alpha1-r68 (the engine's package); a stable release
+ * after its alphas; anything else (a build from the sources, no answer) has no order */
+function verParse(v) {
+	var m = /^(\d+)\.(\d+)\.(\d+)(?:[-_](alpha|beta|rc)(\d+))?(?:-r(\d+))?$/.exec(String(v || '').trim());
+	return m ? [+m[1], +m[2], +m[3], { alpha: 1, beta: 2, rc: 3 }[m[4]] || 9, +(m[5] || 0), +(m[6] || 0)] : null;
+}
+function verCmp(a, b) {
+	var x = verParse(a), y = verParse(b);
+	if (!x || !y) return null;
+	for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+	return 0;
+}
+/* the page again with the files the router has now (the owner, 2026-12-21, after podkop-exp 0.8.28): every file of ours
+ * this page loaded is asked past the cache and read to its end (a reload would cut it short and the cache keep the old
+ * one), then an ordinary reload. Ctrl+F5 does not do it in Chrome for the files LuCI asks after the page's load. */
+function reloadPastCache() {
+	var files = (window.performance && performance.getEntriesByType ? performance.getEntriesByType('resource') : [])
+		.map(function(e) { return e.name; })
+		.filter(function(n, i, a) { return /\/medvemodem\//.test(n) && /\.(js|css)(\?|$)/.test(n) && a.indexOf(n) === i; });
+	return Promise.all(files.map(function(f) {
+		return fetch(f, { cache: 'reload' }).then(function(r) { return r.arrayBuffer(); }).catch(function() {});
+	})).then(function() { location.reload(); });
+}
+/* the page and the engine of different versions, said under the page's head: the page older (the browser kept the old
+ * files) or newer (the service not restarted after an update, or a rollback); hidden in this tab for this pair. The page
+ * gives the engine's version from the status it reads anyway (head.mmEngine). page: the version of the page's own files
+ * (the bot's pages, which a reload of another page leaves old), cls: its buttons' class */
+function versionBar(page, cls) {
+	page = page || VERSION;
+	cls = cls || 'mm-btn';
+	var bar = E('div', { 'class': 'mm-verbar', role: 'status', hidden: '' }), told = null;
+	bar.mmEngine = function(eng) {
+		var c = verCmp(page, eng), key = page + '/' + eng;
+		if (key === told) return;
+		told = key;
+		bar.hidden = true;
+		if (!c) return;
+		try { if (sessionStorage.getItem('mm:verbar') === key) return; } catch (e) {}
+		var reload = E('button', { type: 'button', 'class': cls, click: function() { reload.disabled = true; reloadPastCache(); } },
+			_('Reload past the cache'));
+		var hide = E('button', { type: 'button', 'class': cls + ' is-quiet', click: function() {
+			try { sessionStorage.setItem('mm:verbar', key); } catch (e) {}
+			bar.hidden = true; } }, _('Hide'));
+		bar.replaceChildren(E('span', {}, c < 0 ?
+			_('This page (version %s) is older than the MedveModem service (version %s): reload it past the browser cache.').format(page, eng) :
+			_('This page (version %s) is newer than the MedveModem service (version %s): restart the service (Settings → Service), or after a rollback reload the page past the cache.').format(page, eng)),
+			E('span', { 'class': 'mm-row' }, [reload, hide]));
+		bar.classList.toggle('is-newer', c > 0);
+		bar.hidden = false;
+	};
+	return bar;
 }
 /* four bars with the phone's network label (spec 25.9.10): one bar per zone of the scale above */
 function barsNode() {
@@ -418,8 +471,10 @@ var CHAIN_WHY = { 'dns-intercepted': _('carrier intercepts queries to third-part
 	'service-mode': _('the modem is in service mode'), 'modeswitch-rule': _('a usb-modeswitch rule resets the modem\'s configuration'),
 	'sim-missing': _('no SIM card'), 'sim-locked': _('SIM requires PIN'), 'registration-denied': _('the operator refused the registration'),
 	searching: _('the modem searches for a network'), 'not-registered': _('the modem is not registered in a network'), 'no-session': _('no session with the operator'),
+	'qmi-frame-format-mismatch': _('QMI frame format mismatch between driver and modem (raw-IP / 802.3)'),
 	'session-failed': _('the session with the operator does not come up'), whitelist: _('only the sites on the operator\'s whitelist work'),
 	'no-answer': _('probe hosts unreachable via this modem'),
+	'modem-offline': _('the modem itself is not connected to the internet: open its web page and check mobile data'),
 	restricted: _('the operator restricted access and sends to its own page: check the balance or the operator\'s restrictions'), 'dns-failed': _('the router\'s DNS does not answer') };
 /* one line for the dashboard's card: «all links fine» or the first broken link and why */
 function chainLine(dg) {
@@ -491,6 +546,7 @@ var EVENTS = {
 	'recovery-start': ['⚠ ' + _('Recovery step started'), 'act'], 'recovery-end': [_('Recovery step finished'), ''],
 	'hostfix-start': ['⚠ ' + _('Service ports being bound'), 'act'], 'hostfix-end': [_('Service ports bound'), ''],
 	'radio-change': ['⚠ ' + _('Network mode and bands changed'), 'act'], 'radio-kept': [_('The network mode change kept'), 'ok'],
+	'recovery-no-internet': ['⚠ ' + _('Recovery brought the session up, but there is no internet'), 'warn'],
 	'radio-rollback': ['⚠ ' + _('The previous network mode and bands restored'), 'warn'],
 	/* r34.1: a native MBIM interface on OpenWrt 25.12 left without the network's DNS (mgr_mbimdns.c) */
 	'mbim-dns': [_('The network\'s DNS servers added'), 'act'],
@@ -511,7 +567,7 @@ var EVENTS = {
 	/* OpenWrt's uqmi/umbim hung on the control port, stopped before the interface is set up again (medvemodemd.c stale_helpers_stop) */
 	'helper-stopped': ['⚠ ' + _('Hung process stopped'), 'act'],
 	'quota-warn': [_('Traffic limit almost used up'), 'warn'], 'quota-exceeded': [_('Traffic limit used up'), 'warn'],
-	ifup: [_('Interface brought up again'), ''], 'settings-follow': [_('The name and settings followed the modem'), ''], moved: [_('The modem was found in another USB port; its old entry was removed'), ''], 'usb-config': ['⚠ ' + _('USB configuration switched'), 'act'],
+	ifup: [_('Interface brought up again'), ''], 'settings-follow': [_('The name and settings followed the modem'), ''], moved: [_('The modem was found in another USB port; its old entry was removed'), ''], 'usb-config': ['⚠ ' + _('USB configuration switched'), 'act'], 'usb-config-back': [_('USB mode put back after the reset'), ''],
 	'fcc-unlock-on': ['⚠ ' + _('FCC unlock switched on'), 'act'], 'fcc-unlock-off': [_('FCC unlock switched off'), 'act'],
 	'fcc-native': [_('FCC unlock without ModemManager'), 'act'],
 	frozen: ['⚠ ' + _('Modem management paused by user'), 'act'], unfrozen: [_('Modem management resumed'), 'act'],
@@ -577,6 +633,9 @@ function eventWords(e) {
 		.replace(/^no-answer$/, _('no answer to the restart command')).replace(/^refused$/, _('the restart command was refused'))
 		.replace(/^gave-up$/, _('did not leave it after 3 restarts: check the M.2 slot or adapter and the power'))
 		.replace(/^off$/, _('the automatic exit is off (fastboot_exit 0)'));
+	/* the English tails of these two were shown as they came (the owner, 2026-12-20: «сохранён: the operator») */
+	else if (e.kind === 'radio-kept') d = d.replace(/^by the operator$/, _('manually')).replace(/^the connection came back$/, _('the connection came back'));
+	else if (e.kind === 'recovery-no-internet') d = '';
 	else if (e.kind === 'sms-received') d = d.replace(/^(\d+) new$/, function(m0, n) { return _('new: %s').format(n); });
 	else if (e.kind === 'quota-warn' || e.kind === 'quota-exceeded') d = d.replace(/^([\d.]+) of ([\d.]+) GB$/, function(m0, a, b) { return _('%s of %s GB').format(a, b); });
 	else if (e.kind === 'backend-return') d = d.replace(/^native interface down, ModemManager may take the modem$/, _('the direct QMI connection stopped, the modem handed to ModemManager'))
@@ -673,15 +732,21 @@ var TEMP_PLACEHOLDERS = [32767, -32767, -32768, 65535, -127, -28479];
 function tempOf(lines) {
 	var best = null;
 	lines.forEach(function(l) {
-		if (/^AT/i.test(l)) return;
-		var body = String(l).replace(/^[^:]*:/, '');
-		if (/^\s*\+GTSENRDTEMP\s*:/i.test(l)) body = body.replace(/^\s*\d+\s*,/, '');
+		if (/^\s*(AT|ERROR|\+CM[ES] ERROR)/i.test(l)) return;	/* «+CME ERROR: 100» is no 100 °C (audit of r70) */
+		var body = String(l).replace(/^[^:]*:/, ''), soc = /^\s*\+GTSENRDTEMP\s*:/i.test(l), zones = /^\s*\+ETHERMAL\s*:/i.test(l);
+		if (soc) body = body.replace(/^\s*\d+\s*,/, '');
+		/* the FM350's eight fields, the temperature second: the closing 255 read as «25.5 °C» (the bench, 2026-12-22) */
+		if (zones) {
+			var f = body.replace(/,\s*$/, '').split(',');	/* «<zone>, <t>» too: the zone is no degree */
+			if (f.length === 2 || f.length >= 7) body = f[1];
+		}
 		(body.match(/(?<![\w.])-?\d+(?:\.\d+)?(?![\d.])/g) || []).forEach(function(x) {
 			var v = parseFloat(x);
+			if (zones && v === 255) return;	/* its closing marker, however many fields came */
 			if (v >= 65000 || TEMP_PLACEHOLDERS.indexOf(v) >= 0) return;	/* 65535: a sensor that is not there */
 			/* a flat 0 is a sensor that gave nothing, not a working modem at the freezing point (a tester's FM350,
 			 * 2026-11-11: «0 °C» for a day); the next command of the model is asked instead */
-			if (v === 0) return;
+			if (v === 0 || (soc && Math.abs(v) < 1000)) return;	/* the SoC sensor speaks in thousandths */
 			if (Math.abs(v) >= 1000) v /= 1000; else if (Math.abs(v) >= 150) v /= 10;
 			if (v >= -40 && v <= 125 && (best === null || v > best)) best = Math.round(v * 10) / 10;
 		});
@@ -705,7 +770,7 @@ function tempAsk(cmds, ask) {
 		var cmd = cmds[i++];
 		return Promise.resolve(ask(cmd)).then(function(r) {
 			r = r || {};
-			last = { c: !r.refused && r.final ? tempOf(list(r.lines)) : null, cmd: cmd, lines: list(r.lines), r: r };
+			last = { c: !r.refused && r.final === 'OK' ? tempOf(list(r.lines)) : null, cmd: cmd, lines: list(r.lines), r: r };
 			return last.c !== null || r.refused ? last : next();
 		});
 	}
@@ -945,7 +1010,7 @@ function atAsMm(m) {
 		tac: typeof m.tac === 'number' ? m.tac.toString(16).toUpperCase() : undefined, cid: ci } : undefined;
 	return { operator: code === m.operator ? named || m.operator : m.operator, operator_code: code,
 		cells: cells, location: location, firmware: m.firmware, model: m.model,
-		access_tech: AT_TECH[m.access_technology] || (m.access_technology ? [m.access_technology] : []),
+		access_tech: AT_TECH[m.access_technology] || (m.access_technology ? [m.access_technology] : []), nr_offered: m.nr_offered,
 		registration: m.operator || code ? 'home' : undefined, signal: sig, via_at: true,
 		/* a modem's own web names its bands: the primary, the aggregated ones, an NSA modem's 5G (the cards' CA line) */
 		bands: [m.band].concat(Array.isArray(m.ca) ? m.ca : [], [n.band]).filter(function(b) { return typeof b === 'string' && b; }),
@@ -988,8 +1053,14 @@ function toast(key, words, tone, ttl) {
  * (the old page used to render silently) */
 function staleWarn(viewVersion) {
 	setTimeout(function() {
-		toast('stale-files', _('Browser cache version mismatch (page %s, shared module %s). Perform a hard reload: Ctrl+F5 or Cmd+Shift+R.')
+		var t = toast('stale-files', _('Browser cache version mismatch (page %s, shared module %s): reload the page past the cache.')
 			.format(viewVersion, VERSION), 'err');
+		if (t && !t.querySelector('.mm-stale-reload')) {
+			var b = document.createElement('button');
+			b.type = 'button'; b.className = 'mm-btn mm-stale-reload'; b.textContent = _('Reload past the cache');
+			b.addEventListener('click', function() { b.disabled = true; reloadPastCache(); });
+			t.appendChild(b);
+		}
 	}, 0);
 }
 
@@ -1473,7 +1544,7 @@ var WHY = [
 	/* radio settings, stage 2 */
 	[/does not offer this combination of technologies/, _('ModemManager does not offer this combination of technologies for this modem')],
 	[/a band the modem does not have/, _('the modem does not support the chosen band')],
-	[/^read the settings first/, _('read the settings first')],
+	[/^read the settings first/, _('the modem\'s settings could not be read: press “Refresh” in the “Network” card and try again')],
 	[/radio settings is still running/, _('the previous change has not finished yet')],
 	[/the connection did not come back in (\d+) s/, _('the internet through the modem did not come back in %s s')],
 	[/taken back by the operator/, _('by your command')],
@@ -1543,7 +1614,200 @@ function fastRead(aim, id, tick, said) {
 	return fr;
 }
 
+
+function chanHistDur(sec) {
+	var n = Math.max(0, Math.round(Number(sec) || 0));
+	if (n < 60) return _('%d s').format(n);
+	var m = Math.floor(n / 60), h = Math.floor(m / 60);
+	if (h < 1) return _('%d min').format(m);
+	return m % 60 ? _('%d h %d min').format(h, m % 60) : _('%d h').format(h);
+}
+
+var CHANHIST_SW_WHY = {
+	no_answer: _('no answer'),
+	limited: _('restricted by operator'),
+	pin: _('pinned'),
+	manual: _('manual'),
+	gone: _('connection lost'),
+	failback: _('returned'),
+	quota: _('SIM data cap')
+};
+
+var CHANHIST_WL_WHY = {
+	auto_limited: _('operator whitelist detected'),
+	manual: _('by operator'),
+	carrier_ok: _('full internet restored'),
+	disabled: _('disabled in settings')
+};
+
+/* the kernel's and the probe's English words under a drop (the owner, 2026-12-21: «пересадка англ статуса») */
+var CHANHIST_DETAIL = {
+	'network unreachable': _('network unreachable'), 'no answer': _('no answer'), 'connection timed out': _('no answer in time'),
+	'no such device': _('disconnected from USB'), 'connection refused': _('connection refused'), 'host unreachable': _('host unreachable'), 'no route to host': _('host unreachable')
+};
+function chanHistWhy(w) {
+	var k = String(w || '').trim();
+	if (/^not the internet: /.test(k) || k === 'intercepted') return reachError(k === 'intercepted' ? 'not the internet: ' : k);
+	return CHANHIST_SW_WHY[k.replace(/-/g, '_')] || CHAIN_WHY[k] || CHANHIST_DETAIL[k.toLowerCase()] || k;
+}
+/* a contact's section has a name of its own: an unnamed one answers to its place in the file, and the SMS recipients lost it when
+ * anything above it came or went (the owner, r69 2026-12-22); as files/usr/libexec/medvemodem/contact-names makes them */
+function contactId() {
+	return 'c_' + ('000000000' + Math.floor(Math.random() * 0xffffffffff).toString(16)).slice(-10);
+}
+/* a modem named as its card names it, when the page knows the card: never «Generic Mobile Broadband Adapter» */
+function chanHistName(nameOf, dev, name) {
+	return (nameOf && nameOf(dev, name)) || name || dev || '?';
+}
+
+/* own: the row stands under its channel's heading, which names the modem already; words: the reasons apart, for columns */
+function chanHistRow(e, nameOf, own) {
+	var t = e.t ? new Date(e.t * 1000).toLocaleString(LANG) : '—';
+	var dur = e.duration_s ? chanHistDur(e.duration_s) : '';
+	if (e.kind === 'switch') {
+		var why = CHANHIST_SW_WHY[e.reason] || e.reason || '';
+		/* «priority» was the engine's word for the operator's own order */
+		var det = ['down', 'pin', 'priority', e.reason].indexOf(e.detail) >= 0 ? '' : chanHistWhy(e.detail);
+		if (det && det !== why) why = why ? why + ' (' + det + ')' : det;
+		return { time: t, event: chanHistName(nameOf, e.from_dev, e.from_name) + ' → ' + chanHistName(nameOf, e.to_dev, e.to_name), reason: why };
+	}
+	if (e.kind === 'wlmode') {
+		var on = e.action === 'on';
+		var ev = on ? _('Whitelist mode enabled') : _('Whitelist mode disabled');
+		var parts = [];
+		if (CHANHIST_WL_WHY[e.reason]) parts.push(CHANHIST_WL_WHY[e.reason]);
+		else if (e.reason) parts.push(e.reason);
+		if (e.server) parts.push(_('server: %s').format(e.server));
+		if (e.signals && e.signals !== e.reason) parts.push(e.signals);
+		if (!on && dur) parts.push(_('lasted %s').format(dur));
+		else if (on && e.ongoing && dur) parts.push(_('ongoing %s').format(dur));
+		return { time: t, event: ev, reason: parts.join(' · ') };
+	}
+	if (e.kind === 'outage') {
+		var ev2 = e.recovered ? _('No internet (restored)') : _('No internet');
+		var p2 = [];
+		if (dur) p2.push(e.ongoing ? _('ongoing %s').format(dur) : dur);
+		if (e.last_name || e.last_dev) p2.push(_('last alive: %s').format(chanHistName(nameOf, e.last_dev, e.last_name)));
+		if (e.recovered_name || e.recovered_dev) p2.push(_('back: %s').format(chanHistName(nameOf, e.recovered_dev, e.recovered_name)));
+		return { time: t, event: ev2, reason: p2.join(' · ') };
+	}
+	if (e.kind === 'service') {
+		return { time: t, event: _('Service was not running'), reason: dur ? _('offline %s').format(dur) : '' };
+	}
+	/* kind === 'channel' */
+	var nm = chanHistName(nameOf, e.dev, e.name);
+	var lim = e.state === 'limited';
+	var ev3 = own ? (e.recovered ? (lim ? _('Whitelist lifted') : _('Dropped and returned')) : (lim ? _('Whitelist only') : _('No answer'))) :
+		e.recovered ? (lim ? _('%s: whitelist lifted').format(nm) : _('%s: dropped and returned').format(nm)) :
+		(lim ? _('%s: whitelist only').format(nm) : _('%s: no answer').format(nm));
+	var p3 = [], span = dur ? (e.ongoing ? _('ongoing %s').format(dur) : dur) : '';
+	if (span && !own) p3.push(span);
+	var w1 = chanHistWhy(e.reason), w2 = chanHistWhy(e.detail);
+	/* «no answer» beside «disconnected from USB» says less than it: under the heading the detail alone */
+	if (w1 && !(own && w2)) p3.push(w1);
+	if (w2 && (own || w2 !== w1)) p3.push(w2);
+	return { time: t, event: ev3, span: span, reason: p3.join(' · ') };
+}
+
+function chanHistSummary(sum, nameOf) {
+	if (!sum) return [];
+	var pills = [];
+	pills.push(_('No internet: %s (%d)').format(chanHistDur(sum.no_internet_s || 0), Number(sum.no_internet_count) || 0));
+	pills.push(_('Whitelist mode: %s').format(chanHistDur(sum.wlmode_s || 0)));
+	pills.push(_('On backup: %s').format(chanHistDur(sum.backup_s || 0)));
+	if (sum.service_down_s > 0)
+		pills.push(_('Service offline: %s').format(chanHistDur(sum.service_down_s)));
+	var out = [E('ul', { 'class': 'mm-chanhist-sum' }, pills.map(function(p) { return E('li', {}, p); }))];
+	var chs = list(sum.channels);
+	/* a row a modem: its name, how long it was up, its drops (the owner, 2026-12-21: «в кучу все модемы одной строкой
+	 * не читается») */
+	if (chs.length)
+		out.push(E('div', { 'class': 'mm-tablewrap' }, E('table', { 'class': 'mm-table mm-chanhist-ch' }, [
+			E('thead', {}, E('tr', {}, [E('th', {}, _('Modem')), E('th', { 'class': 'num' }, _('Time connected')), E('th', { 'class': 'num' }, _('Drops'))])),
+			E('tbody', {}, chs.map(function(c) {
+				var pct = typeof c.up_pct === 'number' ? num(c.up_pct, c.up_pct >= 99.95 ? 0 : 1) + ' %' : '—';
+				return E('tr', {}, [E('td', {}, chanHistName(nameOf, c.dev, c.name)), E('td', { 'class': 'num' }, pct),
+					E('td', { 'class': 'num' }, String(Number(c.drops) || 0))]);
+			}))])));
+	return out;
+}
+
+/* the cards of a tab in the operator's order, kept in this browser per tab for every modem (the owner, 2026-11-24: «передвигать
+ * вверх вниз и запоминать в браузере»). A tab's top-level card, or a row of two (mm-grid2), moves as one; what is not a card
+ * (notes, banners) keeps its place. A card the saved order does not name (a new version's) stays after the card it follows
+ * by default. */
+function orderKey(n) {
+	if (n.mmKey) return n.mmKey;
+	if (!n.classList || !n.classList.contains('mm-grid2')) return null;
+	var ks = Array.prototype.filter.call(n.children, function(c) { return c.mmKey; }).map(function(c) { return c.mmKey; });
+	return ks.length ? ks.join('+') : null;
+}
+function orderSaved(name) {
+	try { var v = JSON.parse(localStorage.getItem('mm:order:' + name) || 'null'); return Array.isArray(v) ? v : null; } catch (e) { return null; }
+}
+function orderMerge(dflt, saved) {
+	if (!saved) return dflt.slice();
+	var out = saved.filter(function(k, i) { return dflt.indexOf(k) >= 0 && saved.indexOf(k) === i; });
+	dflt.forEach(function(k, i) {
+		if (out.indexOf(k) >= 0) return;
+		var at = 0;
+		for (var j = i - 1; j >= 0; j--) { var p = out.indexOf(dflt[j]); if (p >= 0) { at = p + 1; break; } }
+		out.splice(at, 0, k);
+	});
+	return out;
+}
+function orderPanel(name, panel) {
+	var kids = Array.prototype.slice.call(panel.children), items = {}, slots = [], dflt = [];
+	kids.forEach(function(n, i) { var k = orderKey(n); if (k && !items[k]) { items[k] = n; slots.push(i); dflt.push(k); } });
+	if (dflt.length < 2) return;
+	var place = function(order) {
+		var seq = kids.slice();
+		order.forEach(function(k, i) { seq[slots[i]] = items[k]; });
+		seq.forEach(function(n) { panel.appendChild(n); });
+		panel.appendChild(bar);
+	};
+	var current = function() { return Array.prototype.map.call(panel.children, orderKey).filter(function(k) { return k && items[k]; }); };
+	var shown = function(n) { return !n.hidden && (!n.mmKey ? Array.prototype.some.call(n.children, function(c) { return c.mmKey && !c.hidden; }) : true); };
+	var save = function(order) {
+		try { if (order.join('|') === dflt.join('|')) localStorage.removeItem('mm:order:' + name); else localStorage.setItem('mm:order:' + name, JSON.stringify(order)); }
+		catch (e) { /* no storage: the order holds for this view */ }
+		reset.hidden = order.join('|') === dflt.join('|');
+	};
+	var move = function(k, by) {
+		var order = current(), i = order.indexOf(k), j = i + by;
+		while (j >= 0 && j < order.length && !shown(items[order[j]])) j += by;	/* a hidden card is passed over */
+		if (i < 0 || j < 0 || j >= order.length) return;
+		order.splice(i, 1); order.splice(j, 0, k);
+		place(order); save(order);
+	};
+	Object.keys(items).forEach(function(k) {
+		var n = items[k], secs = n.mmKey ? [n] : Array.prototype.filter.call(n.children, function(c) { return c.mmKey; });
+		secs.forEach(function(sec) {
+			var row = sec.querySelector('.mm-sec-h > .mm-row');
+			if (!row) return;
+			row.insertBefore(E('span', { 'class': 'mm-row mm-move' }, [
+				E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-move-up', title: _('Move up: %s').format(sec.mmTitle),
+					'aria-label': _('Move up: %s').format(sec.mmTitle), click: function(ev) { ev.stopPropagation(); move(k, -1); } }, '↑'),
+				E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-move-down', title: _('Move down: %s').format(sec.mmTitle),
+					'aria-label': _('Move down: %s').format(sec.mmTitle), click: function(ev) { ev.stopPropagation(); move(k, 1); } }, '↓')]), row.firstChild);
+		});
+	});
+	var edit = E('button', { type: 'button', 'class': 'mm-link mm-order-edit', 'aria-pressed': 'false', click: function() {
+		var on = !panel.classList.contains('mm-ordering');
+		panel.classList.toggle('mm-ordering', on);
+		edit.setAttribute('aria-pressed', String(on));
+		edit.textContent = on ? _('Finish ordering') : _('Change the order');
+	} }, _('Change the order'));
+	var reset = E('button', { type: 'button', 'class': 'mm-link mm-order-reset', hidden: '', click: function() { place(dflt); save(dflt); } }, _('Restore the order'));
+	var bar = E('p', { 'class': 'mm-row mm-faint mm-order-bar' }, [edit, reset]);
+	var order = orderMerge(dflt, orderSaved(name));
+	place(order);
+	reset.hidden = order.join('|') === dflt.join('|');
+}
+
 return baseclass.extend({
+	verCmp: verCmp, reloadPastCache: reloadPastCache, versionBar: versionBar,
+	orderPanel: orderPanel,
 	fastRead: fastRead,
 	smsLinked: smsLinked, smsMatches: smsMatches, smsCode: smsCode, copyText: copyText, smsOperator: smsOperator,
 	busy: busy, speedErr: speedErr,
@@ -1603,5 +1867,6 @@ return baseclass.extend({
 	cacheGet: cacheGet,
 	cacheSet: cacheSet,
 	secRemember: secRemember,
+	contactId: contactId, chanHistDur: chanHistDur, chanHistName: chanHistName, chanHistRow: chanHistRow, chanHistSummary: chanHistSummary,
 	dismissible: dismissible, bannerShow: bannerShow, dismissedFor: dismissedFor, undismiss: undismiss
 });

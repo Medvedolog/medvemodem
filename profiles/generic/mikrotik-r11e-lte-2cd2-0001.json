@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "mikrotik-r11e-lte-2cd2-0001",
+  "extends": "generic-modemmanager",
+  "description": "MikroTik R11e-LTE (2cd2:0001). Interface 02 is a binary diagnostic log port protected by src/never_at.h and must never be probed with AT. Managed via ModemManager by default.",
+  "match": {
+    "bus": "usb",
+    "vid": "2cd2",
+    "pid": "0001"
+  },
+  "policy": {
+    "owner_priority": [
+      "modemmanager"
+    ],
+    "allow_direct_at_when_mm_owned": false,
+    "allow_dynamic_new_id": false,
+    "allow_usb_rebind": false
+  },
+  "hints": {
+    "protocols": [
+      "modemmanager",
+      "ecm"
+    ]
+  }
+}

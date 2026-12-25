@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": "hp-lt4120-03f0-9d1d",
+  "extends": "generic-mbim",
+  "description": "HP lt4120 / Foxconn T77W595 (Snapdragon X5 LTE) MBIM composition 03f0:9d1d. ModemManager owner only; no dynamic new_id or automatic USB composition switches (guarded against errant usb-modeswitch rules).",
+  "match": {
+    "bus": "usb",
+    "vid": "03f0",
+    "pid": "9d1d"
+  },
+  "policy": {
+    "owner_priority": [
+      "modemmanager"
+    ],
+    "allow_direct_at_when_mm_owned": false,
+    "allow_dynamic_new_id": false,
+    "allow_usb_rebind": false
+  },
+  "hints": {
+    "protocols": [
+      "modemmanager",
+      "mbim"
+    ]
+  },
+  "recovery": {
+    "status": "field-reported",
+    "radio_cycle": true,
+    "soft_reset": false,
+    "driver_rebind": false,
+    "usb_reauthorize": false,
+    "source": "ModemManager radio cycle only until bench validation"
+  }
+}

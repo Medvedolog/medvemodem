@@ -71,6 +71,7 @@ var forgetModem = rpc.declare({ object: 'medvemodem', method: 'forget', params: 
 var setPriority = rpc.declare({ object: 'medvemodem', method: 'priority', params: ['order'], reject: true });
 var getUplink = rpc.declare({ object: 'medvemodem', method: 'uplink', reject: true });
 var getEvents = rpc.declare({ object: 'medvemodem', method: 'events', params: ['id', 'limit'], reject: true });
+var getChannelHistory = rpc.declare({ object: 'medvemodem', method: 'channel_history', params: ['period', 'filter', 'limit'], reject: true });
 var uciGet = rpc.declare({ object: 'uci', method: 'get', params: ['config', 'type'], reject: true });
 var uciAdd = rpc.declare({ object: 'uci', method: 'add', params: ['config', 'type', 'name', 'values'], reject: true });
 var uciSet = rpc.declare({ object: 'uci', method: 'set', params: ['config', 'section', 'values'], reject: true });
@@ -171,14 +172,20 @@ function parse(r) { try { return JSON.parse((r && r.stdout) || '{}'); } catch (e
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r60';
+var VIEW_VERSION = '0.16.0-alpha1-r70';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
 		sessionStorage.setItem('mm:refetched', VIEW_VERSION + '/' + mm.VERSION); } catch (e) { return false; }
 	var env = (window.L && L.env) || {}, v = env.resource_version ? '?v=' + env.resource_version : '', base = env.base_url || '/luci-static/resources';
-	Promise.all(['medvemodem/common', 'view/medvemodem/dashboard', 'view/medvemodem/modem', 'view/medvemodem/settings'].map(function(p) {
-		return fetch(base + '/' + p + '.js' + v, { cache: 'reload' }).catch(function() {});
+	/* every file of ours the page loaded, and the four views, each read to its end: a reload cuts a body short and the cache
+	 * keeps the old file (podkop-exp 0.8.28's bench) */
+	var seen = (window.performance && performance.getEntriesByType ? performance.getEntriesByType('resource') : [])
+		.map(function(e) { return e.name; }).filter(function(n) { return /\/medvemodem\//.test(n) && /\.(js|css)(\?|$)/.test(n); });
+	var files = ['medvemodem/common', 'view/medvemodem/dashboard', 'view/medvemodem/modem', 'view/medvemodem/settings']
+		.map(function(p) { return base + '/' + p + '.js' + v; }).concat(seen).filter(function(f, i, a) { return a.indexOf(f) === i; });
+	Promise.all(files.map(function(f) {
+		return fetch(f, { cache: 'reload' }).then(function(r) { return r.arrayBuffer(); }).catch(function() {});
 	})).then(function() { location.reload(); });
 	return true;
 }
@@ -225,7 +232,7 @@ return view.extend({
 		var c = {};
 		c.service = this.serviceCard(); c.rec = this.recoveryCard(); c.names = this.namesCard();
 		c.priority = this.priorityCard(); c.fo = this.failoverCard(); c.wl = this.wlCard(); c.reach = this.reachNode = this.reachCard(); c.svc = this.servicesCard();
-		c.orphans = this.orphansCard(); c.saved = this.savedCard(); c.check = this.movedNote(_('Channel check')); c.radio = this.radioCard(); c.forward = this.forwardCard(); c.alerts = this.alertsCard(); c.archive = this.archiveCard(); c.bot = this.botCard(); c.app = this.appCard();
+		c.orphans = this.orphansCard(); c.saved = this.savedCard(); c.inactive = this.inactiveCard([c.saved, c.orphans]); c.check = this.movedNote(_('Channel check')); c.radio = this.radioCard(); c.forward = this.forwardCard(); c.alerts = this.alertsCard(); c.health = this.healthCard(); c.archive = this.archiveCard(); c.bot = this.botCard(); c.app = this.appCard();
 		c.apn = this.apnNode = this.apnCard(); c.qm = this.qmodemCard(); c.up = this.updateCard(); c.pkgs = this.pkgsCard(); c.mmr = this.mmrCard();
 		if (this.wlPage) return this.renderWl(c);
 		/* moved to «Белые списки»: a pointer in their place */
@@ -244,8 +251,8 @@ return view.extend({
 			/* one card a row: the reachability card lost the whitelist addresses to their own page, and side by side it left
 			   the backup channel and its scripts squeezed into half the width (the owner, 2026-11-20: «скукожился») */
 			['net', _('Internet and backup'), [c.priority, c.fo, c.reach, c.wl, c.svc, this.chansPref()]],
-			['rec', _('Modems'), [c.rec, c.radio, c.names, c.saved, c.orphans]],
-			['notify', _('Notifications'), [c.alerts, c.forward, c.archive, c.bot, c.app]],
+			['rec', _('Modems'), [c.rec, c.radio, c.names, c.inactive]],
+			['notify', _('Notifications'), [c.alerts, c.health, c.forward, c.archive, c.bot, c.app]],
 			/* the emergency ModemManager restart and browser presentation preference belong at the very bottom */
 			['diag', _('Diagnostics and components'), [c.check, c.up, E('div', { 'class': 'mm-grid2' }, [c.apn, c.qm]), c.pkgs, c.mmr, this.ownerBadgePref()]]
 		]), [
@@ -282,10 +289,14 @@ return view.extend({
 			this.head = pageHead(_('Whitelists'), E('p', {}, _('When the operator lets only its list of sites through: what each channel has now, which services open, and what MedveModem does then')),
 				function() { self.applyLevel(); }, 'settings'),
 			/* the mode first (the owner, 2026-12-07: «вынеси режим наверх»): the page's main control, not a tool */
-			this.wlHead, this.wlNowCard(), c.wl, this.wlCheckCard(), this.wlEmuCard(), this.wlHistoryCard(), this.wlAlertsCard(),
-			this.wlAdvanced([this.wlProxyCard(), this.sec('set-wl-reach', _('How a whitelist is told'), this.reachWl), c.svc, this.wlTipsCard()]),
+			this.wlHead, this.wlNowCard(), c.wl, this.wlCheckCard(), this.wlAlertsCard(),
+			/* the emulation is a debugging tool, not an everyday control (the owner, 2026-12-21) */
+			this.wlAdvanced([this.wlEmuCard(), this.wlProxyCard(), this.sec('set-wl-reach', _('How a whitelist is told'), this.reachWl), c.svc, this.wlTipsCard()]),
 			this.message,
 			this.saveBar = E('div', { 'class': 'mm-actions mm-savebar' }, [this.save, this.undo])]);
+		/* the cards move as on the modem page (the owner, 2026-12-21: «нельзя двигать карточки как везде») */
+		if (mm.orderPanel) mm.orderPanel('whitelist', this.root);
+		getStatus().then(function(st) { if (self.head.mmEngine) self.head.mmEngine((st || {}).version); }, function() {});
 		this.reset();
 		this.applyLevel();
 		this.loadChannels();
@@ -454,7 +465,7 @@ return view.extend({
 			var op = operators[p.device_id] || words(p.operator_name) || '';
 			var status = limited ? [_('Whitelist only'), 'warn'] : r.ok === true ? [_('Full internet'), 'ok'] :
 				r.ok === false ? [_('No internet'), 'err'] : [_('Not checked'), 'idle'];
-			values.push({ title: title, operator: op, status: status, main: main(p), checked: r.at,
+			values.push({ title: title, operator: op, status: status, main: main(p), checked: r.at, id: p.device_id, dev: words(p.device),
 				role: main(p) ? _('primary') : _('backup') });
 		});
 		this.wlChan = { checked: checked, limited: values.filter(function(v) { return v.status[1] === 'warn'; }).map(function(v) { return v.title; }) };
@@ -465,21 +476,42 @@ return view.extend({
 			E('div', { 'class': 'mm-wl-counter' }, [E('span', {}, _('Checked channels')), total]),
 			E('div', { 'class': 'mm-wl-counter' }, [E('span', {}, _('Whitelist only')), limitedCount])
 		]);
+		/* a channel a row, its access changes under it (the owner, 2026-12-21: «объединил с таблицей статусов, с
+		   разворачиванием по модемно»); a wired WAN is a channel too («белые списки и проводных провайдеров») */
+		this.wlRows = [];
 		var rows = values.map(function(v) {
 			var date = typeof v.checked === 'number' && v.checked > 0 ?
 				new Date(v.checked * 1000).toLocaleString(mm.LANG) : _('not tested');
-			return E('div', { 'class': 'mm-wl-channel' + (v.main ? ' is-main' : '') }, [
-				E('div', { 'class': 'mm-wl-channel-ident' }, [
-					E('strong', {}, v.title), v.operator ? E('span', { 'class': 'mm-faint' }, v.operator) : ''
-				]),
-				E('span', { 'class': 'mm-light is-' + v.status[1] }, [E('i'), v.status[0]]),
-				E('div', { 'class': 'mm-wl-channel-foot mm-faint' }, [v.role, ' · ', date])
-			]);
+			var stats = E('span', { 'class': 'mm-wl-chan-stats' }), body = E('div', { 'class': 'mm-wl-chan-events' }, _('Loading the history…'));
+			self.wlRows.push({ v: v, stats: stats, body: body });
+			return E('details', { 'class': 'mm-wl-chan' }, [
+				E('summary', { 'class': 'mm-wl-channel' + (v.main ? ' is-main' : '') }, [
+					E('div', { 'class': 'mm-wl-channel-ident' }, [
+						E('strong', {}, v.title), v.operator ? E('span', { 'class': 'mm-faint' }, v.operator) : ''
+					]),
+					E('span', { 'class': 'mm-light is-' + v.status[1] }, [E('i'), v.status[0]]),
+					E('div', { 'class': 'mm-wl-channel-foot mm-faint' }, [v.role, ' · ', date, stats])
+				]), body]);
 		});
+		var k = this.wlh = { period: 'day', btns: {} };
+		k.sum = E('div', { 'class': 'mm-chanhist-summary' });
+		k.out = E('div', { 'class': 'mm-wl-history-list' });
+		k.run = E('button', { type: 'button', 'class': 'mm-btn is-quiet', click: mm.busy(function() { return self.wlHistoryLoad(); }) },
+			_('Refresh history'));
+		var bar = E('div', { 'class': 'mm-row' }, [['day', _('24 h')], ['week', _('7 d')], ['month', _('30 d')]].map(function(x) {
+			var b = E('button', { type: 'button', 'class': 'mm-btn is-quiet' + (x[0] === 'day' ? ' is-on' : ''), click: function() {
+				k.period = x[0];
+				Object.keys(k.btns).forEach(function(key) { k.btns[key].classList.toggle('is-on', key === x[0]); });
+				self.wlHistoryLoad();
+			} }, x[1]);
+			k.btns[x[0]] = b;
+			return b;
+		}).concat([k.run]));
 		return this.sec('set-wl-now', _('Channel status'), [counter,
 			rows.length ? E('div', { 'class': 'mm-wl-channels' }, rows) :
 			E('p', { 'class': 'mm-faint' }, _('No channel is checked yet.')),
-			E('p', { 'class': 'mm-faint' }, _('Limited access means primary probe hosts failed while whitelisted hosts responded — the modem itself is working fine.'))]);
+			E('p', { 'class': 'mm-faint' }, _('Limited access means primary probe hosts failed while whitelisted hosts responded — the modem itself is working fine.')),
+			bar, k.sum, k.out]);
 	},
 
 	/* Advanced sections remain available without crowding the diagnosis view. */
@@ -491,41 +523,52 @@ return view.extend({
 	},
 
 	/* Internet transitions are already stored by the daemon; reading them never touches modem ports. */
-	wlHistoryCard: function() {
-		var self = this, k = this.wlh = {};
-		k.out = E('div', { 'class': 'mm-wl-history-list' }, _('Loading the history…'));
-		k.run = E('button', { type: 'button', 'class': 'mm-btn is-quiet', click: mm.busy(function() { return self.wlHistoryLoad(); }) },
-			_('Refresh history'));
-		return this.sec('set-wl-history', _('Recent access changes'), [k.out, E('div', { 'class': 'mm-row' }, k.run)]);
-	},
 	wlHistoryLoad: function() {
-		var self = this, k = this.wlh;
+		var self = this, k = this.wlh, rows = this.wlRows || [];
 		if (!k) return Promise.resolve();
-		var devs = list(this.devices).filter(function(d) { return !!d.device_id; }).slice(0, 32);
-		return Promise.all(devs.map(function(d) {
-			return getEvents(d.device_id, 64).then(function(r) {
-				var changes = list((r || {}).events).filter(function(e) { return e.kind === 'internet' && /^(limited|ok|down)$/.test(e.detail || ''); })
-					.map(function(e) { return { name: words(d.name) || words((d.modemmanager || {}).model) || words(d.product) || d.device_id,
-						t: Number(e.t) || 0, detail: e.detail }; }).sort(function(a, b) { return a.t - b.t; });
+		var span = { day: 86400, week: 7 * 86400, month: 30 * 86400 }[k.period || 'day'], since = Date.now() / 1000 - span;
+		var label = { limited: _('Whitelist only'), ok: _('Full internet restored'), down: _('No internet') };
+		var line = function(t, ev, why) {
+			return E('div', { 'class': 'mm-wl-history-row' }, [E('time', { 'class': 'mm-faint' }, t), E('strong', {}, ev),
+				why ? E('span', { 'class': 'mm-faint' }, why) : '']);
+		};
+		/* a modem's own access changes from its journal; a channel without one (a wired WAN) by the switches it took part in */
+		var modemEvents = function(id) {
+			if (!id) return Promise.resolve([]);
+			return getEvents(id, 64).then(function(r) {
+				var ch = list((r || {}).events).filter(function(e) { return e.kind === 'internet' && /^(limited|ok|down)$/.test(e.detail || '') && Number(e.t) >= since; })
+					.map(function(e) { return { t: Number(e.t) || 0, detail: e.detail }; }).sort(function(a, b) { return a.t - b.t; });
 				var started = 0;
-				changes.forEach(function(e) {
+				ch.forEach(function(e) {
 					if (e.detail === 'limited') started = e.t;
 					else if (started && e.t >= started) { e.duration = e.t - started; started = 0; }
 				});
-				return changes;
+				return ch.reverse().map(function(e) {
+					return line(new Date(e.t * 1000).toLocaleString(mm.LANG), label[e.detail],
+						e.duration ? _('Duration: %d min').format(Math.max(1, Math.round(e.duration / 60))) : '');
+				});
 			}, function() { return []; });
-		})).then(function(groups) {
-			var data = [].concat.apply([], groups).sort(function(a, b) { return b.t - a.t; }).slice(0, 30);
-			if (!data.length) { text(k.out, _('No recorded access changes yet.')); return; }
-			var label = { limited: _('Whitelist only'), ok: _('Full internet restored'), down: _('No internet') };
-			k.out.replaceChildren.apply(k.out, data.map(function(e) {
-				return E('div', { 'class': 'mm-wl-history-row' }, [
-					E('time', { 'class': 'mm-faint' }, e.t ? new Date(e.t * 1000).toLocaleString(mm.LANG) : '—'),
-					E('span', {}, e.name), E('strong', {}, label[e.detail] || e.detail),
-					e.duration ? E('span', { 'class': 'mm-faint mm-wl-duration' }, _('Duration: %d min').format(Math.max(1, Math.round(e.duration / 60)))) : ''
-				]);
+		};
+		return getChannelHistory(k.period || 'day', 'all', 200).then(function(r) { return r && Array.isArray(r.events) ? r : null; }, function() { return null; })
+		.then(function(r) {
+			var sum = r && r.summary, chs = list(sum && sum.channels);
+			k.sum.replaceChildren.apply(k.sum, sum ? mm.chanHistSummary(Object.assign({}, sum, { channels: [] })) : []);
+			var wl = r ? r.events.filter(function(e) { return e.kind === 'wlmode'; }) : [];
+			k.out.replaceChildren.apply(k.out, wl.length ? [E('p', { 'class': 'mm-faint' }, _('Whitelist mode'))].concat(wl.map(function(e) {
+				var x = mm.chanHistRow(e); return line(x.time, x.event, x.reason); })) : []);
+			return Promise.all(rows.map(function(row) {
+				var v = row.v, c = chs.filter(function(c) { return (v.id && c.id === v.id) || (v.dev && c.dev === v.dev); })[0];
+				row.stats.textContent = c ? ' · ' + _('connected %s').format(typeof c.up_pct === 'number' ? mm.num(c.up_pct, c.up_pct >= 99.95 ? 0 : 1) + ' %' : '—') +
+					' · ' + _('drops: %d').format(Number(c.drops) || 0) : '';
+				var mine = r ? r.events.filter(function(e) { return e.kind === 'switch' && v.dev && (e.from_dev === v.dev || e.to_dev === v.dev); })
+					.map(function(e) { var x = mm.chanHistRow(e); return line(x.time, x.event, x.reason); }) : [];
+				return modemEvents(v.id).then(function(own) {
+					var all = own.concat(mine);
+					if (all.length) row.body.replaceChildren.apply(row.body, all);
+					else text(row.body, _('No recorded access changes yet.'));
+				});
 			}));
-		}, function() { text(k.out, _('The history is unavailable.')); });
+		});
 	},
 
 	/* the services through one channel or through all of them in turn (the owner, 2026-11-12: «с выбором из выпадающего
@@ -919,6 +962,24 @@ return view.extend({
 	},
 
 	/* a section card with a collapsible body, as on the other pages */
+	/* a part of a card: its own small heading, hidden on its own; the card shows while any part does */
+	part: function(title, body) {
+		var n = E('div', { 'class': 'mm-part' }, [E('h4', { 'class': 'mm-group' }, title)].concat(body));
+		n.mmGist = function() {};
+		return n;
+	},
+
+	/* the saved modems not plugged in and the interfaces left without a modem: one folded card (the owner, 2026-12-21:
+	 * «объединить в один сворачиваемый блок») */
+	inactiveCard: function(parts) {
+		var card = this.sec('set-inactive', _('Inactive devices and interfaces'), parts, '', false);
+		var sync = function() { card.hidden = parts.every(function(p) { return p.hidden; }); };
+		var mo = new MutationObserver(sync);
+		parts.forEach(function(p) { mo.observe(p, { attributes: true, attributeFilter: ['hidden'] }); });
+		sync();
+		return card;
+	},
+
 	sec: function(key, title, body, gist, dflt) {
 		var n = mm.section(key, title, body, gist, dflt);
 		(this.secs = this.secs || {})[key] = n;
@@ -1149,9 +1210,8 @@ return view.extend({
 					goes.length ? E('span', { 'class': 'mm-faint' }, ' · ' + _('kept: %s').format(goes.join(', '))) : '']), btn])]);
 			ul.appendChild(li);
 		});
-		var card = this.sec('set-saved', _('Saved modems not plugged in'), [ul, say,
-			E('p', { 'class': 'mm-faint' }, _('A modem you will not plug in again, or one replaced by another: forget it, and its name and settings do not pass to the next one.'))],
-			N_(ids.length, '%d modem', '%d modems').format(ids.length), true);
+		var card = this.part(_('Saved modems not plugged in'), [ul, say,
+			E('p', { 'class': 'mm-faint' }, _('A modem you will not plug in again, or one replaced by another: forget it, and its name and settings do not pass to the next one.'))]);
 		card.hidden = !ids.length;
 		return card;
 	},
@@ -1178,7 +1238,7 @@ return view.extend({
 	orphansCard: function() {
 		var self = this, ul = E('ul', { 'class': 'mm-thrs mm-orphans' }), note = E('p', { 'class': 'mm-faint' }),
 			say = E('p', { 'class': 'mm-faint mm-orphans-say', role: 'status' });
-		var card = this.sec('set-orphans', _('Interfaces without a modem'), [ul, say, note], '', true);
+		var card = this.part(_('Interfaces without a modem'), [ul, say, note]);
 		card.hidden = true;
 		function day(t) { return new Date(t * 1000).toLocaleDateString(mm.LANG); }
 		function fill() {
@@ -1394,6 +1454,71 @@ return view.extend({
 		return card;
 	},
 
+	/* the router's and the modems' heat, the memory, the processor (the owner, 2026-12-21: «все это на выбор, и
+	 * тресхолды и температуры»): mgr_health.c reads medvemodem.health; the bot and the SMS alerts say it */
+	healthCard: function() {
+		var self = this, h = this.hl = {};
+		function box(id, label) {
+			var b = E('input', { type: 'checkbox', id: 'mm-hl-' + id });
+			h[id] = b;
+			return E('label', { 'class': 'mm-check', 'for': 'mm-hl-' + id }, [b, ' ' + label]);
+		}
+		function field(id, label, lo, hi) {
+			var i = E('input', { type: 'number', 'class': 'mm-input mm-num', id: 'mm-hl-' + id, min: String(lo), max: String(hi), step: '1' });
+			h[id] = i;
+			return E('label', { 'class': 'mm-field', 'for': 'mm-hl-' + id }, [E('span', { 'class': 'mm-dim' }, label), i]);
+		}
+		h.sms = E('select', { 'class': 'mm-select', id: 'mm-hl-sms' }, [
+			E('option', { value: 'hot' }, _('Only the dangerous ones')), E('option', { value: 'all' }, _('All, with their ends')),
+			E('option', { value: 'off' }, _('Do not send'))]);
+		h.now = E('p', { 'class': 'mm-faint mm-hl-now', role: 'status' });
+		h.out = E('p', { 'class': 'mm-faint mm-hl-out', role: 'status' });
+		var card = this.sec('set-health', _('Heat, memory and processor'), [
+			h.now,
+			box('router_heat', _('The router\'s temperature')), field('router_warm', _('Warm, °C'), 30, 150), field('router_hot', _('Dangerous, °C'), 30, 160),
+			box('modem_heat', _('A modem\'s temperature (read every 5 minutes)')), field('modem_warm', _('Warm, °C'), 30, 150), field('modem_hot', _('Dangerous, °C'), 30, 160),
+			box('memory', _('The router\'s memory running out')), field('mem_pct', _('Free below, %'), 1, 90), field('mem_mb', _('or below, MB'), 1, 4096),
+			box('cpu', _('The router\'s processor busy for long')), field('cpu_pct', _('Busy from, %'), 10, 100), field('cpu_min', _('For, min'), 1, 240),
+			E('label', { 'class': 'mm-field', 'for': 'mm-hl-sms' }, [E('span', { 'class': 'mm-dim' }, _('By SMS')), h.sms]),
+			E('div', { 'class': 'mm-actions' }, [E('button', { type: 'button', 'class': 'mm-btn is-primary mm-hl-save', click: mm.busy(function() { return self.healthSave(); }) }, _('Save'))]),
+			h.out,
+			E('p', { 'class': 'mm-faint' }, _('A level is said when two readings in a row agree and its end when the value falls 5 below the threshold, at most once in 30 minutes. The Telegram bot says every change; SMS go through the SMS alerts above.')),
+			E('p', { 'class': 'mm-faint' }, _('A modem\'s temperature is known only if the modem reports it and its AT port is not held by ModemManager or QModem. Paused modems are not asked.'))]);
+		this.healthLoad();
+		return card;
+	},
+
+	healthLoad: function() {
+		var h = this.hl, dflt = { router_warm: '80', router_hot: '95', modem_warm: '75', modem_hot: '85', mem_pct: '10', mem_mb: '20', cpu_pct: '90', cpu_min: '10' };
+		return Promise.all([uciGet('medvemodem', 'health'), getStatus().catch(function() { return {}; })]).then(function(rr) {
+			var v = ((rr[0] && rr[0].values) || {}).health || {}, n = (((rr[1] || {}).kernel || {}).health) || {}, now = [];
+			h.exists = !!v['.name'];
+			['router_heat', 'modem_heat', 'memory', 'cpu'].forEach(function(k) { h[k].checked = v[k] !== '0'; });
+			Object.keys(dflt).forEach(function(k) { h[k].value = v[k] || dflt[k]; });
+			h.sms.value = ['hot', 'all', 'off'].indexOf(v.sms) >= 0 ? v.sms : 'hot';
+			if (typeof n.router_c === 'number') now.push(_('router %s °C').format(n.router_c));
+			if (typeof n.mem_avail_mb === 'number') now.push(_('free memory %s MB').format(num(n.mem_avail_mb)));
+			if (typeof n.cpu_pct === 'number') now.push(_('processor %s %%').format(n.cpu_pct));
+			text(h.now, now.length ? _('Now: %s.').format(now.join(', ')) : '');
+		}, function() {});
+	},
+
+	healthSave: function() {
+		var self = this, h = this.hl, values = {};
+		function n(k, lo, hi, d) { var v = parseInt(h[k].value, 10); return String(v >= lo && v <= hi ? v : d); }
+		['router_heat', 'modem_heat', 'memory', 'cpu'].forEach(function(k) { values[k] = h[k].checked ? '1' : '0'; });
+		Object.assign(values, { router_warm: n('router_warm', 30, 150, 80), router_hot: n('router_hot', 30, 160, 95),
+			modem_warm: n('modem_warm', 30, 150, 75), modem_hot: n('modem_hot', 30, 160, 85), mem_pct: n('mem_pct', 1, 90, 10),
+			mem_mb: n('mem_mb', 1, 4096, 20), cpu_pct: n('cpu_pct', 10, 100, 90), cpu_min: n('cpu_min', 1, 240, 10), sms: h.sms.value });
+		if (+values.router_hot < +values.router_warm || +values.modem_hot < +values.modem_warm) {
+			text(h.out, _('The dangerous threshold is below the warm one.'));
+			return Promise.resolve();
+		}
+		return (h.exists ? uciSet('medvemodem', 'health', values) : uciAdd('medvemodem', 'health', 'health', values))
+			.then(function() { return uciCommit('medvemodem'); })
+			.then(function() { text(h.out, _('Saved.')); return self.healthLoad(); }, function(e) { text(h.out, _('Not saved: %s.').format(failText(e))); });
+	},
+
 	alertsContactAdd: function() {
 		var self = this, a = this.al, name = String(a.cName.value || '').trim(), number = String(a.cNumber.value || '').replace(/[\s()\-]/g, '');
 		if (!name || /[\x00-\x1f]/.test(name)) { text(a.out, _('Name: without control characters.')); return Promise.resolve(); }
@@ -1403,7 +1528,7 @@ return view.extend({
 			var book = (r && r.values) || {}, keys = Object.keys(book);
 			if (keys.length >= 20) { text(a.out, _('The book holds up to %d numbers.').format(20)); return; }
 			if (keys.some(function(k) { return words(book[k].number) === number; })) { text(a.out, _('This number is already in the book.')); return; }
-			return uciAdd('medvemodem', 'contact', null, { name: name.slice(0, 40), number: number }).then(function(r) {
+			return uciAdd('medvemodem', 'contact', mm.contactId(), { name: name.slice(0, 40), number: number }).then(function(r) {
 				/* the number just added is the one meant to get the alerts: ticked, not saved yet */
 				if (r && r.section) a.fresh = r.section;
 				return uciCommit('medvemodem');
@@ -1647,8 +1772,11 @@ return view.extend({
 			E('label', { 'class': 'mm-field', 'for': 'mm-failover_flush' }, [E('span', { 'class': 'mm-dim' }, _('Connections to drop on a switch')), p.fl]),
 			E('p', { 'class': 'mm-faint' }, _('After failover, existing connections stay bound to the old IP until timeout. Flushing forces immediate reconnection via the new uplink. Per-uplink flushing requires the conntrack package; otherwise the entire table is flushed.')),
 			E('p', { 'class': 'mm-faint mm-hooks-note' }, _('Your own scripts: put them in /etc/hotplug.d/medvemodem/. They run on a switch (ACTION=switch, DEVICE, PREVIOUS), a failover move (ACTION=failover), a modem\'s session up or down (ACTION=session, DEVICE_ID, STATE, INTERFACE), a recovery step, a modem\'s arrival or departure, and when the internet works again (ACTION=ready, DEVICE, LEVEL).'))];
+		/* the headings go with what they head: in «Базовый» they stood empty (the owner, 2026-12-20: «не раскрываются») */
+		var fine = this.group(_('Fine tuning')), own = this.group(_('Your scripts'));
+		this.foFine.push(fine, own);
 		return this.sec('set-fo', _('Backup channel'), [this.group(_('Switching')), p.f[1], p.f[2], p.d[1], p.d[2],
-			this.group(_('Fine tuning'))].concat(this.foFine.slice(0, -1), [this.group(_('Your scripts')), this.foFine[this.foFine.length - 1]]));
+			fine].concat(this.foFine.slice(0, -3), [own, this.foFine[this.foFine.length - 3]]));
 	},
 
 	/*
@@ -2095,11 +2223,12 @@ return view.extend({
 			E('dl', { 'class': 'mm-kv' }, [E('dt', {}, _('State')), E('dd', {}, info)]),
 			E('div', { 'class': 'mm-actions' }, [btn, del]), out, log,
 			/* which families it suits (the owner, 2026-10-31: «для каких семейств он может быть лучше, но точно не для просто
-			 * qmi»; HANDOFF 71: QModem preferred for the FM350 and Quectel) */
+			 * qmi»; HANDOFF 71: QModem preferred for Quectel; 2026-12-17: not for the FM350, the engine's own AT dial is
+			 * lighter and steadier) */
 			E('p', { 'class': 'mm-qm-when' }, [E('strong', {}, _('When it is worth it:')), ' ',
-				_('Fibocom FM350-GL and Quectel modules (RM5xx, EM/EP06, EC2x): QModem is made for their USB modes and AT commands.')]),
+				_('Quectel modules (RM5xx, EM12 / EM160, EC2x): QModem is made for their USB modes and AT commands.')]),
 			E('p', { 'class': 'mm-qm-when' }, [E('strong', {}, _('When it is not needed:')), ' ',
-				_('modems that ModemManager drives over plain QMI or MBIM (Foxconn T99W175, Dell DW5821e / T77W968, Sierra, Telit, Fibocom L850 / L860), modems with a router inside (Huawei HiLink, ZTE, UFI sticks) and phones. There it adds nothing and is one more program at the modem. Without QModem MedveModem connects an FM350 by itself.')]),
+				_('modems that ModemManager drives over plain QMI or MBIM (Foxconn T99W175, Dell DW5821e / T77W968, Quectel EP06, Sierra, Telit, Fibocom L850 / L860), modems with a router inside (Huawei HiLink, ZTE, UFI sticks) and phones. There it adds nothing and is one more program at the modem. Fibocom FM350-GL: MedveModem dials it by itself over AT, which is lighter and steadier.')]),
 			E('p', { 'class': 'mm-faint' }, _('Required for modems assigned to QModem (Quectel or manually selected). Installs QModem core only (no QModem LuCI UI), built by MedveModem for this OpenWrt release, with dependencies from router feeds. Aborts if dependencies are missing. QModem manages only modems handed over by MedveModem. Note: QModem\'s license prohibits commercial use.'))]);
 		card.id = 'qmodem';
 		this.qmGist = card.querySelector('.mm-sec-gist');
@@ -2329,7 +2458,15 @@ return view.extend({
 				E('th', {}, _('Running for')), E('th', {}, _('Restarts'))])),
 			E('tbody', {}, rows.map(function(r) { return E('tr', {}, r.map(function(c, i) { return E('td', { 'class': i === 1 || i === 2 ? 'num mm-mono' : '' }, c); })); }))]);
 		var foot = typeof eng.router_up_s === 'number' ? E('p', { 'class': 'mm-faint' }, _('The router has been running for %s.').format(up(eng.router_up_s))) : '';
-		v.procs.replaceChildren(tb, foot);
+		/* why the service last started (the owner, 2026-12-21) */
+		var st = eng.start || {}, why = {
+			boot: _('Last start of the service: with the router.'),
+			update: st.from ? _('Last start of the service: an update from version %s.').format(st.from) : _('Last start of the service: an update.'),
+			restart: _('Last start of the service: a restart.'),
+			crash: _('Last start of the service: after a crash.')
+		}[st.why];
+		if (why && typeof st.ran_s === 'number') why += ' ' + _('The run before lasted %s.').format(up(st.ran_s));
+		v.procs.replaceChildren(tb, why ? E('p', { 'class': 'mm-faint mm-start-why' }, why) : '', foot);
 		v.procs.hidden = false;
 	},
 
@@ -2367,6 +2504,7 @@ return view.extend({
 	selfRefresh: function() {
 		var self = this;
 		return getStatus().then(function(st) {
+			if (self.head && self.head.mmEngine) self.head.mmEngine((st || {}).version);
 			self.svSelf = Object.assign({}, (st || {}).self || {}, { version: (st || {}).version, up_s: (st || {}).uptime });
 			self.svProcs = (st || {}).services || null;
 			self.serviceDraw();
@@ -2495,8 +2633,9 @@ return view.extend({
 	},
 
 	mmrRefresh: function() {
-		var m = this.mmr;
+		var m = this.mmr, self = this;
 		return getStatus().then(function(st) {
+			if (self.head && self.head.mmEngine) self.head.mmEngine((st || {}).version);
 			var mmb = (st || {}).modemmanager || {}, r = mmb.restart;
 			var trouble = mmb.installed === false ? '' : { timeout: _('does not answer the requests'), error: _('answers with an error'), unavailable: _('not running') }[mmb.backend];
 			m.node.hidden = !mmb.backend || mmb.backend === 'disabled' || mmb.installed === false;

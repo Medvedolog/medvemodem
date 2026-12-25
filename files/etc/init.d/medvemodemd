@@ -27,6 +27,9 @@ start_service() {
 	# the gentle poll: a page reads ModemManager at most once in this many seconds (0 = every 15 s)
 	config_get mm_poll_s core mm_poll_s 0
 
+	# the SMS recipients keep their contacts whatever moves in the file
+	/usr/libexec/medvemodem/contact-names
+
 	procd_open_instance
 	procd_set_param command "$PROG" -t "$settle_ms"
 	[ "$log_level" = debug ] && procd_append_param command -d

@@ -94,7 +94,8 @@ static void radio_forget_done(bool all)
 	size_t i;
 
 	json_object_object_foreach(radio_txn, id, t)
-		if (radio_done(t) && (all || now - json_object_get_int64(json_object_object_get(t, "at")) >= RADIO_DONE_S))
+		/* one whose settings are not written yet is not over (an outside audit, 2026-12-24) */
+		if (radio_done(t) && !json_object_get_boolean(json_object_object_get(t, "persist_pending")) && (all || now - json_object_get_int64(json_object_object_get(t, "at")) >= RADIO_DONE_S))
 			json_object_array_add(gone, json_object_new_string(id));
 	for (i = 0; i < json_object_array_length(gone); i++)
 		json_object_object_del(radio_txn, json_object_get_string(json_object_array_get_idx(gone, i)));
@@ -653,6 +654,14 @@ static bool radio_steps_ok(struct at_job *j, json_object *responses, const char 
 	return n > 0;
 }
 
+static bool radio_persist(const char *id, json_object *modes);
+static void radio_persist_plan(const char *id, json_object *t, json_object *modes);
+static void radio_persist_try(const char *id, json_object *t);
+static void radio_keep_at(const char *id, json_object *asked);
+static json_object *stored_settings(const char *id);
+static void modes_words(json_object *modes, char *buf, size_t size);
+static void radio_keep_previous(const char *id, json_object *t);
+
 static void radio_rollback(const char *id, const char *why)
 {
 	json_object *t = radio_txn_of(id), *rec = mm_registry_find(&registry, id), *srv;
@@ -675,14 +684,121 @@ static void radio_rollback(const char *id, const char *why)
 	    UBUS_STATUS_OK || !at_running(id, AT_RADIO)) {
 		/* the next uplink tick tries again, a few times */
 		radio_txn_set(t, tries >= 5 ? "rollback_failed" : "failed", reason);
-		if (tries >= 5)
+		if (tries >= 5) {
 			mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "radio-rollback", "could not start");
+			if (json_object_object_get(t, "applied_mono"))
+				radio_keep_previous(id, t);
+		}
 	}
 	json_object_put(srv);
 }
 
-static bool radio_persist(const char *id, json_object *modes);
-static void radio_keep_at(const char *id, json_object *asked);
+/* the settings read before a change, kept as the stored ones again */
+/* the modes the interface's settings are to hold: in the journal until they do */
+static void persist_values(json_object *modes, char *words, size_t size, const char **values)
+{
+	const char *pref = jstr(modes, "preferred");
+
+	modes_words(json_object_object_get(modes, "allowed"), words, size);
+	values[0] = words[0] ? words : NULL;
+	values[1] = words[0] && strchr(words, '|') && pref && strcmp(pref, "none") && strstr(words, pref) ? pref : NULL;
+}
+
+static bool persist_same(json_object *s, const char *allowed, const char *preferred)
+{
+	const char *a = jstr(s, "allowedmode"), *p = jstr(s, "preferredmode");
+
+	return !strcmp(a ? a : "", allowed ? allowed : "") && !strcmp(p ? p : "", preferred ? preferred : "");
+}
+
+/* the operator wrote another mode into the settings while ours was owed: theirs (an outside audit, 2026-12-24) */
+static bool persist_overtaken(const char *id, json_object *t)
+{
+	json_object *from = json_object_object_get(t, "persist_from"), *s = stored_settings(id);
+	const char *values[2];
+	char words[24];
+
+	if (!from)
+		return false;		/* a journal of an engine before this one */
+	persist_values(json_object_object_get(t, "persist_modes"), words, sizeof(words), values);
+	return !persist_same(s, jstr(from, "allowedmode"), jstr(from, "preferredmode")) && !persist_same(s, values[0], values[1]);
+}
+
+/* the modem is forgotten: what is still owed to its interface goes with it */
+void radio_forget(const char *id)
+{
+	json_object *t = radio_txn ? json_object_object_get(radio_txn, id) : NULL;
+
+	if (!t || !json_object_object_get(t, "persist_pending"))
+		return;
+	json_object_object_del(t, "persist_pending");
+	if (radio_done(t))
+		json_object_object_del(radio_txn, id);
+	radio_txn_save();
+}
+
+static void radio_persist_plan(const char *id, json_object *t, json_object *modes)
+{
+	/* what the settings hold now; of two plans in a row, before the first */
+	if (!json_object_get_boolean(json_object_object_get(t, "persist_pending"))) {
+		json_object *s = stored_settings(id), *from = json_object_new_object();
+
+		if (jstr(s, "allowedmode"))
+			json_object_object_add(from, "allowedmode", json_object_new_string(jstr(s, "allowedmode")));
+		if (jstr(s, "preferredmode"))
+			json_object_object_add(from, "preferredmode", json_object_new_string(jstr(s, "preferredmode")));
+		json_object_object_add(t, "persist_from", from);
+	}
+	json_object_object_add(t, "persist_modes", json_object_get(modes));
+	json_object_object_add(t, "persist_pending", json_object_new_boolean(1));
+}
+
+static void radio_persist_try(const char *id, json_object *t)
+{
+	json_object *rec = mm_registry_find(&registry, id), *srv;
+	bool known;
+
+	if (persist_overtaken(id, t)) {
+		ULOG_INFO("radio %s: the network mode was set by hand meanwhile, the one owed is dropped\n", id);
+		json_object_object_del(t, "persist_pending");
+		radio_txn_save();
+		return;
+	}
+	/* not found yet after a restart, away or frozen: radio_persist() has nothing to do then, which is not «written» */
+	if (!rec || !json_object_get_boolean(json_object_object_get(rec, "present")) || frozen(id))
+		return;
+	srv = served(rec);
+	known = !!jstr(json_object_object_get(srv, "session"), "proto");
+	json_object_put(srv);
+	if (known && radio_persist(id, json_object_object_get(t, "persist_modes"))) {
+		json_object_object_del(t, "persist_pending");
+		radio_txn_save();
+	}
+}
+
+static void radio_keep_previous(const char *id, json_object *t)
+{
+	json_object *want = json_object_object_get(t, "want"), *prev = json_object_object_get(t, "previous");
+	const char *via = jstr(t, "via");
+
+	if (via && !strcmp(via, "at") && !json_object_object_get_ex(want, "cell_lock", NULL)) {
+		json_object *was = json_object_new_object();
+
+		if (json_object_object_get(want, "modes"))
+			json_object_object_add(was, "modes", json_object_get(json_object_object_get(prev, "modes")));
+		if (json_object_object_get(want, "bands"))
+			json_object_object_add(was, "bands", json_object_get(json_object_object_get(prev, "bands")));
+		radio_keep_at(id, was);
+		json_object_put(was);
+	}
+	/* a journal of an engine before this one may lack persist_modes: a change that was applied with modes kept them */
+	if (via && !strcmp(via, "modemmanager") && (json_object_object_get(t, "persist_modes") ||
+	    (json_object_object_get(t, "applied_mono") && json_object_object_get(want, "modes")))) {
+		radio_persist_plan(id, t, json_object_object_get(prev, "modes"));
+		radio_txn_save();	/* before the write: a restart in the middle writes it again */
+		radio_persist_try(id, t);
+	}
+}
 
 /* a band of a technology the modes asked leave off is not written (r57) nor read back: the FM350 drops it */
 static bool radio_band_on(json_object *modes, const char *band)
@@ -798,39 +914,35 @@ bool radio_txn_done(struct at_job *j, json_object *responses, const char *error,
 			return false;
 		}
 		json_object_object_add(t, "applied_mono", json_object_new_int64(now_mono_ms()));
-		radio_txn_set(t, json_object_get_boolean(json_object_object_get(t, "watch")) ? "waiting" : "applied", NULL);
 		/* r34.1: the settings of a modem on the engine's AT port kept in its own settings, written again when lost */
 		if (jstr(t, "via") && !strcmp(jstr(t, "via"), "at") && !json_object_object_get_ex(json_object_object_get(t, "want"), "cell_lock", NULL))
 			radio_keep_at(j->device_id, json_object_object_get(t, "want"));
+		/* the technologies taken, the order the modem's own: that order is kept, OpenWrt's proto fails on another */
+		if (jstr(responses, "preferred_held") && json_object_object_get(json_object_object_get(t, "want"), "modes")) {
+			json_object_object_add(json_object_object_get(json_object_object_get(t, "want"), "modes"), "preferred",
+					       json_object_new_string(jstr(responses, "preferred_held")));
+			ULOG_INFO("radio %s: the technologies are taken, the modem keeps %s first\n", j->device_id,
+				  jstr(responses, "preferred_held"));
+		}
 		/* (a) a mode through ModemManager: kept where proto modemmanager reads it */
 		if (jstr(t, "via") && !strcmp(jstr(t, "via"), "modemmanager") &&
 		    json_object_object_get(json_object_object_get(t, "want"), "modes")) {
-			json_object_object_add(t, "persist_modes", json_object_get(json_object_object_get(json_object_object_get(t, "want"), "modes")));
-			if (!radio_persist(j->device_id, json_object_object_get(t, "persist_modes")))
-				json_object_object_add(t, "persist_pending", json_object_new_boolean(1));
+			radio_persist_plan(j->device_id, t, json_object_object_get(json_object_object_get(t, "want"), "modes"));
 		}
+		/* journalled with all of the above: an engine restarted while it waits knows what the settings held (an outside
+		 * audit, 2026-12-24: the way back left the mode that lost the internet in them) */
+		radio_txn_set(t, json_object_get_boolean(json_object_object_get(t, "watch")) ? "waiting" : "applied", NULL);
+		if (json_object_get_boolean(json_object_object_get(t, "persist_pending")))
+			radio_persist_try(j->device_id, t);
 		if (!strcmp(jstr(t, "state"), "applied"))
 			radio_settled(j->device_id, t);
 		json_object_object_add(reply, "change", json_object_get(t));
 	} else {
 		radio_txn_set(t, ok ? "rolled_back" : "rollback_failed", ok ? jstr(t, "why") : error ? error : "the modem refused the old settings");
-		if (ok && jstr(t, "via") && !strcmp(jstr(t, "via"), "at") &&
-		    !json_object_object_get_ex(json_object_object_get(t, "want"), "cell_lock", NULL)) {
-			json_object *was = json_object_new_object(), *prev = json_object_object_get(t, "previous"), *w = json_object_object_get(t, "want");
-
-			if (json_object_object_get(w, "modes"))
-				json_object_object_add(was, "modes", json_object_get(json_object_object_get(prev, "modes")));
-			if (json_object_object_get(w, "bands"))
-				json_object_object_add(was, "bands", json_object_get(json_object_object_get(prev, "bands")));
-			radio_keep_at(j->device_id, was);
-			json_object_put(was);
-		}
-		/* the mode read before the change, kept as the stored one again */
-		if (ok && jstr(t, "via") && !strcmp(jstr(t, "via"), "modemmanager") && json_object_object_get(t, "persist_modes")) {
-			json_object_object_add(t, "persist_modes", json_object_get(json_object_object_get(json_object_object_get(t, "previous"), "modes")));
-			if (!radio_persist(j->device_id, json_object_object_get(t, "persist_modes")))
-				json_object_object_add(t, "persist_pending", json_object_new_boolean(1));
-		}
+		/* a way back that failed keeps the old settings too: the change that lost the internet is not written again at the
+		 * next connect (an outside audit, 2026-12-23) */
+		if (ok || json_object_object_get(t, "applied_mono"))
+			radio_keep_previous(j->device_id, t);
 		mm_history_add(&history, j->device_id, (long long)time(NULL), now_mono_ms(), "radio-rollback", ok ? "done" : "failed");
 		ULOG_WARN("radio %s: rollback %s\n", j->device_id, ok ? "done" : "failed");
 	}
@@ -930,15 +1042,13 @@ static bool radio_persist(const char *id, json_object *modes)
 {
 	static const char *const keys[] = { "allowedmode", "preferredmode" };
 	json_object *rec = mm_registry_find(&registry, id), *r;
-	const char *values[2], *pref = jstr(modes, "preferred"), *st;
+	const char *values[2], *st;
 	char words[24];
 	bool done;
 
 	if (!rec || !modes || frozen(id) || !under_mm_proto(rec))
 		return true;
-	modes_words(json_object_object_get(modes, "allowed"), words, sizeof(words));
-	values[0] = words[0] ? words : NULL;
-	values[1] = words[0] && strchr(words, '|') && pref && strcmp(pref, "none") && strstr(words, pref) ? pref : NULL;
+	persist_values(modes, words, sizeof(words), values);
 	if (!device_options_set(id, keys, values, 2))
 		return false;
 	r = config_apply_device(id);
@@ -1057,7 +1167,12 @@ static void radio_safety_net(void)
 		    rec_busy(id) || at_running(id, AT_RADIO))
 			continue;
 		st = jstr(t, "state");
-		if (st && (!strcmp(st, "applying") || !strcmp(st, "waiting") || !strcmp(st, "rolling_back")))
+		if (st && (!strcmp(st, "applying") || !strcmp(st, "waiting") || !strcmp(st, "rolling_back") ||
+			   /* about to be written back by the rollback: not by this one meanwhile (the owner's T99W175, 2026-12-23) */
+			   !strcmp(st, "failed")))
+			continue;
+		/* the mode that belongs in the settings is not written yet: what they hold is the wrong one */
+		if (json_object_get_boolean(json_object_object_get(t, "persist_pending")))
 			continue;
 		srv = served(rec);
 		sess = json_object_object_get(srv, "session");
@@ -1323,15 +1438,17 @@ void radio_mgr_tick(void)
 	long long now = now_mono_ms();
 
 	radio_guard_tick();
+	/* a stored mode the interface did not take yet (another transaction ran); before the safety net, which gives the modem
+	 * what is stored (an outside audit, 2026-12-24) */
+	if (radio_txn) {
+		json_object_object_foreach(radio_txn, pid, pt)
+			if (json_object_get_boolean(json_object_object_get(pt, "persist_pending")))
+				radio_persist_try(pid, pt);
+	}
 	radio_safety_net();
 	radio_keep_at_tick();
 	if (!radio_txn)
 		return;
-	/* a stored mode the interface did not take yet (another transaction ran) */
-	json_object_object_foreach(radio_txn, pid, pt)
-		if (json_object_get_boolean(json_object_object_get(pt, "persist_pending")) &&
-		    radio_persist(pid, json_object_object_get(pt, "persist_modes")))
-			json_object_object_del(pt, "persist_pending");
 	radio_forget_done(false);
 	json_object_object_foreach(radio_txn, id, t) {
 		const char *state = jstr(t, "state");
@@ -1633,6 +1750,140 @@ int m_radio_confirm(struct ubus_context *ctx, struct ubus_object *obj,
 	rc = reply_json(ctx, req, NULL, o);
 	json_object_put(o);
 	return rc;
+}
+
+/*
+ * The modem's radio settings, the same block whoever drives it (spec 25.9.12):
+ * network mode (allowed technologies and the preferred one), bands now and
+ * possible, and how they were read (via). ModemManager's own report for a
+ * modem it holds; for one QModem or the engine drives, the last reading of
+ * `ubus call medvemodem radio` (QModem's modem_ctrl.sh, or the profile's AT
+ * dialect), with its age. writable: a change can be carried out (stage 2,
+ * radio_set); change: the last one and where it stands.
+ */
+json_object *radio_view(json_object *dev)
+{
+	json_object *o = json_object_new_object(), *mm = json_object_object_get(dev, "modemmanager");
+	json_object *prof = json_object_object_get(json_object_object_get(dev, "profile"), "radio");
+	json_object *cached = radio_cache ? json_object_object_get(radio_cache, jstr(dev, "device_id") ? jstr(dev, "device_id") : "") : NULL;
+	const char *ctl = jstr(json_object_object_get(dev, "owner"), "control"), *dialect = prof ? jstr(prof, "dialect") : NULL;
+	const char *via = "none", *why = NULL;
+	bool qm = ctl && !strcmp(ctl, "qmodem");
+
+	if (cached && json_object_get_int64(json_object_object_get(cached, "generation")) !=
+		      json_object_get_int64(json_object_object_get(dev, "generation")))
+		cached = NULL;
+	if (mm && ctl && !strcmp(ctl, "modemmanager"))
+		via = "modemmanager";
+	else if (cached && !strcmp(jstr(cached, "via"), qm ? "qmodem" : "at"))
+		via = jstr(cached, "via");
+	else if (qm)
+		why = "QModem drives this modem: not read yet, `ubus call medvemodem radio` reads it through QModem";
+	else if (dialect && mm_radio_commands(dialect))
+		why = "not read yet: `ubus call medvemodem radio` reads it over AT";
+	else if (prof)
+		why = "the engine has no AT reader for this modem's dialect yet";
+	/* a HiLink or UFI is driven by its own router: «nobody drives it» read wrong (the owner, 2026-10-20) */
+	else if (ctl && !strcmp(ctl, "hilink"))
+		why = "the modem's own router holds the radio settings: set them on its web page";
+	else
+		why = "no owner reports the radio settings";
+	json_object_object_add(o, "via", json_object_new_string(via));
+	json_object_object_add(o, "dialect", dialect ? json_object_new_string(dialect) : NULL);
+	if (!strcmp(via, "modemmanager")) {
+		json_object_object_add(o, "modes", json_object_get(json_object_object_get(mm, "current_modes")));
+		json_object *nw = mm_modes_narrowed(json_object_object_get(mm, "supported_modes"), json_object_object_get(mm, "supported_bands"),
+						    json_object_object_get(mm, "port_types"));
+
+		if (nw) {
+			/* ModemManager narrowed to the one mode the modem stored: offer what its bands allow; a mode MM does not
+			 * offer is written to the modem through QMI (mm_radio_plan) */
+			json_object *pos = json_object_object_get(nw, "possible"), *combos = json_object_new_array(), *all, *no2g;
+			size_t i;
+
+			for (i = 0; i < json_object_array_length(pos); i++) {
+				json_object *c = json_object_new_object(), *a = json_object_new_array();
+
+				json_object_array_add(a, json_object_get(json_object_array_get_idx(pos, i)));
+				json_object_object_add(c, "allowed", a);
+				json_object_object_add(c, "preferred", NULL);
+				json_object_array_add(combos, c);
+			}
+			all = json_object_new_object();
+			json_object_object_add(all, "allowed", json_object_get(pos));
+			json_object_object_add(all, "preferred", NULL);
+			json_object_array_add(combos, all);
+			if (json_object_array_length(pos) > 2 && !strcmp(json_object_get_string(json_object_array_get_idx(pos, 0)), "2g")) {
+				json_object *a = json_object_new_array();
+
+				no2g = json_object_new_object();
+				for (i = 1; i < json_object_array_length(pos); i++)
+					json_object_array_add(a, json_object_get(json_object_array_get_idx(pos, i)));
+				json_object_object_add(no2g, "allowed", a);
+				json_object_object_add(no2g, "preferred", NULL);
+				json_object_array_add(combos, no2g);
+			}
+			json_object_object_add(o, "supported_modes", combos);
+			json_object_object_add(o, "narrowed", nw);
+		} else {
+			json_object_object_add(o, "supported_modes", json_object_get(json_object_object_get(mm, "supported_modes")));
+		}
+		json_object_object_add(o, "bands", json_object_get(json_object_object_get(mm, "current_bands")));
+		json_object_object_add(o, "supported_bands", json_object_get(json_object_object_get(mm, "supported_bands")));
+		/* ModemManager has no cell lock: a T99's own (AT^LTE_LOCK?) comes from the engine's AT reading beside it */
+		if (cached && !strcmp(jstr(cached, "via"), "at") &&
+		    json_object_object_get(json_object_object_get(cached, "radio"), "cell_lock_rats")) {
+			json_object *cr = json_object_object_get(cached, "radio");
+
+			json_object_object_add(o, "cell_lock", json_object_get(json_object_object_get(cr, "cell_lock")));
+			json_object_object_add(o, "cell_lock_rats", json_object_get(json_object_object_get(cr, "cell_lock_rats")));
+		}
+	} else if (strcmp(via, "none")) {
+		json_object_object_foreach(json_object_object_get(cached, "radio"), k, v)
+			json_object_object_add(o, k, json_object_get(v));
+		json_object_object_add(o, "age_s", json_object_new_int64((now_mono_ms() -
+			json_object_get_int64(json_object_object_get(cached, "at"))) / 1000));
+	}
+	/* stage 2: who can carry out a change (`ubus call medvemodem radio_set`) */
+	{
+		const char *nowrite = NULL;
+
+		if (!strcmp(via, "none"))
+			nowrite = "read the settings first";
+		else if (!strcmp(via, "at") && !(dialect && (!strcmp(dialect, "quectel") ||
+							   !strcmp(dialect, "quectel-ep06") || !strncmp(dialect, "foxconn-", 8) ||
+							   !strcmp(dialect, "fibocom-mtk"))))
+			nowrite = "writing this modem's AT dialect is not done yet";
+		else if (!strcmp(via, "at") && !strcmp(dialect, "quectel-ep06") &&
+			 !json_object_object_get(json_object_object_get(cached, "radio"), "cell_lock_rats"))
+			nowrite = "this EP06 firmware did not return a safe QNWLOCK state";
+		else if (!strcmp(via, "at") && !strcmp(dialect, "quectel") &&
+			 !json_object_object_get(json_object_object_get(json_object_object_get(cached, "radio"), "raw"), "mode_pref") &&
+			 !json_object_object_get(json_object_object_get(cached, "radio"), "cell_lock_rats"))
+			nowrite = "this Quectel generation (QCFG) is read only for now";
+		else if (!strcmp(via, "at") && !strcmp(dialect, "fibocom-mtk") &&
+			 !json_object_object_get(json_object_object_get(json_object_object_get(cached, "radio"), "raw"), "gtact"))
+			nowrite = "the modem did not answer AT+GTACT?: read only";
+		else if (!strcmp(via, "at") && strncmp(dialect, "foxconn-", 8) == 0 &&
+			 !json_object_object_get(json_object_object_get(json_object_object_get(cached, "radio"), "raw"), "slmode"))
+			nowrite = "the modem did not answer AT^SLMODE?: read only";
+		if (dialect && !strcmp(via, "at") && (!strcmp(dialect, "quectel-ep06") ||
+						     (!strcmp(dialect, "quectel") && !json_object_object_get(json_object_object_get(
+							     json_object_object_get(cached, "radio"), "raw"), "mode_pref"))))
+			json_object_object_add(o, "cell_lock_only", json_object_new_boolean(true));
+		json_object_object_add(o, "writable", json_object_new_boolean(!nowrite));
+		if (nowrite)
+			json_object_object_add(o, "why_read_only", json_object_new_string(nowrite));
+	}
+	{
+		json_object *change = radio_change_view(jstr(dev, "device_id") ? jstr(dev, "device_id") : "");
+
+		if (change)
+			json_object_object_add(o, "change", change);
+	}
+	if (why)
+		json_object_object_add(o, "why", json_object_new_string(why));
+	return o;
 }
 
 void radio_mgr_stop(void)

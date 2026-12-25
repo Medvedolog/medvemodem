@@ -14,7 +14,9 @@ function cardOf(id, result) {
     if (index(ids, id) < 0) ids = state.deviceIds;
     let n = index(ids, id), total = length(ids);
     // the data's own time beside the page's (audit R07: an old green card said «Обновлено» now while the engine was down)
-    return ui.card(state.deviceSafe[id], {n:n + 1, total, main:ui.mainId(view()) == id, pinned:view().uplinks?.pin == id, pinnedOther:!!view().uplinks?.pin && !!state.deviceSafe[view().uplinks.pin] && view().uplinks.pin != id, control:CONTROL, now:time(),
+    let v = view(), dev = null, today = null;
+    for (let p in (v.uplinks?.paths || [])) if (p.id == id) { dev = p.device; today = p.today; }
+    return ui.card(state.deviceSafe[id], {temp:v.temps[id], rate:dev ? v.rates?.[dev] : null, dev, today, n:n + 1, total, main:ui.mainId(view()) == id, pinned:view().uplinks?.pin == id, pinnedOther:!!view().uplinks?.pin && !!state.deviceSafe[view().uplinks.pin] && view().uplinks.pin != id, control:CONTROL, now:time(),
         readAt:state.devicesReadAt, stale:state.engine != 'ok' || time() - (state.devicesReadAt || 0) > 3 * REFRESH_SECONDS,
         prev:ui.shortKey(state.deviceSafe[ids[(n + total - 1) % total]]),
         next:ui.shortKey(state.deviceSafe[ids[(n + 1) % total]]), result});
@@ -133,7 +135,7 @@ function draftFresh() {
 }
 function onExclude(pressed, answer, edit) {
     let cands = excludeCands();
-    if (pressed.kind == 'exclude_cancel') { state.exDraft = null; answer(lang.T('Changes discarded', 'Изменения отменены')); edit({text:ui.header(view()), markup:ui.menu()}); return; }
+    if (pressed.kind == 'exclude_cancel') { state.exDraft = null; answer(lang.T('Changes discarded', 'Изменения отменены')); edit({text:ui.header(view()), markup:ui.menu(view())}); return; }
     if (pressed.kind == 'exclude') { if (pressed.page == 0 && !state.exDraft) draftFresh(); answer(''); edit(ui.excludePage(cands, draftFresh(), pressed.page, CONTROL, time())); return; }
     if (!CONTROL) { answer(lang.T('Control disabled in LuCI', 'Управление отключено в LuCI')); edit(ui.excludePage(cands, draftFresh(), 0, false, time())); return; }
     let draft = draftFresh();

@@ -104,7 +104,7 @@ function onSettings(pressed, answer, mid) {
     if (op == 'mode') {
         let next = settings.nextMode(settingsInfo().events);
         let r = settingsCall('bot_set', {key:'events.mode', value:next});
-        if (r.ok && next != 'off' && live.notices.enabled != '1') r = settingsCall('bot_set', {key:'events.enabled', value:'1'});
+        if (r.ok && next != 'off' && !noticeOn('enabled')) r = settingsCall('bot_set', {key:'events.enabled', value:'1'});
         answer(r.ok ? '' : settings.errorWords(r.code));
     } else if (op == 'toggle') {
         let t = settings.TOGGLES[pressed.key], n = settingsInfo();

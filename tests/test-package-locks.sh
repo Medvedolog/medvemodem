@@ -17,6 +17,11 @@ for file in "$pkg" "$upd" "$ssh"; do
     }
 done
 grep -Fq 'pm_lock || fail' "$pkg"
+# QModem's installer holds the same one (audit of r70), by the same functions
+qm="$root/files/usr/libexec/medvemodem/qmodem-install"
+grep -Fq 'pm_lock || fail' "$qm"
+[ "$(grep -Fc "trap 'pm_unlock' EXIT" "$qm")" -eq 2 ]
+[ "$(sed -n '/^pm_lock() {/,/^}/p' "$qm")" = "$(sed -n '/^pm_lock() {/,/^}/p' "$pkg")" ]
 # the archive's run and addon, and the same two from the owfeed feed by name
 [ "$(grep -Fc 'pm_lock || fail' "$upd")" -eq 4 ]
 grep -Fq "trap 'pm_unlock' EXIT" "$pkg"

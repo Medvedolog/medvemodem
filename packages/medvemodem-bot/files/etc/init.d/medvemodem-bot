@@ -7,6 +7,12 @@ service_triggers() {
     procd_add_reload_trigger medvemodem-bot
 }
 
+# a stop by hand or by an update leaves a mark: the bot's next start tells it from a crash (the owner, 2026-12-21)
+stop_service() {
+    [ -d /tmp/medvemodem-bot ] && date +%s > /tmp/medvemodem-bot/stopped
+    return 0
+}
+
 start_service() {
     # Do not fork an unconfigured service into a respawn loop, and say why in words: the owner read
     # bare codes, or nothing at all for a bot switched off (2026-10-20). The checks themselves are in why

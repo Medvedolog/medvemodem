@@ -459,6 +459,36 @@ write:
 	return 1;
 }
 
+/*
+ * MediaTek (FM350): LTE registers on the attach context, cid 0. Left with no APN there, a re-registration in LTE alone
+ * takes the network's default bearer and our data context goes inactive while the dial reports it up (the owner's
+ * bench, 2026-12-20: +CGDCONT: 0,"IPV4V6","" and an empty +CGACT? after "only 4G"). Our APN and type are written
+ * there with the radio off, only when they differ. 1 written (a cold session follows), 0 nothing to do, -1 port lost.
+ */
+static int attach_context(struct run *r, int acid, const char *pdp, const char *apn)
+{
+	char cmd[160], cur_pdp[16] = "", cur_apn[80] = "";
+	int rc;
+
+	if ((rc = at(r, "AT+CGDCONT?", 10000)) < 0)
+		return -1;
+	if (rc == 1 && mm_dial_cgdcont(r->buf, acid, cur_pdp, sizeof(cur_pdp), cur_apn, sizeof(cur_apn)) &&
+	    !strcasecmp(cur_apn, apn) && !strcasecmp(cur_pdp, pdp))
+		return 0;
+	step(r, "attach context: our APN written with the radio off");
+	if (at(r, "AT+CFUN=4", 15000) < 0)
+		return -1;
+	snprintf(cmd, sizeof(cmd), "AT+CGDCONT=%d,\"%s\",\"%s\"", acid, pdp, apn);
+	if ((rc = at(r, cmd, 10000)) < 0)
+		return -1;
+	if (rc != 1)
+		step(r, "attach context: refused, left as it was");
+	/* the radio comes back whatever the answer: a modem left at CFUN=4 has no network at all */
+	if (at(r, "AT+CFUN=1", 15000) < 0)
+		return -1;
+	return 1;
+}
+
 json_object *mm_dial_at_run(const char *path, json_object *job, int settle_ms, char *err, size_t err_size)
 {
 	struct run r = { .err = err, .err_size = err_size };
@@ -489,6 +519,14 @@ json_object *mm_dial_at_run(const char *path, json_object *job, int settle_ms, c
 	/* the FM350's bands it forgot at a restart, before the network is waited for */
 	if (json_object_object_get(job, "gtact")) {
 		int g = gtact_restore(&r, json_object_object_get(job, "gtact"));
+
+		if (g < 0)
+			goto done;
+		if (g > 0)
+			cold = true;
+	}
+	if (*apn && json_object_object_get_ex(job, "attach_cid", &v)) {
+		int g = attach_context(&r, json_object_get_int(v), pdp, apn);
 
 		if (g < 0)
 			goto done;
@@ -566,7 +604,7 @@ json_object *mm_dial_at_run(const char *path, json_object *job, int settle_ms, c
 	dns = json_object_new_array();
 	snprintf(cmd, sizeof(cmd), "AT+CGCONTRDP=%d", cid);
 	if (at(&r, cmd, 10000) == 1)
-		mm_dial_cgcontrdp(r.buf, gw, dns);
+		mm_dial_cgcontrdp_for(r.buf, jstr(job, "apn"), NULL, gw, dns);
 	err[0] = '\0';
 	if (gw[0])
 		json_object_object_add(out, "gw", json_object_new_string(gw));

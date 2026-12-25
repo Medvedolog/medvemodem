@@ -62,7 +62,7 @@ function page(id, note) {
         if (length(row) == 4) { push(rows, row); row = []; }
     }
     if (q.limit_bytes) push(rows, [{text:T('🗑 Remove the limit', '🗑 Убрать лимит'), callback_data:'qd:' + key + ':' + st}]);
-    push(rows, [{text:T('◀️ Traffic limits', '◀️ Лимиты трафика'), callback_data:'v:q'}]);
+    push(rows, [{text:T('← Back to the modem', '← К модему'), callback_data:'m:' + key}, {text:T('🌐 Channels', '🌐 Каналы'), callback_data:'v:u'}]);
     return {text:join('\n', lines), markup:{inline_keyboard:rows}};
 }
 

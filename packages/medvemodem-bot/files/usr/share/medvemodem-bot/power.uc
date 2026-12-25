@@ -16,7 +16,7 @@ import * as ui from './ui.uc';
 import { T } from './lang.uc';
 import { CONTROL, state, testPath } from './conf.uc';
 import { enqueue } from './queue.uc';
-import { routerInfo } from './engine.uc';
+import { routerInfo } from './router.uc';
 
 const SERVICE = testPath('MEDVEMODEM_BOT_SERVICE', '/usr/libexec/medvemodem/service');
 const REBOOT = testPath('MEDVEMODEM_BOT_REBOOT', '/sbin/reboot');
@@ -84,6 +84,7 @@ function page(note) {
         push(rows, [{text:T('♻️ Restart MedveModem and modem services', '♻️ Перезапустить MedveModem и службы модемов'), callback_data:'pwf'}]);
         push(rows, [{text:T('🔁 Reboot the router', '🔁 Перезагрузить роутер'), callback_data:'pwb'}]);
     }
+    push(rows, [{text:T('🩺 Diagnostics report as a file', '🩺 Отчёт диагностики файлом'), callback_data:'kd'}]);
     push(rows, [{text:T('🔌 USB devices', '🔌 USB-устройства'), callback_data:'pu'}]);
     // while it runs: a refresh in place, so the next item is a press away once it is done (a tester, 2026-12-10)
     if (state.power && state.power.op != 'reboot') push(rows, [{text:T('🔄 Refresh', '🔄 Обновить'), callback_data:'pw'}]);

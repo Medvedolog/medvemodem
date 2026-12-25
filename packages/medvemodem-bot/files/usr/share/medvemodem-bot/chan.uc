@@ -11,6 +11,8 @@ import { T, W } from './lang.uc';
 import { CONTROL, state } from './conf.uc';
 import { enqueue } from './queue.uc';
 import { freshen, idByKey, view } from './engine.uc';
+import { histPage } from './chan_hist.uc';
+import { speedWords } from './speed.uc';
 
 const BG = '/usr/libexec/medvemodem/bg';
 const SPEED = '/usr/libexec/medvemodem/speedtest';
@@ -46,24 +48,25 @@ function manualOf(s, p) { return !!(p?.device && index(s.uplinks?.manual || [], 
 function movable(order, at, to) {
     return at >= 0 && to >= 0 && to < length(order) && !state.deviceSafe[order[at]]?.frozen && !state.deviceSafe[order[to]]?.frozen;
 }
-// two lines (the owner, 2026-12-08: «каналы точно так должны выглядеть?»): the name and its place, then the operator,
-// the delay and the signal
+// the name with its place, then the signal, the delay, today's traffic and the SIM's limit: «интернет есть» is what the green
+// dot says already (the owner, 2026-12-22)
 function line(s, p, n) {
-    let d = p.id ? s.devices[p.id] : null, extra = [];
-    if (d) {
-        push(extra, ui.opName(d));
-        if (type(d.uplink?.latency_ms) == 'int') push(extra, d.uplink.latency_ms + T(' ms', ' мс'));
-        if (ui.sigPct(d) != null) push(extra, T('signal ', 'сигнал ') + ui.sigPct(d) + '%');
-    }
-    extra = filter(extra, (x) => x);
-    return n + '. ' + (ui.NET_DOT[p.reach] || '⚪') + ' ' + ui.B(ui.channelName(s, p)) + ' — ' + ui.channelWords(p.role, p.reach) +
+    let id = ui.pathModem(s, p), d = id ? s.devices[id] : null, q = d ? ui.sigPct(d) : null, k = d?.quota;
+    let facts = ui.joined([q != null ? '📶 ' + q + ' %' : null, p.ms != null ? int(p.ms) + T(' ms', ' мс') : null,
+                           p.today != null ? T('today ', 'сегодня ') + ui.bytes(p.today) : null]), now = ui.rateWords(s.rates?.[p.device]);
+    let limit = k?.state && k.state != 'none' ? T('limit: ', 'лимит: ') + ui.quotaWords(k) : null;
+    let main = p.role == 'carrying' && p.reach == 'available', plain = main || p.role == 'backup_ready';
+    return n + '. ' + (ui.NET_DOT[p.reach] || '⚪') + ' ' + ui.B(ui.channelName(s, p)) + (d && ui.opName(d) ? ' · ' + ui.opName(d) : '') +
+           (main ? ' — ' + T('primary', 'основной') : plain ? '' : ' — ' + ui.channelWords(p.role, p.reach)) +
            (manualOf(s, p) ? ' · 🚫 ' + T('manual only', 'только вручную') : '') +
-           (length(extra) ? '\n      ' + ui.joined(extra) : '');
+           (facts ? '\n└ ' + facts : '') + (now ? '\n└ ' + now : '') + (limit ? '\n└ ' + limit : '');
 }
 
 function page(s, result) {
     let lines = ['🌐 ' + ui.B(T('Channels', 'Каналы')), ui.internetLine(s.uplinks)], rows = [], order = modemOrder(s), now = time();
-    let paths = listed(s);
+    let paths = listed(s), sum = 0;
+    for (let p in paths) sum += p.today || 0;
+    if (sum) push(lines, T('📊 Traffic today: ', '📊 Трафик за сегодня: ') + ui.B(ui.bytes(sum)));
     for (let i = 0; i < length(paths); i++) push(lines, line(s, paths[i], i + 1));
     if (state.speed) push(lines, '⏳ ' + sprintf(T('Speed test of “%s” is running…', 'Идёт замер скорости «%s»…'), ui.esc(state.speed.name)));
     let pinned = pinOf(s);
@@ -76,18 +79,18 @@ function page(s, result) {
     if (result) push(lines, '', result);
     if (CONTROL) {
         // two levels (the owner, 2026-12-07: «человеконечитаемая таблица»): a button per channel opens its own screen with
-        // the actions in words; a wired or Wi-Fi channel has only the speed test
+        // the actions in words; a wired or Wi-Fi channel has only the speed test. The arrows are a screen of their own
+        // (the owner, 2026-12-22: «хаос из стрелочек»)
+        let moves = false;
         for (let i = 0; i < length(paths) && length(rows) < 12; i++) {
             let p = paths[i], key = p.id && s.devices[p.id] ? ui.shortKey(s.devices[p.id]) : null;
             let label = (i + 1) + '. ' + ui.channelName(s, p) + (pinned && pinned == p.id ? ' 📌' : '');
-            // the order right in the list (the owner, 2026-12-08: «а как менять приоритеты»), asked first as on its screen
-            let at = p.id ? index(order, p.id) : -1, row = [];
-            if (key) push(row, {text:label, callback_data:'co:' + key + ':' + ui.stamp(now)});
-            if (key && !pinned && movable(order, at, at - 1)) push(row, {text:'⬆️', callback_data:'cul:' + key + ':' + ui.stamp(now)});
-            if (key && !pinned && movable(order, at, at + 1)) push(row, {text:'⬇️', callback_data:'cdl:' + key + ':' + ui.stamp(now)});
-            if (key) push(rows, row);
+            let at = p.id ? index(order, p.id) : -1;
+            if (key && !pinned && (movable(order, at, at - 1) || movable(order, at, at + 1))) moves = true;
+            if (key) push(rows, [{text:label, callback_data:'co:' + key + ':' + ui.stamp(now)}]);
             else if (devOk(p.device) && !state.speed) push(rows, [{text:'⚡ ' + label, callback_data:'ct:' + p.device + ':' + ui.stamp(now)}]);
         }
+        if (moves) push(rows, [{text:T('↕️ Change the order', '↕️ Изменить порядок'), callback_data:'cq:' + ui.stamp(now)}]);
         // the pinned modem gone from the channels (unplugged, no interface): still unpinned from here, as in LuCI
         let shown = false;
         for (let p in paths) if (p.id == pinned) shown = true;
@@ -96,8 +99,27 @@ function page(s, result) {
         if (pinStale(s) && length(rows) < 12)
             push(rows, [{text:T('📍 Clear the pin', '📍 Снять закрепление'), callback_data:'cz:' + ui.stamp(now)}]);
     }
+    push(rows, [{text:'📜 ' + T('Connection history', 'История связи'), callback_data:'v:h'}]);
     for (let r in ui.uplinkKeys().inline_keyboard) push(rows, r);
     return {text:ui.joined(lines, '\n'), markup:{inline_keyboard:rows}};
+}
+
+// the order alone: who comes after whom, a modem moved by one place at a press, asked first
+function orderPage(s, result) {
+    let order = modemOrder(s), now = time(), rows = [], pinned = pinOf(s);
+    let lines = ['↕️ ' + ui.B(T('Channel order', 'Порядок каналов')),
+                 T('The first working channel carries the traffic, the rest are backups.', 'Трафик идёт через первый работающий канал, остальные — в резерве.')];
+    for (let i = 0; i < length(order); i++) {
+        let d = state.deviceSafe[order[i]], key = ui.shortKey(d), row = [];
+        push(lines, (i + 1) + '. ' + ui.B(d.name));
+        if (!CONTROL || pinned || length(rows) >= 12) continue;
+        if (movable(order, i, i - 1)) push(row, {text:'⬆️ ' + ui.shortName(d.name), callback_data:'cul:' + key + ':' + ui.stamp(now)});
+        if (movable(order, i, i + 1)) push(row, {text:'⬇️ ' + ui.shortName(d.name), callback_data:'cdl:' + key + ':' + ui.stamp(now)});
+        if (length(row)) push(rows, row);
+    }
+    if (result) push(lines, '', result);
+    push(rows, [{text:T('← Channels', '← Каналы'), callback_data:'v:u'}]);
+    return {text:join('\n', lines), markup:{inline_keyboard:rows}};
 }
 
 // a channel's own screen: its line, then the actions in words; a pin in force leaves only its unpinning (the owner,
@@ -114,7 +136,7 @@ function card(s, id, result) {
     if (state.speed) push(lines, '⏳ ' + sprintf(T('Speed test of “%s” is running…', 'Идёт замер скорости «%s»…'), ui.esc(state.speed.name)));
     if (result) push(lines, '', result);
     if (CONTROL) {
-        if (!pinned && at > 0 && !cold) push(rows, [{text:T('⭐ Make main', '⭐ Сделать основным'), callback_data:'cm:' + key + ':' + st}]);
+        if (!pinned && at > 0 && !cold) push(rows, [{text:T('➡️ Set as primary', '➡️ Сделать основным'), callback_data:'cm:' + key + ':' + st}]);
         let mv = [];
         // a pin in force leaves the order alone (audit fb354160 BOT-02): the move buttons go with ⭐ and 📌
         if (!pinned && movable(order, at, at - 1)) push(mv, {text:T('⬆️ Up', '⬆️ Выше'), callback_data:'cu:' + key + ':' + st});
@@ -131,16 +153,22 @@ function card(s, id, result) {
         if (devOk(p.device) && !state.speed && !cold) push(tools, {text:T('⚡ Speed', '⚡ Скорость'), callback_data:'ct:' + p.device + ':' + st});
         if (d.session?.state == 'connected' && !cold) push(tools, {text:T('🧪 Services', '🧪 Сервисы'), callback_data:'ws:' + key});
         if (length(tools)) push(rows, tools);
+        push(rows, [{text:T('✏️ Traffic limit', '✏️ Лимит трафика'), callback_data:'qm:' + key}]);
     }
+    push(rows, [{text:T('📶 Modem card', '📶 Карточка модема'), callback_data:'m:' + key}]);
     push(rows, [{text:T('← Channels', '← Каналы'), callback_data:'v:u'}]);
     return {text:ui.joined(lines, '\n'), markup:{inline_keyboard:rows}};
 }
 
 function parse(data) {
     if (type(data) != 'string') return null;
+    let mh = match(data, /^ch:(day|week|month)(:w)?:([a-f0-9]{6})$/);
+    if (mh) return {kind:'chan_hist', period:mh[1], wl:!!mh[2]};
     let m = match(data, /^co:([a-f0-9]{16}):([a-f0-9]{6})$/);
     if (m) return {kind:'chan_open', key:m[1], stamp:m[2]};
-    // l: pressed in the list, the answer goes back to the list
+    m = match(data, /^cq:([a-f0-9]{6})$/);
+    if (m) return {kind:'chan_order', stamp:m[1]};
+    // l: pressed on the order's screen, the answer goes back there
     m = match(data, /^c([udUD])(l?):([a-f0-9]{16}):([a-f0-9]{6})$/);
     if (m) return {kind:'chan_' + (m[1] == 'u' || m[1] == 'd' ? 'ask' : 'move'), up:m[1] == 'u' || m[1] == 'U', list:m[2] == 'l', key:m[3], stamp:m[4]};
     m = match(data, /^cy:([a-f0-9]{16}):([a-f0-9]{6})$/);
@@ -173,22 +201,6 @@ function speedKey(s, device) {
 function nameOf(s, device) {
     for (let p in (s.uplinks?.paths || [])) if (p.device == device) return ui.channelName(s, p);
     return device;
-}
-
-// the average of a direction's seconds, the first one left out (the connection's start), in Mbit/s
-function mbps(dir) {
-    let k = type(dir?.kbps) == 'array' ? filter(dir.kbps, (v) => type(v) == 'int' && v >= 0) : [], sum = 0;
-    if (length(k) > 2) k = slice(k, 1);
-    for (let v in k) sum += v;
-    return length(k) ? sprintf('%.1f', sum / length(k) / 1000) : null;
-}
-function speedWords(name, r) {
-    let down = mbps(r?.down), up = mbps(r?.up), mb = int(((r?.down?.bytes || 0) + (r?.up?.bytes || 0)) / 1048576);
-    let speed = (dir, v) => dir?.error || !v ? T('error', 'ошибка') : sprintf(T('%s Mbit/s', '%s Мбит/с'), v);
-    if (type(r) != 'object' || (!down && !up))
-        return '❌ ' + sprintf(T('The speed test of “%s” failed', 'Замер скорости «%s» не удался'), ui.esc(name));
-    return '⚡ ' + ui.B(name) + ': ↓ ' + speed(r.down, down) + ' · ↑ ' + speed(r.up, up) +
-           (mb > 0 ? ' · ' + sprintf(T('%s MB used', 'израсходовано %s МБ'), mb) : '');
 }
 
 function editTo(mid, pg) {
@@ -233,6 +245,9 @@ function ask(text, cb, back) {
 }
 
 // ⭐ «Сделать основным» (first in the order, ubus priority as LuCI's dashboard) and 📌 «Закрепить» (ubus pin, who Telegram)
+// the channels as they are this moment, not as the bot read them last: LuCI may have moved one (audit of r70)
+function reread() { state.last.devices = 0; state.last.uplink = 0; freshen(); return view(); }
+
 function onMainPin(pressed, s, answer, edit) {
     let id = idByKey(pressed.key), order = modemOrder(s), at = id ? index(order, id) : -1, d = id ? state.deviceSafe[id] : null;
     let main = index(pressed.kind, 'chan_main') == 0, pinned = pinOf(s) == id, on = pressed.pin;
@@ -244,6 +259,10 @@ function onMainPin(pressed, s, answer, edit) {
                  'c' + (main ? 'M' : on ? 'P' : 'X') + ':' + pressed.key, 'co:' + pressed.key + ':' + ui.stamp(time())));
         return;
     }
+    if (main) {
+        s = reread(); order = modemOrder(s);
+        if (state.engine != 'ok' || pinOf(s) || index(order, id) < 1 || state.deviceSafe[id]?.frozen) { answer(T('Channel list changed', 'Список каналов изменился')); edit(page(s)); return; }
+    }
     let first = [id];
     for (let x in order) if (x != id) push(first, x);
     let r = null;
@@ -251,8 +270,7 @@ function onMainPin(pressed, s, answer, edit) {
     let ok = r?.result == 'done' || r?.result == 'unchanged';
     log.syslog(log.LOG_INFO, 'control_%s_%s', main ? 'main' : on ? 'pin' : 'unpin', ok ? 'done' : 'refused');
     answer(ok ? T('Done', 'Готово') : T('Could not change it', 'Не удалось изменить'));
-    state.last.devices = 0; state.last.uplink = 0;
-    freshen();
+    reread();
     edit(card(view(), id, ok ? '✅ ' + sprintf(main ? T('“%s” is first in the order', '«%s» теперь первый по приоритету') :
                                            on ? T('“%s” pinned', '«%s» закреплён') : T('“%s” unpinned', '«%s» откреплён'), ui.esc(d.name)) :
                            '❌ ' + T('Not changed: ', 'Не удалось изменить: ') + (ui.esc(r?.reason || r?.why) || T('no answer', 'нет ответа'))));
@@ -260,8 +278,14 @@ function onMainPin(pressed, s, answer, edit) {
 
 function onPress(pressed, answer, edit, mid) {
     let s = view();
+    if (pressed.kind == 'chan_hist') {
+        answer('');
+        edit(histPage(pressed.period, s, pressed.wl));
+        return;
+    }
     if (!CONTROL) { answer(T('Control disabled in LuCI', 'Управление отключено в LuCI')); edit(page(s)); return; }
     if (!ui.stampFresh(pressed.stamp, time())) { answer(T('Button expired — page refreshed', 'Кнопка устарела, страница обновлена')); edit(page(s)); return; }
+    if (pressed.kind == 'chan_order') { answer(''); edit(orderPage(s)); return; }
     if (pressed.kind == 'chan_open') {
         let id = idByKey(pressed.key);
         answer(id ? '' : T('Channel list changed', 'Список каналов изменился'));
@@ -296,23 +320,24 @@ function onPress(pressed, answer, edit, mid) {
         let ok = r?.result == 'done' || r?.result == 'unchanged';
         log.syslog(log.LOG_INFO, 'control_unpin_stale_%s', ok ? 'done' : 'refused');
         answer(ok ? T('Done', 'Готово') : T('Could not change it', 'Не удалось изменить'));
-        state.last.devices = 0; state.last.uplink = 0;
-        freshen();
+        reread();
         edit(page(view(), ok ? '✅ ' + T('Pin cleared', 'Закрепление снято') :
                               '❌ ' + T('Not changed: ', 'Не удалось изменить: ') + (ui.esc(r?.reason || r?.why) || T('no answer', 'нет ответа'))));
         return;
     }
     if (pressed.kind == 'chan_ask' || pressed.kind == 'chan_move') {
         let id = idByKey(pressed.key), order = modemOrder(s), at = id ? index(order, id) : -1, to = at + (pressed.up ? -1 : 1);
-        if (pinOf(s) || !movable(order, at, to)) { answer(T('Channel list changed', 'Список каналов изменился')); edit(page(s)); return; }
+        if (pinOf(s) || !movable(order, at, to)) { answer(T('Channel list changed', 'Список каналов изменился')); edit(pressed.list ? orderPage(s) : page(s)); return; }
         let d = state.deviceSafe[id];
         if (pressed.kind == 'chan_ask') {
             answer('');
             edit({text:'❓ ' + ui.B(T('Confirm', 'Подтвердите')) + '\n' + sprintf(W(pressed.up ? ASK_UP : ASK_DOWN), ui.esc(d.name)),
                   markup:{inline_keyboard:[[{text:T('✅ Yes', '✅ Да'), callback_data:'c' + (pressed.up ? 'U' : 'D') + (pressed.list ? 'l' : '') + ':' + pressed.key + ':' + ui.stamp(time())},
-                                            {text:T('✖️ Cancel', '✖️ Отмена'), callback_data:pressed.list ? 'v:u' : 'co:' + pressed.key + ':' + ui.stamp(time())}]]}});
+                                            {text:T('✖️ Cancel', '✖️ Отмена'), callback_data:pressed.list ? 'cq:' + ui.stamp(time()) : 'co:' + pressed.key + ':' + ui.stamp(time())}]]}});
             return;
         }
+        s = reread();
+        if (state.engine != 'ok' || pinOf(s) || join(' ', modemOrder(s)) != join(' ', order) || !movable(order, at, to)) { answer(T('Channel list changed', 'Список каналов изменился')); edit(pressed.list ? orderPage(s) : page(s)); return; }
         let o = slice(order), x = o[at];
         o[at] = o[to]; o[to] = x;
         let r = null;
@@ -320,11 +345,10 @@ function onPress(pressed, answer, edit, mid) {
         let ok = r?.result == 'done' || r?.result == 'unchanged';
         log.syslog(log.LOG_INFO, 'control_priority_%s', ok ? 'done' : 'refused');
         answer(ok ? T('Order changed', 'Порядок изменён') : T('Could not change it', 'Не удалось изменить'));
-        state.last.devices = 0; state.last.uplink = 0;
-        freshen();
+        reread();
         let said = ok ? '✅ ' + sprintf(W(pressed.up ? MOVED_UP : MOVED_DOWN), ui.esc(d.name)) :
                         '❌ ' + T('The order was not changed: ', 'Порядок не изменён: ') + (ui.esc(r?.reason || r?.why) || T('no answer', 'нет ответа'));
-        edit(pressed.list ? page(view(), said) : card(view(), id, said));
+        edit(pressed.list ? orderPage(view(), said) : card(view(), id, said));
         return;
     }
     let name = nameOf(s, pressed.device);
@@ -344,9 +368,7 @@ function onPress(pressed, answer, edit, mid) {
         return;
     }
     // the SIM asked about, not whichever modem holds that device name now (another one after a replug): asked afresh
-    state.last.devices = 0; state.last.uplink = 0;
-    freshen();
-    s = view();
+    s = reread();
     // a failed uplink read after a good devices read leaves the old paths: no start on them (the re-audit of 884ab0be)
     name = nameOf(s, pressed.device);
     if (state.engine != 'ok' || !devOk(pressed.device) || speedKey(s, pressed.device) != pressed.key) { answer(T('Channel list changed', 'Список каналов изменился')); edit(page(s)); return; }

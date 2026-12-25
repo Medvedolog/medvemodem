@@ -800,11 +800,16 @@ static void esim_hold_fired(struct uloop_timeout *t)
 				json_object_array_add(done, json_object_new_string(bid));
 				continue;
 			}
-			/* listed by a reading of ModemManager taken after the release, not one left from before it */
-			if (mm_devices && mm_devices_at > json_object_get_int64(bv) && json_object_object_get(mm_devices, bid))
-				what = "ModemManager has the modem again";
-			else if (now - json_object_get_int64(bv) >= ESIM_BACK_MS)
-				what = "ModemManager did not take the modem back";
+			/* listed by a fresh reading of this modem taken after the release, not a carried-over snapshot (MM-03) */
+			{
+				json_object *dm = mm_devices ? json_object_object_get(mm_devices, bid) : NULL;
+				long long d_at = dm ? json_object_get_int64(json_object_object_get(dm, "polled_at")) : 0;
+				bool d_stale = dm && json_object_get_boolean(json_object_object_get(dm, "stale"));
+				if (dm && !d_stale && (d_at > 0 ? d_at : mm_devices_at) > json_object_get_int64(bv))
+					what = "ModemManager has the modem again";
+				else if (now - json_object_get_int64(bv) >= ESIM_BACK_MS)
+					what = "ModemManager did not take the modem back";
+			}
 			if (!what) {
 				left = true;
 				continue;

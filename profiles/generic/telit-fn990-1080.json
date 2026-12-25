@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "telit-fn990-1080",
+  "extends": "telit-fn990",
+  "description": "Telit FN990 QMI/rmnet composition variant 1bc7:1080. Inherits Telit FN990 family policy (ModemManager owner, QMI UIM SIM slots); AT interface numbers left unpinned until bench verification.",
+  "match": {
+    "bus": "usb",
+    "vid": "1bc7",
+    "pid": "1080"
+  },
+  "hints": {
+    "protocols": [
+      "modemmanager",
+      "qmi"
+    ]
+  },
+  "policy": {
+    "owner_priority": [
+      "modemmanager"
+    ]
+  }
+}

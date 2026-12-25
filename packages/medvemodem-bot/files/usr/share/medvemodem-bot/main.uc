@@ -3,11 +3,12 @@
 import * as uloop from 'uloop';
 import * as ubus from 'ubus';
 import * as log from 'log';
+import * as fs from 'fs';
 import * as ui from './ui.uc';
 import * as lang from './lang.uc';
 import { preflight, cleanup as transportCleanup } from './transport.uc';
 import { flush as flushEpisodes, settle as settleEpisodes, seed as seedEpisode } from './episodes.uc';
-import { REFRESH_SECONDS, SNAPSHOT_FILE, UBUS_SOCKET, hasAdmin, hooks, live, noticeOn, secret, smsFromAllowed, state } from './conf.uc';
+import { BOT_VERSION, REFRESH_SECONDS, SNAPSHOT_FILE, UBUS_SOCKET, hasAdmin, hooks, live, noticeOn, secret, smsFromAllowed, state } from './conf.uc';
 import { atomic, enqueue, prune, queueCount, queueHead, respond, restoreQueue, unsure } from './queue.uc';
 import { episodeWait, incidentMessage, kernelEvents, serviceEvents } from './notify.uc';
 import { disconnectBus, refreshDevices, refreshEvents, refreshStatus, refreshUplink, view } from './engine.uc';
@@ -15,6 +16,7 @@ import { activeTasks, callTelegram, cancelFollower, pollTimeout, probeQueue, ref
 import { forwardSms } from './sms.uc';
 import { netWatchdog } from './net.uc';
 import { settingsProbeDone } from './botset.uc';
+import { stopAll as stopJobs } from './job.uc';
 import { onUpdate } from './pages.uc';
 import { tick as updateTick } from './update.uc';
 import { tick as powerTick } from './power.uc';
@@ -51,6 +53,18 @@ function tick() {
                         match(data.kind, /^[a-z-]{1,16}$/))
                         push(state.kernEvents, {kind:data.kind, critical:data.critical === true,
                                                 who:type(data.who) == 'string' && match(data.who, /^[A-Za-z0-9._:-]{1,47}$/) ? data.who : null});
+                    // the router's heat, memory and processor (mgr_health.c, the owner 2026-12-21): numbers and a name
+                    if (event == 'medvemodem.health' && length(state.kernEvents) < 8 &&
+                        data?.kind in ['router-heat', 'modem-heat', 'memory', 'cpu'] && data?.level in ['ok', 'warm', 'hot', 'low', 'busy'] &&
+                        type(data?.value) == 'int')
+                        push(state.kernEvents, {health:true, kind:data.kind, level:data.level, value:data.value,
+                                                limit:type(data.limit) == 'int' ? data.limit : null,
+                                                mb:type(data.mb) == 'int' ? data.mb : null,
+                                                load1:type(data.load1) in ['double', 'int'] && data.load1 >= 0 && data.load1 < 10000 ? data.load1 : null,
+                                                // the name of the bot's other pages; the engine's word for a modem the bot does not know
+                                                who:(type(data.device_id) == 'string' ? state.deviceSafe[data.device_id]?.name : null) ||
+                                                    (type(data.who) == 'string' && length(data.who) <= 64 && data.who != data.device_id ? data.who : null),
+                                                top:type(data.top) == 'array' ? filter(slice(data.top, 0, 3), (v) => type(v) == 'string' && match(v, /^[A-Za-z0-9._:\/+-]{1,31}$/)) : []});
                     if (event == 'medvemodem.sms' && live.smsForward && type(data?.device_id) == 'string' &&
                         length(data.device_id) <= 192 && type(data?.ids) == 'array' && length(state.smsNew) < 16 &&
                         smsFromAllowed(data.device_id))
@@ -120,16 +134,19 @@ function tick() {
     if (hasAdmin) kernelEvents();
     // the greeting of every start: the status screen with the reply keyboard, as /start gives it, once the engine
     // was read; it waits in the queue like any answer (the owner, 2026-10-22, HANDOFF 199 item 14)
-    if (state.greet && state.bus && state.cache.status) {
+    // after the first internet check, a minute at most: a greeting that only said «проверяется» stayed so (the owner, 2026-12-21)
+    let net = state.uplinks?.internet;
+    if (state.greet && state.bus && state.cache.status && ((net && net != 'checking') || time() - state.startedAt >= 60)) {
         state.greet = false;
-        respond(ui.header(view()), ui.menuKeyboard());
+        let why = ui.startText(state.startWhy);
+        respond((why ? why + '\n\n' : '') + ui.header(view()), ui.menuKeyboard());
     }
     if (!readiness && !state.tasks.poll) callTelegram('poll','getUpdates',{
         offset:state.offset, timeout:pollTimeout(), allowed_updates:['message','callback_query']
     });
     prune();
     if (time() >= state.quietUntil) {
-        if (state.restartInfo && state.bus && live.notices.enabled == '1' && live.mode != 'off' && live.mode != 'critical' && noticeOn('restart')) {
+        if (state.restartInfo && state.bus && noticeOn('enabled') && live.mode != 'off' && live.mode != 'critical' && noticeOn('restart')) {
             let up = 0, carrier = state.uplinks.carrier, shown = ui.visibleIds({ids:state.deviceIds, devices:state.deviceSafe});
             for (let id in shown) if (state.deviceSafe[id].session.state == 'connected') up++;
             enqueue(ui.restartText({updated:state.restartInfo.updated, version:state.restartInfo.version, up,
@@ -158,6 +175,15 @@ function tick() {
     if (!readiness) runProbe();
 }
 state.startedAt = time();
+// the marks of the last start and stop, read once: the init script writes «stopped» on a stop (a manual restart, an
+// update), none on a crash; /tmp is empty after the router's boot
+{
+    const D = '/tmp/medvemodem-bot', ran = split(trim(fs.readfile(D + '/ran', 128) || ''), ' ');
+    const stopped = int(trim(fs.readfile(D + '/stopped', 32) || '0')) || 0, up = int(split(fs.readfile('/proc/uptime', 64) || '0', ' ')[0]) || 0;
+    state.startWhy = ui.startWhy(int(ran[0]) || 0, ran[1] || '', stopped, state.startedAt, up, BOT_VERSION);
+    fs.unlink(D + '/stopped');
+    fs.writefile(D + '/ran', state.startedAt + ' ' + (BOT_VERSION || ''));
+}
 uloop.init();
 // Flash snapshots contain only HMAC digests and counters, never ubus replies: at most every snapshot_minutes
 // and at a regular stop (ТЗ §13.3), and only when they changed
@@ -180,6 +206,7 @@ uloop.interval(60000, () => gc());
 // procd SIGTERM: stop workers before releasing the singleton and ubus object.
 function shutdown() {
     cancelFollower();
+    stopJobs();
     if (state.netJob?.task) try { state.netJob.task.kill(15); } catch (e) {}
     if (state.probe.task) try { state.probe.task.kill(15); } catch (e) {}
     transportCleanup('check');

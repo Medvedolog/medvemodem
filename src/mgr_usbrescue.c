@@ -364,41 +364,66 @@ static json_object *paused_on(json_object *devs)
 		for (i = 0; i < json_object_array_length(devs); i++) {
 			json_object *d = json_object_array_get_idx(devs, i);
 			const char *id = jstr(d, "device_id");
+			char lb[128];
 
 			if (id && frozen(id))
-				json_object_array_add(out, json_object_new_string(jstr(d, "name") ? jstr(d, "name") : id));
+				json_object_array_add(out, json_object_new_string(daemon_modem_label(id, lb, sizeof(lb))));
 		}
 	} else if (registry.devices) {
 		json_object_object_foreach(registry.devices, id, rec)
 			if (json_object_get_boolean(json_object_object_get(rec, "present")) && frozen(id)) {
-				const char *name = daemon_modem_name(id);
+				char lb[128];
 
-				json_object_array_add(out, json_object_new_string(name && *name ? name : id));
+				json_object_array_add(out, json_object_new_string(daemon_modem_label(id, lb, sizeof(lb))));
 			}
 	}
 	return out;
 }
 
-/* the board's GPIO lines that look like USB or modem power: their names only (gpio-export in the board's device tree) */
+static bool power_line_name_ok(const char *name)
+{
+	static const char *const words[] = { "usb", "vbus", "modem", "lte", "4g", "5g", "wwan", "pcie", "pwr", "hub_power",
+					     "typec_power", NULL };
+	static const char *const skip[] = { "select", "voip", "sfp", "poe", "led", NULL };
+	bool hit = false;
+	int i;
+
+	for (i = 0; words[i] && !hit; i++)
+		hit = strcasestr(name, words[i]) != NULL;
+	if (!hit)
+		return false;
+	/* a SIM detect/select, USB mux select, VoIP, SFP, PoE or LED line is no modem/USB power: never offered */
+	if (strcasestr(name, "sim") && !strcasestr(name, "power"))
+		return false;
+	for (i = 0; skip[i]; i++)
+		if (strcasestr(name, skip[i]))
+			return false;
+	return true;
+}
+
+static bool has_power_name(json_object *arr, const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < json_object_array_length(arr); i++)
+		if (!strcmp(jstr(json_object_array_get_idx(arr, i), "name"), name))
+			return true;
+	return false;
+}
+
+/* the board's power lines that look like USB or modem power: gpio-export in /sys/class/gpio and regulator-output
+ * (reg-userspace-consumer: Nokia XG-040G-MD/MF and similar boards) */
 static json_object *power_gpios(void)
 {
-	static const char *const words[] = { "usb", "vbus", "modem", "lte", "4g", "5g", "wwan", "pcie", "sim", NULL };
 	json_object *out = json_object_new_array();
 	DIR *d = opendir(SYS_GPIO);
 	struct dirent *de;
 
 	while (d && (de = readdir(d))) {
 		char path[PATH_MAX], v[16];
-		bool hit = false;
-		int i;
 
 		if (de->d_name[0] == '.' || !strncmp(de->d_name, "gpiochip", 8) || !strcmp(de->d_name, "export") ||
-		    !strcmp(de->d_name, "unexport"))
-			continue;
-		for (i = 0; words[i] && !hit; i++)
-			hit = strcasestr(de->d_name, words[i]) != NULL;
-		/* a SIM detect or select line is no power: never offered */
-		if (!hit || (strcasestr(de->d_name, "sim") && !strcasestr(de->d_name, "power")))
+		    !strcmp(de->d_name, "unexport") || !power_line_name_ok(de->d_name))
 			continue;
 		snprintf(path, sizeof(path), "%s/%s/direction", SYS_GPIO, de->d_name);
 		if (mm_read_line(path, v, sizeof(v)) && strcmp(v, "out"))
@@ -411,6 +436,35 @@ static json_object *power_gpios(void)
 
 			json_object_object_add(o, "name", json_object_new_string(de->d_name));
 			json_object_object_add(o, "value", json_object_new_int(atoi(v)));
+			json_object_array_add(out, o);
+		}
+	}
+	if (d)
+		closedir(d);
+	d = opendir(SYS_REG_CONSUMER);
+	while (d && (de = readdir(d))) {
+		char path[PATH_MAX], v[32];
+		bool on;
+
+		if (de->d_name[0] == '.' || !strcmp(de->d_name, "bind") || !strcmp(de->d_name, "unbind") ||
+		    !strcmp(de->d_name, "uevent") || !strcmp(de->d_name, "module") ||
+		    !power_line_name_ok(de->d_name) || has_power_name(out, de->d_name))
+			continue;
+		snprintf(path, sizeof(path), "%s/%s/state", SYS_REG_CONSUMER, de->d_name);
+		if (!mm_read_line(path, v, sizeof(v)))
+			continue;
+		if (!strcmp(v, "enabled"))
+			on = true;
+		else if (!strcmp(v, "disabled"))
+			on = false;
+		else
+			continue;
+		{
+			json_object *o = json_object_new_object();
+
+			json_object_object_add(o, "name", json_object_new_string(de->d_name));
+			json_object_object_add(o, "value", json_object_new_int(on ? 1 : 0));
+			json_object_object_add(o, "kind", json_object_new_string("regulator"));
 			json_object_array_add(out, o);
 		}
 	}
@@ -449,9 +503,14 @@ static json_object *view(const char *id, const char **err)
 	{
 		json_object *c = json_object_new_object();
 
+		char vbus[PATH_MAX + 32];
+
 		json_object_object_add(c, "name", json_object_new_string(base(ctl)));
 		if (driver_of(ctl, drv, sizeof(drv)))
 			json_object_object_add(c, "driver", json_object_new_string(base(drv)));
+		snprintf(vbus, sizeof(vbus), "%s/of_node/vbus-supply", ctl);
+		if (!access(vbus, F_OK))
+			json_object_object_add(c, "vbus_supply", json_object_new_boolean(true));
 		json_object_object_add(o, "controller", c);
 	}
 	json_object_object_add(o, "devices", devices_on(ctl));
@@ -574,6 +633,7 @@ int m_usb_rescue_run(struct ubus_context *ctx, struct ubus_object *obj, struct u
 	json_object *v, *o = json_object_new_object(), *devs;
 	const char *id, *what, *gpio = NULL, *err = NULL, *refused = NULL;
 	char ctl[PATH_MAX], drv[PATH_MAX], path[PATH_MAX + 64], value[8] = "";
+	bool is_reg = false;
 	size_t i;
 	pid_t pid;
 	int rc;
@@ -611,8 +671,13 @@ int m_usb_rescue_run(struct ubus_context *ctx, struct ubus_object *obj, struct u
 				break;
 		if (!gpio || i == json_object_array_length(g))
 			refused = "no such power line";
-		else
-			snprintf(value, sizeof(value), "%d", json_object_get_int(json_object_object_get(json_object_array_get_idx(g, i), "value")));
+		else {
+			json_object *ge = json_object_array_get_idx(g, i);
+			const char *kind = jstr(ge, "kind");
+
+			is_reg = kind && !strcmp(kind, "regulator");
+			snprintf(value, sizeof(value), "%d", json_object_get_int(json_object_object_get(ge, "value")));
+		}
 	}
 	if (refused) {
 		json_object_object_add(o, "refused", json_object_new_string(refused));
@@ -658,6 +723,13 @@ int m_usb_rescue_run(struct ubus_context *ctx, struct ubus_object *obj, struct u
 			sleep(UR_PAUSE_S);
 			snprintf(path, sizeof(path), "%s/bind", drv);
 			bad |= write_file(path, base(ctl));
+		} else if (is_reg) {
+			bool on = !strcmp(value, "1");
+
+			snprintf(path, sizeof(path), "%s/%s/state", SYS_REG_CONSUMER, gpio);
+			bad |= write_file(path, on ? "disabled" : "enabled");
+			sleep(UR_GPIO_PAUSE_S);
+			bad |= write_file(path, on ? "enabled" : "disabled");
 		} else {
 			snprintf(path, sizeof(path), "%s/%s/value", SYS_GPIO, gpio);
 			bad |= write_file(path, strcmp(value, "1") ? "1" : "0");

@@ -54,6 +54,17 @@ followed by:
 
 Without the store operation the selected composition is lost after reboot.
 
+## SMS reception fix via NVM (L850-GL, reference only)
+
+**External field report (4PDA `roger6510`, 2026-12-13); not bench-verified, never automatic.** On Fibocom L850-GL with firmware `18500.5001.00.05.27.30` and Generic CustPack `001.035` (tested on a router maker's firmware 4G KN-1213 / a router maker's firmwareOS 5.1.10, operator life:) Belarus), incoming SMS (regular, alphanumeric sender IDs, and operator auth codes) can be restored without reflashing by setting bit 2 (`0x04`) in `dyn_uta_3.data[2]`:
+
+1. Read current value: `AT@nvm:dyn_uta_3.data[2]?` (observed initial value: `2`).
+2. Set bit 2 (`val | 4`, e.g. `2 -> 6` — always read-modify-write rather than hardcoding `6`, as other CustPacks may use other bits): `AT@nvm:dyn_uta_3.data[2]=6`.
+3. Persist to NVM flash: `AT@store_nvm(dyn_uta_3)` (expected: `Committed to NVM flash... OK`; without this, the change resets on power loss).
+4. Power-cycle the modem (e.g. 3 s USB VBUS cycle) and verify `AT@nvm:dyn_uta_3.data[2]?` retains the new value.
+
+**Safety:** `AT@NVM:` and `AT@STORE_NVM` are intentionally blocked in MedveModem's AT console (`src/at.c`, `persistent-write`) and must only be executed manually by the owner over a direct TTY.
+
 ## Telemetry
 
 Useful XMM-specific diagnostics include `XLEC`, `XMCI`, `RSRP`, `RSRQ`, `XCCINFO` and the engineering `pcell_scell_measurement_info()` view.
@@ -77,6 +88,9 @@ Useful XMM-specific diagnostics include `XLEC`, `XMCI`, `RSRP`, `RSRQ`, `XCCINFO
 | `AT+GTUSBMODE=0` | transport.composition | **HIGH** | Legacy Fibocom composition switch attempt; L860 fw 18600/18601 may reject it. | a field report modemswitch |
 | `at@nvm:cal_usbmode.num=0` | transport.composition | **HIGH** | Set USB composition NVM on L860 firmware where GTUSBMODE was removed. | a field report modemswitch |
 | `at@store_nvm(cal_usbmode)` | nv.parameters | **HIGH** | Persist cal_usbmode; without this store, the selected mode is lost on reboot. | a field report modemswitch |
+| `AT@nvm:dyn_uta_3.data[2]?` | nv.parameters | **READ** | Read L850-GL NVM byte controlling SMS reception bit 2 (`0x04`); observed `2` before fix on fw `18500.5001.00.05.27.30` / CustPack `001.035`. | 4PDA `roger6510` (2026-12-13) |
+| `AT@nvm:dyn_uta_3.data[2]=<val>` | nv.parameters | **HIGH** | Set bit 2 (`val \| 4`, e.g. `2 -> 6`) to restore incoming SMS on L850-GL without reflashing. Blocked by `persistent-write` in `src/at.c`. | 4PDA `roger6510` (2026-12-13) |
+| `AT@store_nvm(dyn_uta_3)` | nv.parameters | **HIGH** | Persist `dyn_uta_3` to NVM flash before power-cycle; without it the SMS fix is lost on reboot. Blocked by `persistent-write` in `src/at.c`. | 4PDA `roger6510` (2026-12-13) |
 | `at@sic:freq_lock(0,3,<band>,1,<earfcn>,<pci>)` | cell.lock | **HIGH** | Write-only LTE cell/frequency lock. Requires flight-mode/reset sequence. | a field report L850/L860 |
 | `at@sic:freq_lock(0,3,255,0,4294967295,65535)` | cell.lock | **MUTATING** | Clear XMM frequency/cell lock using firmware sentinel values. | a field report L850/L860 |
 | `AT+CFUN=4` | radio.power | **MUTATING** | Flight mode used before XMM freq_lock changes. | a field report L850/L860 |

@@ -317,6 +317,11 @@ static bool is_busy(json_object *r)
 	return r && !strcmp(status_str(r), "busy");
 }
 
+static bool removed(json_object *r)
+{
+	return r && (!strcmp(status_str(r), "committed") || !strcmp(status_str(r), "unchanged"));
+}
+
 /* one press waiting: removed when nothing else is applied; gone from the list (its modem back, removed another way):
  * dropped from the queue */
 static void queue_fired(struct uloop_timeout *t)
@@ -340,6 +345,8 @@ static void queue_fired(struct uloop_timeout *t)
 				continue;
 			listed = true;
 			r = drop_one(jstr(o, "device_id"), iface, true, "removed by the operator, after the change in progress");
+			if (removed(r))
+				chanhist_forget(jstr(o, "device_id"));
 		}
 		if (!listed || !is_busy(r)) {
 			json_object_array_add(done, json_object_new_string(iface));
@@ -378,6 +385,8 @@ int m_orphan_remove(struct ubus_context *ctx, struct ubus_object *obj, struct ub
 		/* only an interface the list shows: a modem present, or the operator's own interface, is never one */
 		if (!strcmp(jstr(o, "interface"), want))
 			r = drop_one(jstr(o, "device_id"), want, true, "removed by the operator");
+		if (removed(r))	/* a queued one keeps its history until it is taken out */
+			chanhist_forget(jstr(o, "device_id"));
 	}
 	json_object_put(list);
 	if (!r)

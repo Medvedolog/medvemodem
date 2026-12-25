@@ -22,6 +22,7 @@ function fixSeen(id, at) {
 	return at;
 }
 var getUplink = rpc.declare({ object: 'medvemodem', method: 'uplink', reject: true });
+var getChannelHistory = rpc.declare({ object: 'medvemodem', method: 'channel_history', params: ['period', 'filter', 'limit'], reject: true });
 /* «Порты и устройства» (r84, docs/PORTS-AND-DEVICES.md): asked only while the card is shown */
 var getUsbTree = rpc.declare({ object: 'medvemodem', method: 'usbtree', reject: true });
 var getNeighbours = rpc.declare({ object: 'medvemodem', method: 'neighbours', params: ['refresh'], reject: true });
@@ -157,11 +158,20 @@ function rate(bps) {
 	if (bits >= 1e6) return _('%s Mbit/s').format(num(bits / 1e6, bits >= 1e7 ? 0 : 1));
 	return _('%s kbit/s').format(Math.round(bits / 1e3));
 }
-/* the peak since the router booted, «7,0 / 1,2 Мбит/с» (spec §42.2.1): one unit, by the larger of the two */
+/* the peak since the router booted, «71|33 Мбит/с» (spec §42.2.1): one unit, by the larger of the two; whole numbers and
+ * no spaces around the bar (the owner, 2026-12-17: «надо экономить колонки») */
 function peakText(pk) {
 	if (!pk || typeof pk.rx_bps !== 'number') return '—';
-	var big = Math.max(pk.rx_bps, pk.tx_bps || 0), mb = big >= 1e6, f = function(b) { return mb ? num(b / 1e6, b >= 1e7 ? 0 : 1) : num(Math.round(b / 1e3)); };
-	return (mb ? _('%s / %s Mbit/s') : _('%s / %s kbit/s')).format(f(pk.rx_bps), f(pk.tx_bps || 0));
+	var big = Math.max(pk.rx_bps, pk.tx_bps || 0), mb = big >= 1e6, f = function(b) { return num(Math.round(b / (mb ? 1e6 : 1e3))); };
+	return (mb ? _('%s ↓ %s ↑ Mbit/s') : _('%s ↓ %s ↑ kbit/s')).format(f(pk.rx_bps), f(pk.tx_bps || 0));
+}
+/* today's bytes of a channel without the megabytes' fraction (the owner, 2026-12-17: «дробные части … мегабайтов бы
+ * убрал»): «2 МБ», not «2,5 МБ»; gigabytes keep theirs under 10 («1,4 ГБ») */
+function bytesWhole(n) {
+	if (typeof n !== 'number' || n < 0) return '—';
+	var units = [_('B'), _('KB'), _('MB'), _('GB'), _('TB')], i = 0;
+	while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+	return (i >= 3 && n < 10 ? num(n, 1) : num(Math.round(n))) + ' ' + units[i];
 }
 /* the arrow stays with its number: a narrow column breaks between the two pairs only (the owner, 2026-10-26) */
 function keep(v) { return String(v).replace(/ /g, '\u00a0'); }
@@ -208,7 +218,11 @@ function usbBounce(b) {
 }
 function usbName(n) {
 	var last = n.last || n;
-	return words(n.name || last.name) || words(n.product || last.product) || words(n.vidpid || last.vidpid) || n.path;
+	var prod = words(n.product || last.product), model = words(n.model || last.model);
+	/* the model the engine knows, the modem's own USB string in brackets (05c6:9025: «Generic Mobile Broadband Adapter») */
+	if (model && !(n.name || last.name))
+		return prod && prod.toLowerCase() !== model.toLowerCase() ? model + ' (' + prod + ')' : model;
+	return words(n.name || last.name) || prod || words(n.vidpid || last.vidpid) || n.path;
 }
 function usbWhen(t) {
 	return typeof t === 'number' && t > 0 ? hhmm(t) : '';
@@ -325,8 +339,10 @@ function describe(device, status) {
 	/* Only this modem's owner can establish reading freshness; the global
 	 * ModemManager timestamp does not validate QModem/native AT telemetry. */
 	var ownReading = !!owner.control && owner.control !== 'modemmanager' && !device.reading_fresh;
+	/* one modem's own poll that hung keeps its last card marked stale while ModemManager answers for the others
+	 * (issue #24): its operator and signal are not said as today's */
 	var mmFresh = !!device.reading_fresh ||
-		(!ownReading && owner.control === 'modemmanager' && (status.modemmanager || {}).backend === 'available' &&
+		(!ownReading && mm.stale !== true && owner.control === 'modemmanager' && (status.modemmanager || {}).backend === 'available' &&
 		 typeof mmAge === 'number' && mmAge <= 30);
 	/* a frozen modem is read by no one: «Чтение данных модема…» under it waited for good (the owner's M150-4, r50) */
 	var readingPending = present && ownReading && !device.reading_failed && !device.frozen;
@@ -568,7 +584,7 @@ function describe(device, status) {
 		icon: mmFresh && present ? signalIcon(mm) : null,
 		/* how the modem is driven (bench 2026-10-15): the protocol of its control function and the service, «QMI · ModemManager» */
 		owner: [CTL_PROTO[((device.port_roles || {}).control || {}).driver] || '',
-			qmodem.adoption_pending ? _('Handing off to QModem') : owners[owner.control] || words(owner.control) || ''].filter(Boolean).join(' · ') || _('Not determined'),
+			qmodem.adoption_pending ? _('Handing off to QModem') : phone && owner.control === 'hilink' ? _('The smartphone OS') : owners[owner.control] || words(owner.control) || ''].filter(Boolean).join(' · ') || _('Not determined'),
 		iface: words(session.interface), proto: words(session.proto),
 		/* the address itself and the interface, «10.187.44.19 · wwan0» (mockup): netifd's list (with the prefix), else
 		 * ModemManager's bearer address; a flag only says it was given (bench 2026-10-19: «IPv4 получен» with the list there) */
@@ -595,14 +611,20 @@ function describe(device, status) {
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r60';
+var VIEW_VERSION = '0.16.0-alpha1-r70';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
 		sessionStorage.setItem('mm:refetched', VIEW_VERSION + '/' + mm.VERSION); } catch (e) { return false; }
 	var env = (window.L && L.env) || {}, v = env.resource_version ? '?v=' + env.resource_version : '', base = env.base_url || '/luci-static/resources';
-	Promise.all(['medvemodem/common', 'view/medvemodem/dashboard', 'view/medvemodem/modem', 'view/medvemodem/settings'].map(function(p) {
-		return fetch(base + '/' + p + '.js' + v, { cache: 'reload' }).catch(function() {});
+	/* every file of ours the page loaded, and the four views, each read to its end: a reload cuts a body short and the cache
+	 * keeps the old file (podkop-exp 0.8.28's bench) */
+	var seen = (window.performance && performance.getEntriesByType ? performance.getEntriesByType('resource') : [])
+		.map(function(e) { return e.name; }).filter(function(n) { return /\/medvemodem\//.test(n) && /\.(js|css)(\?|$)/.test(n); });
+	var files = ['medvemodem/common', 'view/medvemodem/dashboard', 'view/medvemodem/modem', 'view/medvemodem/settings']
+		.map(function(p) { return base + '/' + p + '.js' + v; }).concat(seen).filter(function(f, i, a) { return a.indexOf(f) === i; });
+	Promise.all(files.map(function(f) {
+		return fetch(f, { cache: 'reload' }).then(function(r) { return r.arrayBuffer(); }).catch(function() {});
 	})).then(function() { location.reload(); });
 	return true;
 }
@@ -681,8 +703,27 @@ return view.extend({
 			self.fold.title = short ? _('Expand') : _('Collapse to one line');
 			try { localStorage.setItem('mm:verdict-short', short ? '1' : '0'); } catch (e) {}
 		} }, chev());
+		this.chPeriod = 'day';
+		this.chSum = E('div', { 'class': 'mm-chanhist-summary' });
+		this.chEmpty = E('p', { 'class': 'mm-faint', hidden: true }, _('No channel events recorded for this period.'));
+		this.chBtns = {};
+		var chBar = E('div', { 'class': 'mm-row mm-chanhist-bar' }, [['day', _('24 h')], ['week', _('7 d')], ['month', _('30 d')]].map(function(x) {
+			var b = E('button', { type: 'button', 'class': 'mm-btn is-quiet' + (x[0] === 'day' ? ' is-on' : ''), click: function() {
+				self.chPeriod = x[0];
+				Object.keys(self.chBtns).forEach(function(k) { self.chBtns[k].classList.toggle('is-on', k === x[0]); });
+				self.loadChanHist();
+			} }, x[1]);
+			self.chBtns[x[0]] = b;
+			return b;
+		}).concat([E('button', { type: 'button', 'class': 'mm-btn is-quiet', click: function() { self.loadChanHist(); } }, _('Refresh'))]));
+		this.chanHist = E('details', { 'class': 'mm-chanhist', toggle: function() {
+			try { localStorage.setItem('mm:chanhist-open', this.open ? '1' : '0'); } catch (e) {}
+			if (this.open) self.loadChanHist(); } }, [
+			E('summary', {}, _('Connection history')),
+			E('div', { 'class': 'mm-chanhist-body' }, [chBar, this.chSum, this.chEmpty, this.chTree = E('div', { 'class': 'mm-chtree' })])
+		]);
 		this.verdict = E('section', { 'class': 'mm-verdict mm-summary', 'aria-label': _('Modem state') },
-			[this.mark, E('div', { 'class': 'mm-verdict-body' }, [this.summary, this.internet, this.backup, this.failover, this.foOff, this.wlLine, this.dpiLine, this.chans]), this.fold]);
+			[this.mark, E('div', { 'class': 'mm-verdict-body' }, [this.summary, this.internet, this.backup, this.failover, this.foOff, this.wlLine, this.dpiLine, this.chans, this.chanHist]), this.fold]);
 		try { if (localStorage.getItem('mm:verdict-short') === '1') { this.verdict.classList.add('is-short'); this.fold.setAttribute('aria-expanded', 'false'); this.fold.title = _('Expand'); } } catch (e) {}
 		this.error = E('div', { 'class': 'mm-callout is-err mm-notice', role: 'status', hidden: true });
 		/* «Нужно ваше действие» (the owner, 2026-10-19): one line a modem, a link to its card; nothing runs from here */
@@ -765,12 +806,14 @@ return view.extend({
 		this.usbShow = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-usb-show', hidden: true, click: function() { self.usbSwitch(true); } },
 			_('Show “Ports and devices”'));
 		this.usbSum = E('span', { 'class': 'mm-faint' }, _('loading…'));
-		this.usbFold = E('button', { type: 'button', 'class': 'mm-btn is-quiet', 'aria-expanded': String(this.usbOpen), click: function() {
+		/* the chevron of the upper blocks (the owner, 2026-12-17: arrows above, «Свернуть/Развернуть» below) */
+		this.usbFold = E('button', { type: 'button', 'class': 'mm-chev mm-usb-fold', 'aria-expanded': String(this.usbOpen), 'aria-label': _('Expand'), click: function() {
 			self.usbOpen = !self.usbOpen;
 			try { localStorage.setItem('mm:usbtree-open', self.usbOpen ? '1' : '0'); } catch (e) {}
 			self.usbFold.setAttribute('aria-expanded', String(self.usbOpen));
 			self.usbRefresh(true);
-		} }, _('Expand'));
+		} });
+		this.usbFold.innerHTML = CHEV;
 		this.usbTree = E('ul', { 'class': 'mm-usb-tree', role: 'tree', 'aria-label': _('USB tree') });
 		this.usbDetail = E('div', { 'class': 'mm-usb-detail' });
 		/* the selected port's name: its own block, kept while the 5 s refresh redraws the details (typing is not lost) */
@@ -798,12 +841,13 @@ return view.extend({
 			placeholder: _('Search the messages'), 'aria-label': _('Search the messages'), input: function() { self.feedRender(); } });
 		this.feedNote = E('p', { 'class': 'mm-faint mm-feed-note', hidden: '' });
 		this.feedList = E('div', { 'class': 'mm-feed-list' });
-		this.feedFold = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-feed-fold', 'aria-expanded': String(this.feedOpen), click: function() {
+		this.feedFold = E('button', { type: 'button', 'class': 'mm-chev mm-feed-fold', 'aria-expanded': String(this.feedOpen), 'aria-label': _('Expand'), click: function() {
 			self.feedOpen = !self.feedOpen;
 			try { localStorage.setItem('mm:smsfeed-open', self.feedOpen ? '1' : '0'); } catch (e) {}
 			self.feedFold.setAttribute('aria-expanded', String(self.feedOpen));
 			self.feedRefresh(true);
-		} }, _('Expand'));
+		} });
+		this.feedFold.innerHTML = CHEV;
 		this.feedBody = E('div', { 'class': 'mm-feed-body', hidden: '' }, [this.feedSearch, this.feedNote, this.feedList]);
 		this.feedCard = E('section', { 'class': 'mm-card mm-pad mm-feed', hidden: '', 'aria-label': _('All SMS') }, [
 			E('div', { 'class': 'mm-row mm-feed-top' }, [E('h3', {}, _('All SMS')), this.feedSum, E('span', { 'class': 'mm-grow' }), this.feedFold]),
@@ -1958,6 +2002,55 @@ return view.extend({
 		this.applyChans(paths, byId, routes, fo, titled, uplink && uplink.internet === 'limited' && uplink.tunnel && uplink.tunnel.ok === true);
 	},
 
+	loadChanHist: function() {
+		var self = this;
+		if (!this.chanHist) return Promise.resolve();
+		return getChannelHistory(this.chPeriod || 'day', 'all', 100).then(function(r) {
+			var evs = list((r || {}).events);
+			/* a modem by its card's name: the network device → its device id → the card's title */
+			var nameOf = function(dev) {
+				var p = list((self.lastUplink || {}).paths).filter(function(x) { return dev && x.device === dev; })[0];
+				var c = p && p.device_id && self.cards && self.cards.get(p.device_id), t = c && c.titleLink && c.titleLink.textContent;
+				return t && t !== '—' ? t : null;
+			};
+			/* a tree, a channel a branch (the owner, 2026-12-21: «иначе на нестабильных каналах будет мега простыня»):
+			   its line says how it did, its events unfold under it; the whitelist mode and the router's outages are the root's */
+			var sum = (r || {}).summary || null;
+			self.chSum.replaceChildren.apply(self.chSum, sum ? mmc.chanHistSummary(Object.assign({}, sum, { channels: [] }), nameOf) : []);
+			var devsOf = function(e) { return [e.dev, e.from_dev, e.to_dev, e.last_dev].filter(function(d, i, a) { return d && a.indexOf(d) === i; }); };
+			var chs = list(sum && sum.channels).slice();
+			/* an event another channel's branch shows needs no branch of its own: a switch from a removed modem brought it back */
+			evs.forEach(function(e) { if (devsOf(e).some(function(d) { return chs.some(function(c) { return c.dev === d; }); })) return;
+				devsOf(e).forEach(function(d) {
+				if (!chs.some(function(c) { return c.dev === d; })) chs.push({ dev: d, name: e.dev === d ? e.name : e.from_dev === d ? e.from_name : e.to_dev === d ? e.to_name : e.last_name });
+			}); });
+			/* columns, not one line of dots (the owner, r69 2026-12-22: «без разделителей, текстовый шум») */
+			var line = function(e) { var x = mmc.chanHistRow(e, nameOf, true);
+				return E('li', {}, [E('time', { 'class': 'mm-faint' }, x.time), E('span', { 'class': 'mm-chtree-what' }, x.event),
+					E('span', { 'class': 'mm-chtree-span' }, x.span || ''), E('span', { 'class': 'mm-faint' }, x.reason || '')]); };
+			var branch = function(head, items, cls) {
+				return E('details', { 'class': 'mm-chtree-ch' + (cls ? ' ' + cls : '') }, [E('summary', {}, head),
+					items.length ? E('ul', { 'class': 'mm-chtree-ev' }, items.map(line)) : E('p', { 'class': 'mm-faint' }, _('No channel events recorded for this period.'))]);
+			};
+			var root = evs.filter(function(e) { return !devsOf(e).length; });
+			var nodes = chs.map(function(c) {
+				var mine = evs.filter(function(e) { return devsOf(e).indexOf(c.dev) >= 0; });
+				var pct = typeof c.up_pct === 'number' ? num(c.up_pct, c.up_pct >= 99.95 ? 0 : 1) + ' %' : '';
+				return branch([E('strong', {}, (mmc.chanHistName ? mmc.chanHistName(nameOf, c.dev, c.name) : nameOf(c.dev) || c.name || c.dev)),
+					E('span', { 'class': 'mm-chtree-n' }, pct ? _('connected %s').format(pct) : ''),
+					E('span', { 'class': 'mm-chtree-n' + (c.drops ? ' is-bad' : '') }, typeof c.drops === 'number' ? _('drops: %d').format(c.drops) : ''),
+					E('span', { 'class': 'mm-chtree-n' }, _('events: %d').format(mine.length))], mine, mine.length ? '' : 'is-quiet');
+			});
+			if (root.length) nodes.unshift(branch([E('strong', {}, _('The whole router')), E('span', { 'class': 'mm-chtree-n' }, _('events: %d').format(root.length))], root));
+			self.chEmpty.hidden = evs.length > 0 || chs.length > 0;
+			self.chTree.replaceChildren.apply(self.chTree, nodes);
+		}, function() {
+			self.chSum.replaceChildren();
+			self.chEmpty.hidden = false;
+			self.chTree.replaceChildren();
+		});
+	},
+
 	applyChans: function(paths, byId, routes, fo, titled, tunnelled) {
 		/* the setting and the kernel's: one number when they agree */
 		function metricText(m, k) {
@@ -1968,6 +2061,11 @@ return view.extend({
 		 * системе 6») */
 		var self = this, rows = (paths || []).filter(function(p) { return p.device || p.device_id || p.interface; });
 		/* each modem's role, for the plain USB tree too */
+		/* left open, open again after a reload (a tester, 2026-12-24), once the cards know the modems' names */
+		if (!this.chanHistRead) {
+			this.chanHistRead = true;
+			try { this.chanHist.open = this.chanHist.open || localStorage.getItem('mm:chanhist-open') === '1'; } catch (e) {}
+		}
 		this.roleOf = {};
 		var roleOf = function(p) { return p.role === 'limited' && tunnelled ? 'limited_tunnel' : p.role === 'standby' ? 'standing_by' :
 			p.role === 'backup_ready' && mmc.reachStale(p.reach, p.role) ? 'backup_stale' : p.role; };
@@ -1988,6 +2086,14 @@ return view.extend({
 			var code = String((d.sim_operator || {}).code || ((d.modemmanager || {}).sim_card || {}).operator_code || '');
 			return (mmc.OPS[code] || [])[0] || '';
 		};
+		/* another number in the kernel is worth words only where it changes the order (a tester, 2026-12-24: 100 / 110 and
+		 * 110 / 111, the right channel first, and «not moved yet» on both for good); one put behind stands apart */
+		var misplaced = function(p) {
+			var both = function(x) { return typeof x.metric === 'number' && typeof x.kernel_metric === 'number'; };
+			return both(p) && p.metric !== p.kernel_metric && rows.some(function(q) {
+				return both(q) && q.metric !== p.metric && !all.some(function(x) { return x && x.device === q.device && x.steered_away; }) &&
+					(q.metric - p.metric) * (q.kernel_metric - p.kernel_metric) <= 0; });
+		};
 		this.chanBody.replaceChildren.apply(this.chanBody, rows.map(function(p, i) {
 			var d = byId[p.device_id] || {}, r = all.filter(function(x) { return x && x.device === p.device; })[0] || {};
 			var why = d.frozen ? _('management paused') : (d.connection || {}).deactivated ? _('deactivated') :
@@ -2000,7 +2106,7 @@ return view.extend({
 				r.steered_away && p.reach && p.reach.limited ? _('whitelist only (deprioritized)') :
 				r.steered_away && r.reason ? _('on backup since %s: %s').format(hhmm(r.since), mm.causeWords(r.reason)) :
 				r.steered_away ? _('no internet (deprioritized by failover)') :
-				typeof p.metric === 'number' && typeof p.kernel_metric === 'number' && p.metric !== p.kernel_metric ? _('the kernel has not moved the route yet') :
+				misplaced(p) ? _('the kernel has not moved the route yet') :
 				p.role !== 'carrying' && typeof p.kernel_metric !== 'number' ? _('no default route') : '';
 			/* the modems' order moved by one place; the wired channels keep theirs in the common order (as «Make main») */
 			var order = (self.ranked || []).slice(), at = order.indexOf(p.device_id);
@@ -2042,12 +2148,13 @@ return view.extend({
 					simOp(d) ? E('span', { 'class': 'mm-faint mm-chan-op' }, ' (' + simOp(d) + ')') : '',
 					fo && fo.pin && fo.pin.device_id === p.device_id ? E('span', { 'class': 'mm-chan-pin', title: _('Pinned: the internet goes through this modem only') }, ' 📌') : ''] :
 					wireName(p)),
-				E('td', { 'class': 'mm-mono' }, p.device || '—'),
+				/* the device with its interface in brackets, «wwan1 (mm1)» (the owner, 2026-12-17) */
+				E('td', { 'class': 'mm-mono' }, (p.device || '—') + (p.interface && p.interface !== p.device ? ' (' + p.interface + ')' : '')),
 				E('td', {}, [ROLE[roleOf(p)] || words(p.role) || '—', why ? E('div', { 'class': 'mm-faint mm-chan-why' }, why) : '']),
 				E('td', { 'class': 'num' }, editKey ? E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-chan-metric',
 					title: _('Change the metric'), click: editMetric }, [metricText(p.metric, p.kernel_metric), ' ✎']) :
 					metricText(p.metric, p.kernel_metric)),
-				E('td', { 'class': 'num' }, typeof p.today_bytes === 'number' ? bytes(p.today_bytes) : '—'),
+				E('td', { 'class': 'num' }, typeof p.today_bytes === 'number' ? bytesWhole(p.today_bytes) : '—'),
 				E('td', { 'class': 'num mm-chan-peak' }, peakText(p.peak)),
 				E('td', {}, reach), E('td', {}, moves)];
 			cells.forEach(function(c, k) { c.setAttribute('data-label', self.chanHeads[k]); });
@@ -2074,7 +2181,7 @@ return view.extend({
 		var self = this, show = this.level === 'expert';
 		this.feedCard.hidden = !show;
 		this.feedBody.hidden = !show || !this.feedOpen;
-		text(this.feedFold, this.feedOpen ? _('Collapse') : _('Expand'));
+		this.feedFold.setAttribute('aria-label', this.feedOpen ? _('Collapse') : _('Expand'));
 		if (!show || !this.feedOpen || document.hidden || this.feedPending) return;
 		if (!now && this.feedAt && Date.now() - this.feedAt < 30000) return;
 		var devs = (this.lastDevices || []).filter(function(d) { return d && d.present === true && !d.frozen && d.capabilities &&
@@ -2110,12 +2217,17 @@ return view.extend({
 			var m = x.m, out = m.type === 'submit', op = !out && mm.smsOperator(m.number), code = out || m.binary ? '' : mm.smsCode(m.text);
 			var t = typeof m.epoch === 'number' ? new Date(m.epoch * 1000) : null;
 			var when = t ? t.toLocaleString(mm.LANG, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+			var thread = page + '#sms:' + encodeURIComponent(x.id) + (m.number ? '|' + encodeURIComponent(m.number) : '');
 			return E('div', { 'class': 'mm-feed-msg' + (out ? ' is-out' : '') + (op ? ' is-op' : ''), 'data-device-id': x.id }, [
 				E('div', { 'class': 'mm-feed-head' }, [E('b', { 'class': 'mm-mono' }, (out ? '→ ' : '') + (words(m.number) || '—')),
 					op ? E('span', { 'class': 'mm-op-tag' }, _('operator')) : '',
-					E('span', { 'class': 'mm-faint' }, [when, x.modem].filter(Boolean).join(' · ')),
-					E('a', { 'class': 'mm-link mm-feed-open', href: page + '#sms:' + encodeURIComponent(x.id) }, _('Open'))]),
-				E('div', { 'class': 'mm-sms-body' }, m.binary ? _('[binary message, no text]') : mm.smsLinked(m.text)),
+					/* the modem's name opens its card, the message its conversation on the modem's SMS tab (the owner, 2026-12-21) */
+					E('span', { 'class': 'mm-faint' }, [when, when && x.modem ? ' · ' : '',
+						x.modem ? E('a', { 'class': 'mm-link mm-feed-modem', href: page + '#' + encodeURIComponent(x.id) }, x.modem) : '']),
+					E('a', { 'class': 'mm-link mm-feed-open', href: thread }, _('Open'))]),
+				E('div', { 'class': 'mm-sms-body mm-feed-body', click: function(ev) {
+					if (!ev.target.closest('a, button') && !String(window.getSelection ? window.getSelection() : '')) location.href = thread; } },
+					m.binary ? _('[binary message, no text]') : mm.smsLinked(m.text)),
 				code ? E('button', { type: 'button', 'class': 'mm-link mm-sms-code', click: function() {
 					mm.copyText(code).then(function() { mm.toast('feed-code', _('The code %s is copied.').format(code), 'ok', 4000); },
 						function() { mm.toast('feed-code', _('The browser did not let copy: the code %s.').format(code), 'warn', 8000); }); } },
@@ -2166,7 +2278,7 @@ return view.extend({
 		this.usbCard.classList.toggle('is-plain', this.level !== 'expert');
 		this.usbCard.hidden = !show;
 		this.usbBody.hidden = !show || !this.usbOpen;
-		text(this.usbFold, this.usbOpen ? _('Collapse') : _('Expand'));
+		this.usbFold.setAttribute('aria-label', this.usbOpen ? _('Collapse') : _('Expand'));
 		if (!show || document.hidden || this.usbPending) return;
 		if (!now && !this.usbOpen && this.usbAt && Date.now() - this.usbAt < 60000) return;
 		this.usbAt = Date.now();
@@ -2501,6 +2613,8 @@ return view.extend({
 				devices.some(function(d) { return !d || typeof d.device_id !== 'string' || !d.device_id; }) ||
 				new Set(devices.map(function(d) { return d.device_id; })).size !== devices.length)
 				throw new Error('Unexpected engine response');
+			/* the page and the engine of different versions: a bar under the head */
+			var hd = document.querySelector('.mm-root .mm-head'); if (hd && hd.mmEngine) hd.mmEngine(status.version);
 			self.apply(status, devices, replies[2]);
 			self.usbRefresh(false);
 			self.feedRefresh(false);

@@ -46,6 +46,8 @@ config notifications 'events'
 	option services '1'
 	# the router's own trouble in the kernel's words (a dead USB controller, voltage, hangs)
 	option kernel '1'
+	# the router's and the modems' heat, the memory running out, a stuck processor (medvemodem.health)
+	option health '1'
 	option quota '1'
 	option restart '1'
 	# quiet hours: notifications without sound, none dropped; «no internet» and a used-up limit ring unless quiet_urgent 0

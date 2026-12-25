@@ -297,12 +297,14 @@ static const char *cause_words(const char *c, bool ru)
 	static const char *const map[][3] = {
 		{ "absent", "the modem is not on USB", "модем не обнаружен на USB" }, { "recovery", "the modem was being recovered", "шло восстановление модема" },
 		{ "paused", "switched off by the administrator", "выключен администратором" },
+		{ "qmi-frame-format-mismatch", "QMI frame format mismatch (raw-IP / 802.3)", "у драйвера и модема разный формат кадров QMI (raw-IP / 802.3)" },
 		{ "session-failed", "the connection dropped", "соединение оборвалось" }, { "no-session", "no session with the operator", "сеанс с оператором не установлен" },
 		{ "sim-missing", "no SIM card", "нет SIM-карты" }, { "sim-locked", "the SIM needs its PIN", "для SIM-карты требуется PIN-код" },
 		{ "registration-denied", "the network refused the registration", "оператор отказал в регистрации" },
 		{ "searching", "searching for a network", "модем ищет сеть" }, { "not-registered", "not registered in a network", "модем не зарегистрирован в сети" },
 		{ "no-link", "no cable link", "нет линка по кабелю" }, { "whitelist", "only the operator's whitelist works", "доступны только сайты из белого списка оператора" },
 		{ "restricted", "the operator restricted access", "оператор ограничил доступ" },
+		{ "modem-offline", "the modem itself is not connected to the internet", "сам модем не подключён к интернету" },
 		{ "no-answer", "the check addresses did not answer", "проверочные адреса не отвечают" },
 	};
 

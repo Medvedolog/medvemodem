@@ -410,7 +410,7 @@ Options:
 | | `timeout_seconds` | `50` | Long-poll length (`poll` only) |
 | | `bind_interface` | — | Kernel interface for direct requests (e.g. `wwan0`) |
 | `notifications 'events'` | `enabled`, `mode` | `1`, `smart` | Notifications and their mode |
-| | `backup`, `whitelist`, `services`, `kernel`, `quota`, `restart` | `1` | Kinds: backup modems, whitelists on backup channels (after the SMS alerts' `whitelist_min`), ModemManager/QModem restarts, router trouble in the kernel's words, limits, MedveModem restarted |
+| | `backup`, `whitelist`, `services`, `kernel`, `health`, `quota`, `restart` | `1` | Kinds: backup modems, whitelists on backup channels (after the SMS alerts' `whitelist_min`), ModemManager/QModem restarts, router trouble in the kernel's words, heat, memory and processor (`medvemodem.health`), limits, MedveModem restarted |
 | | `quiet`, `quiet_from`, `quiet_to` | `0`, `23:00`, `07:00` | Quiet hours: notifications without sound, none dropped |
 | | `quiet_urgent` | `1` | «No internet» and a used-up limit still ring in quiet hours |
 | `proxy 'backup1'` … | `enabled`, `role`, `priority`, `endpoint` | `0`, `fallback`, `50`, `socks5h://127.0.0.1:2080` | A backup route to Telegram (SOCKS: `socks5h` only) |
@@ -432,6 +432,7 @@ Persisted under `/etc/medvemodem/` (relatively infrequent writes, survives reboo
 | `radio-txn.json`, `radio-guard.json` | In-progress radio changes and cell/band lock guard |
 | `traffic.json`, `traffic-peaks.json`, `sim-usage.json` | Traffic totals/peaks and SIM quota state |
 | `downtime.json` | Channel downtime |
+| `channel-history.json`, `channel-seen.json` | Channel history (to flash at most hourly, only after an event) and the mark of how long the service had worked |
 | `sms-seen.json`, `sms-archive.json`, `sms-alert.json` | Seen SMS identifiers, optional router-side archive and alert queue |
 | `dns-check.json` | Most recent DNS interception check |
 | `wlmode.json` | Whitelist-mode rollback ledger; deleted only after original settings are restored |

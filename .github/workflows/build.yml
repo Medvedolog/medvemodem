@@ -63,7 +63,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [aarch64_cortex-a53, aarch64_generic, x86_64, mipsel_24kc]
-        release: ['25.12.6', '24.10.8']
+        release: ['25.12.7', '24.10.8']
     steps:
       - uses: actions/checkout@v5
       - name: Build in OpenWrt SDK
@@ -116,7 +116,7 @@ jobs:
           notes=
           if [[ "$tag" =~ -(alpha|beta)([0-9]+)-r([0-9]+)$ ]]; then
             stage="${BASH_REMATCH[1]^^}"
-            notes="docs/RELEASE-HIGHLIGHTS-${stage}${BASH_REMATCH[2]}-R${BASH_REMATCH[3]}.md"
+            notes="docs/releases/RELEASE-HIGHLIGHTS-${stage}${BASH_REMATCH[2]}-R${BASH_REMATCH[3]}.md"
           fi
           # no highlights file of its own (0.16.1 and later): this version's section of the English changelog
           if [ -z "$notes" ] || [ ! -s "$notes" ]; then

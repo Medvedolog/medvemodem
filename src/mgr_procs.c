@@ -27,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <libubox/ulog.h>
+#include "version.h"
 
 #include "daemon.h"
 
@@ -59,6 +60,9 @@ static struct svc svcs[] = { { .name = "modemmanager" }, { .name = "qmodem" }, {
 
 /* the engine's own starts since boot (<run>/starts) */
 static struct { int starts, crashes; long long first, last, last_crash, recent[PROCS_RING]; unsigned nr; } self_starts;
+/* why this run started (the owner, 2026-12-21: like the bot's greeting): boot, update, restart or crash; the run
+ * before it, how long it ran and which version it was */
+static struct { const char *why; long long ran_s; char from[32]; } self_why;
 static struct uloop_timeout procs_timer;
 
 static struct svc *svc_by(const char *name)
@@ -285,7 +289,7 @@ static void starts_path(char *buf, size_t size)
 /* read <run>/starts, count it, and append this start (or, stopping, «x») keeping the last PROCS_STARTS lines */
 static void starts_note(char what)
 {
-	char path[PATH_MAX], line[64], keep[PROCS_STARTS][24];
+	char path[PATH_MAX], line[96], keep[PROCS_STARTS][64];
 	int n = 0, i;
 	char prev = 0;
 	FILE *f;
@@ -302,7 +306,8 @@ static void starts_note(char what)
 				memmove(keep[0], keep[1], sizeof(keep[0]) * (PROCS_STARTS - 1));
 				n--;
 			}
-			snprintf(keep[n++], sizeof(keep[0]), "%c %lld", line[0], at);
+			line[strcspn(line, "\n")] = 0;
+			snprintf(keep[n++], sizeof(keep[0]), "%.63s", line);
 		}
 		fclose(f);
 	}
@@ -310,7 +315,36 @@ static void starts_note(char what)
 		memmove(keep[0], keep[1], sizeof(keep[0]) * (PROCS_STARTS - 1));
 		n--;
 	}
-	snprintf(keep[n++], sizeof(keep[0]), "%c %lld", what, (long long)time(NULL));
+	snprintf(keep[n++], sizeof(keep[0]), "%c %lld %s", what, (long long)time(NULL), MEDVEMODEM_VERSION);
+	if (what == 's') {
+		/* the line before this start and the start before that: «x» a clean stop (same version: a restart, another
+		 * one: an update), «s» a run that died (a crash), none at all: the router booted */
+		const char *pv = NULL;
+		long long pat = 0, sat = 0;
+
+		self_why.why = "boot";
+		self_why.ran_s = -1;
+		self_why.from[0] = 0;
+		if (n >= 2) {
+			pat = atoll(keep[n - 2] + 2);
+			pv = strchr(keep[n - 2] + 2, ' ');
+			self_why.why = keep[n - 2][0] == 's' ? "crash" : "restart";
+			if (pv && strcmp(pv + 1, MEDVEMODEM_VERSION)) {
+				snprintf(self_why.from, sizeof(self_why.from), "%s", pv + 1);
+				if (keep[n - 2][0] == 'x')
+					self_why.why = "update";
+			}
+			/* a stop with no version is from before r68, which wrote none: an update, from which one is not known */
+			if (!pv && keep[n - 2][0] == 'x')
+				self_why.why = "update";
+			if (keep[n - 2][0] == 'x' && n >= 3 && keep[n - 3][0] == 's')
+				sat = atoll(keep[n - 3] + 2);
+			else if (keep[n - 2][0] == 's')
+				sat = pat, pat = 0;
+			if (sat && pat >= sat)
+				self_why.ran_s = pat - sat;
+		}
+	}
 	for (i = 0; i < n; i++) {
 		long long at = atoll(keep[i] + 2);
 
@@ -389,6 +423,17 @@ json_object *procs_status(void)
 		json_object_object_add(e, "restarts_24h", json_object_new_int(ring_24h(self_starts.recent, self_starts.nr, t)));
 		if (self_starts.last_crash)
 			json_object_object_add(e, "last_crash", json_object_new_int64(self_starts.last_crash));
+		if (self_why.why) {
+			json_object *w = json_object_new_object();
+
+			json_object_object_add(w, "why", json_object_new_string(self_why.why));
+			json_object_object_add(w, "at", json_object_new_int64(self_starts.last));
+			if (self_why.ran_s >= 0)
+				json_object_object_add(w, "ran_s", json_object_new_int64(self_why.ran_s));
+			if (self_why.from[0])
+				json_object_object_add(w, "from", json_object_new_string(self_why.from));
+			json_object_object_add(e, "start", w);
+		}
 		if (boot_up > 0)
 			json_object_object_add(e, "router_up_s", json_object_new_int64((long long)boot_up));
 		json_object_object_add(o, "medvemodem", e);

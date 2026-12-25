@@ -158,19 +158,25 @@ qm_inherit_metric() {
 # This does not prove that orphaned grandchildren have exited: the daemon must
 # verify actual procd/connection state before treating the request as complete.
 qm_apply() {
-	local rc
+	local rc to
 	[ -x "$INITD/qmodem_network" ] || return 1
-	if ! command -v timeout >/dev/null 2>&1; then
+	to=$(command -v timeout 2>/dev/null)
+	if [ -z "$to" ]; then
+		to=$(command -v medvemodem 2>/dev/null)
+		[ -z "$to" ] && [ -x /usr/sbin/medvemodem ] && to=/usr/sbin/medvemodem
+		[ -n "$to" ] && to="$to _timeout"
+	fi
+	if [ -z "$to" ]; then
 		logger -t medvemodem "QModem action refused: timeout utility unavailable"
 		return 127
 	fi
 	if qm_reconfigure; then
-		timeout -s TERM -k 3 45 "$INITD/qmodem_network" reconfigure "$1" >/dev/null 2>&1
+		$to -s TERM -k 3 45 "$INITD/qmodem_network" reconfigure "$1" >/dev/null 2>&1
 		rc=$?
 	else
 		# Older QModem only offers a global reload, so do not pretend it
 		# affects exactly one instance; this path is compatibility only.
-		timeout -s TERM -k 3 45 "$INITD/qmodem_network" reload >/dev/null 2>&1
+		$to -s TERM -k 3 45 "$INITD/qmodem_network" reload >/dev/null 2>&1
 		rc=$?
 	fi
 	if [ "$rc" -ne 0 ]; then

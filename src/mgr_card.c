@@ -34,6 +34,7 @@ void card_drop(const char *id, json_object *o)
 		ULOG_INFO("%s: its card taken off the list by the operator (unplugged; its settings kept)\n", id);
 		schedule_pass(true);
 	}
+	chanhist_forget(id);	/* asked for one the list no longer has too: its history is what is left of it */
 	json_object_object_add(o, "result", json_object_new_string("done"));
 }
 

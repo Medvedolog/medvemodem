@@ -185,6 +185,22 @@ static struct mm_count_state slot_state(json_object *dev)
 	return st;
 }
 
+/* the radio's own moves come every 2-3 minutes: a quarter of the list per kind at most (a tester's DW5821e, 2026-12-24:
+ * 179 of the 200 events were B3+B7 on and off, the outage of the evening before had left the list) */
+static void radio_noise_trim(json_object *list, const char *kind, int max)
+{
+	size_t i, n = 0;
+
+	if (strcmp(kind, "ca-change") && strcmp(kind, "cell-change") && strcmp(kind, "band-change"))
+		return;
+	for (i = json_object_array_length(list); i-- > 0; ) {
+		const char *k = json_object_get_string(json_object_object_get(json_object_array_get_idx(list, i), "kind"));
+
+		if (k && !strcmp(k, kind) && ++n > (size_t)max)
+			json_object_array_del_idx(list, i, 1);
+	}
+}
+
 void mm_history_add(struct mm_history *h, const char *id, long long wall, long long mono_ms,
 		    const char *kind, const char *detail)
 {
@@ -215,6 +231,7 @@ void mm_history_add(struct mm_history *h, const char *id, long long wall, long l
 	if (c == MM_COUNT_NONE && st.requested_until >= 0 && mono_ms <= st.requested_until && strncmp(kind, "recovery-", 9) && strncmp(kind, "hostfix-", 8))
 		json_object_object_add(e, "requested", json_object_new_boolean(1));
 	json_object_array_add(list, e);
+	radio_noise_trim(list, kind, h->cap / 4);
 	if ((int)json_object_array_length(list) > h->cap)
 		json_object_array_del_idx(list, 0, json_object_array_length(list) - (size_t)h->cap);
 

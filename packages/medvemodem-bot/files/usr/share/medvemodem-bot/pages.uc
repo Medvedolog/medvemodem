@@ -8,7 +8,8 @@ import * as settings from './settings.uc';
 import * as lang from './lang.uc';
 import { CONTROL, LANG_FILE, LANG_FIXED, chat, hasAdmin, pairingCandidate, pairingFile, pairingOpen, state, uid } from './conf.uc';
 import { atomic, enqueue, respond } from './queue.uc';
-import { freshen, idByKey, routerInfo, view } from './engine.uc';
+import { freshen, idByKey, view } from './engine.uc';
+import { routerInfo } from './router.uc';
 import { actionLine, cardOf, onExclude, runAction } from './actions.uc';
 import { sendLog, smsInbox } from './sms.uc';
 import { netView, onNet, wlView } from './net.uc';
@@ -20,14 +21,17 @@ import * as quotaedit from './quotaedit.uc';
 import * as chan from './chan.uc';
 import * as power from './power.uc';
 import * as usb from './usb.uc';
+import * as sim from './sim.uc';
+import * as tools from './tools.uc';
+import { histPage } from './chan_hist.uc';
 
 // what the admin did, one syslog line each (the owner 2026-11-02): a name from the
 // bot's closed lists only, never the text that came with it (an SMS or USSD answer, a PIN, a proxy link). The admin is
 // one person, so no name or id of who.
-const VIEWS = {m:'menu', s:'status', u:'channels', q:'quota', i:'sms', l:'log', a:'logall', j:'journal'};
+const VIEWS = {m:'menu', s:'status', u:'channels', q:'quota', i:'sms', l:'log', a:'logall', j:'journal', h:'history'};
 const COMMANDS_SEEN = {'/start':true, '/menu':true, '/modem':true, '/status':true, '/modems':true, '/uplinks':true, '/channels':true, '/sms':true,
                        '/network':true, '/whitelists':true, '/quota':true, '/settings':true, '/events':true, '/log':true, '/logall':true, '/help':true,
-                       '/send':true, '/ussd':true};
+                       '/send':true, '/ussd':true, '/ping':true, '/report':true};
 function audit(what) {
     if (type(what) == 'string' && match(what, /^[a-z0-9_]{1,40}$/)) log.syslog(log.LOG_INFO, 'admin_%s', what);
 }
@@ -40,9 +44,12 @@ function pressName(p) {
     return p.kind;
 }
 
+// the status is the menu (the owner, 2026-12-22): one page, the buttons under it
+function home() { let v = view(); return {text:ui.status(v, routerInfo()) + update.statusLine(), markup:ui.menu(v)}; }
+
 function onButton(cq, m) {
     if (type(cq.id) != 'string' || !match(cq.id, /^[A-Za-z0-9_-]{1,64}$/)) return;
-    let pressed = settings.parse(cq.data) || chan.parse(cq.data) || power.parse(cq.data) || usb.parse(cq.data) || ui.parseCallback(cq.data);
+    let pressed = settings.parse(cq.data) || chan.parse(cq.data) || power.parse(cq.data) || usb.parse(cq.data) || sim.parse(cq.data) || tools.parse(cq.data) || ui.parseCallback(cq.data);
     audit(pressName(pressed));
     let answer = (text) => enqueue(text || '', 'info', {method:'answerCallbackQuery', cb:cq.id, urgent:true});
     let edit = (page) => enqueue(page.text, 'info', {method:'editMessageText', edit:m.message_id, markup:page.markup, html:true, urgent:true});
@@ -52,10 +59,9 @@ function onButton(cq, m) {
     if (pressed.kind == 'view') {
         answer('');
         let v = view();
-        if (pressed.view == 'm') edit({text:ui.header(v), markup:ui.menu()});
-        else if (pressed.view == 's') edit({text:ui.status(v, routerInfo()) + update.statusLine(), markup:ui.back('v:s')});
-        else if (pressed.view == 'u') edit(chan.page(v));
-        else if (pressed.view == 'q') edit({text:ui.quotas(v), markup:ui.quotaKeys(v, CONTROL)});
+        if (pressed.view == 'm' || pressed.view == 's') edit(home());
+        else if (pressed.view == 'u' || pressed.view == 'q') edit(chan.page(v));	/* q: the traffic page of before */
+        else if (pressed.view == 'h') edit(histPage('day', v));
         else if (pressed.view == 'i') smsInbox(m.message_id);
         else if (pressed.view == 'l') { sendLog(false); edit({text:ui.journal(state.cache.events, time()), markup:ui.journalKeys()}); }
         else if (pressed.view == 'a') { sendLog(true); edit({text:ui.journal(state.cache.events, time()), markup:ui.journalKeys()}); }
@@ -70,6 +76,8 @@ function onButton(cq, m) {
     if (index(pressed.kind, 'update_') == 0) { update.onPress(pressed, answer, edit); return; }
     if (index(pressed.kind, 'chan_') == 0) { chan.onPress(pressed, answer, edit, m.message_id); return; }
     if (index(pressed.kind, 'power_') == 0) { power.onPress(pressed, answer, edit); return; }
+    if (index(pressed.kind, 'sim_') == 0) { sim.onPress(pressed, answer, edit, m.message_id); return; }
+    if (index(pressed.kind, 'tool_') == 0) { tools.onPress(pressed, answer, edit, m.message_id); return; }
     if (index(pressed.kind, 'usb_') == 0) { usb.onPress(pressed, answer, edit); return; }
     let id = pressed.key ? idByKey(pressed.key) : null;
     if (pressed.kind == 'list' || !id) {
@@ -140,6 +148,7 @@ function onUpdate(up) {
         let what = state.ask.what;
         if (index(what, 'sms_') == 0) { audit('sms_answer'); smssend.onText(m); }
         else if (index(what, 'ussd_') == 0) { audit('ussd_answer'); ussd.onText(m); }
+        else if (what == 'ping') { audit('ping_answer'); tools.pingText(m.text); }
         else { audit('settings_answer'); onSettingsText(m); }
         return;
     }
@@ -151,9 +160,10 @@ function onUpdate(up) {
     if (cmd == '/start') {
         freshen();
         respond(ui.header(view()), ui.menuKeyboard());
-    } else if (cmd == '/menu') { freshen(); respond(ui.header(view()), ui.menu()); }
+    } else if (cmd == '/menu' || cmd == '/status') { freshen(); let page = home(); respond(page.text, page.markup); }
     else if (cmd == '/help') respond(ui.help(CONTROL), ui.menuKeyboard());
-    else if (cmd == '/status') { freshen(); respond(ui.status(view(), routerInfo()) + update.statusLine()); }
+    else if (cmd == '/ping') tools.pingText(replace(m.text, /^[^ ]+ */, ''));
+    else if (cmd == '/report') { freshen(); respond(tools.reportText()); }
     else if (cmd == '/modems' || cmd == '/modem') {
         freshen();
         let page = ui.modemList(view());
@@ -164,7 +174,7 @@ function onUpdate(up) {
         if (n < 0 || n >= length(ids)) { respond(lang.T('Modem not found. See /modems', 'Такого модема нет. Список: /modems')); return; }
         let page = cardOf(ids[n]);
         respond(page.text, page.markup);
-    } else if (cmd == '/uplinks' || cmd == '/channels') { freshen(); let page = chan.page(view()); respond(page.text, page.markup); }
+    } else if (cmd == '/uplinks' || cmd == '/channels' || cmd == '/quota') { freshen(); let page = chan.page(view()); respond(page.text, page.markup); }
     else if (cmd == '/sms') { freshen(); smsInbox(null); }
     else if (cmd == '/send') { freshen(); smssend.start(null, null, null); }
     else if (cmd == '/ussd') { freshen(); ussd.start(null); }
@@ -176,7 +186,6 @@ function onUpdate(up) {
         let page = wlView();
         enqueue(page.text, 'info', {markup:page.markup, html:true, raw:true, reply:true});
     }
-    else if (cmd == '/quota') { freshen(); respond(ui.quotas(view()), ui.quotaKeys(view(), CONTROL)); }
     else if (cmd == '/settings') settingsSend(settingsPage('main'));
     else if (cmd == '/events') {
         // Command reads the projected cache only; no bulk journal polling.

@@ -18,6 +18,7 @@
           "sim_watch",
           "signal_history",
           "traffic_history",
+          "channel_history",
           "metrics",
           "web_info",
           "usbtree",

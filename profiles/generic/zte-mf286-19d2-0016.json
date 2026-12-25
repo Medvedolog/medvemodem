@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "zte-mf286-19d2-0016",
+  "extends": "zte",
+  "description": "ZTE MF286 / MF286A under USB ID 19d2:0016. Matched strictly by positive ModemManager model so unknown 19d2:0016 modules stay on the generic ZTE profile without unconfirmed bands.",
+  "match": {
+    "bus": "usb",
+    "vid": "19d2",
+    "pid": "0016",
+    "mm_model_contains": [
+      "MF286"
+    ]
+  }
+}

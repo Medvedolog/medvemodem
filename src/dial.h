@@ -79,6 +79,7 @@ int mm_dial_cgatt(const char *raw);				/* +CGATT: 1 / 0, -1 */
 int mm_dial_cgauth(const char *raw, int cid, char *user, size_t user_size);
 /* +CGCONTRDP: the first line with IPv4 values: gateway (field 5) and DNS (6, 7); false when none */
 bool mm_dial_cgcontrdp(const char *raw, char gw[16], json_object *dns);
+bool mm_dial_cgcontrdp_for(const char *raw, const char *apn, int *cid_out, char gw[16], json_object *dns);
 /* the IPv4 addresses on the line starting with prefix, in order, 0.0.0.0 and dotted IPv6 left out; new array */
 json_object *mm_dial_ipv4s(const char *raw, const char *prefix);
 /* the first host of ipv4/plen, or the second when the address is that host */

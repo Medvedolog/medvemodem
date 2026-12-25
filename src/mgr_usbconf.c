@@ -30,6 +30,162 @@
 
 static json_object *usbconf;	/* device_id -> {"tries": [mono ms...], "pass", "state", "why"} (RAM) */
 
+/*
+ * A reset of ours lets the kernel choose the configuration anew, and one set outside MedveModem (a line in rc.local, run
+ * at boot only) is lost: a tester's DW5821e, 2026-12-23, was in QMI before the watch's USB reset and in MBIM after it.
+ * The one it had is put back, once per reset; the operator's usb_config goes first. RAM.
+ */
+#define USBCONF_KEEP_MS (10 * 60 * 1000)
+static json_object *kept;	/* device_id -> {"value", "vidpid", "count", "att", "at", "own": the operator's usb_config} */
+
+static const char *wanted_of(const char *id);
+
+/* bConfigurationValue as the kernel has it now; 0: unconfigured or not there */
+static int live_config(const char *usb)
+{
+	char path[512], buf[16] = "";
+	ssize_t n;
+	int fd;
+
+	snprintf(path, sizeof(path), "%s/%s/bConfigurationValue", SYS_USB, usb);
+	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
+		return 0;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	return n > 0 ? atoi(buf) : 0;
+}
+
+static bool config_put(const char *usb, long v)
+{
+	char path[512];
+	bool ok;
+	int fd, err;
+
+	snprintf(path, sizeof(path), "%s/%s/bConfigurationValue", SYS_USB, usb);
+	if ((fd = open(path, O_WRONLY | O_CLOEXEC)) < 0)
+		return false;
+	ok = dprintf(fd, "%ld\n", v) >= 0;
+	err = errno;
+	close(fd);
+	errno = err;
+	return ok;
+}
+
+void usbconf_keep(const char *id, json_object *rec)
+{
+	const char *att = jstr(rec, "attachment_id"), *want = wanted_of(id),
+		   *conf = jstr(json_object_object_get(rec, "configuration"), "state");
+	int count = json_object_get_int(json_object_object_get(rec, "usb_configurations")), v;
+	json_object *k = kept ? json_object_object_get(kept, id) : NULL;
+
+	/* a second reset before the first one's was put back: the modem is in the kernel's choice, not in its own */
+	if (k && !want && !json_object_get_boolean(json_object_object_get(k, "own")) &&
+	    now_mono_ms() - json_object_get_int64(json_object_object_get(k, "at")) <= USBCONF_KEEP_MS &&
+	    jstr(rec, "vidpid") && !strcmp(jstr(rec, "vidpid"), jstr(k, "vidpid")) && att && !strncmp(att, "usb:", 4)) {
+		json_object_object_add(k, "att", json_object_new_string(att + 4));
+		json_object_object_add(k, "at", json_object_new_int64(now_mono_ms()));
+		return;
+	}
+	if (kept)
+		json_object_object_del(kept, id);
+	if (count < 2 || !att || strncmp(att, "usb:", 4) || (conf && !strcmp(conf, "modeswitch-rule")))
+		return;
+	v = want ? atoi(want) : live_config(att + 4);
+	if (v < 1 || v > count)
+		return;
+	if (!kept)
+		kept = json_object_new_object();
+	k = json_object_new_object();
+	json_object_object_add(k, "value", json_object_new_int(v));
+	json_object_object_add(k, "count", json_object_new_int(count));
+	json_object_object_add(k, "vidpid", json_object_new_string(jstr(rec, "vidpid") ? jstr(rec, "vidpid") : ""));
+	json_object_object_add(k, "att", json_object_new_string(att + 4));
+	json_object_object_add(k, "at", json_object_new_int64(now_mono_ms()));
+	json_object_object_add(k, "own", json_object_new_boolean(!!want));
+	json_object_object_add(kept, id, k);
+}
+
+static void back_said(const char *id, const char *from, long v)
+{
+	char detail[64];
+
+	ULOG_WARN("USB configuration of %s: %s -> %ld, as before the reset\n", id, from, v);
+	snprintf(detail, sizeof(detail), "%s -> %ld", from, v);
+	mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "usb-config-back", detail);
+	history_dirty = true;
+	schedule_pass(false);	/* the new interfaces: their drivers bind in a moment */
+}
+
+static json_object *slot(const char *id);
+
+/* right after the bus has the modem again, nothing of ours on its ports yet. What does not go now stays for usbconf_one() */
+bool usbconf_back(const char *id)
+{
+	json_object *k = kept ? json_object_object_get(kept, id) : NULL;
+	int v = json_object_get_int(json_object_object_get(k, "value")), have;
+	const char *want = wanted_of(id);
+	char from[16];
+
+	if (!k)
+		return false;
+	have = live_config(jstr(k, "att"));
+	if (!have)
+		return false;		/* not back yet */
+	/* the operator chose another one meanwhile, or none any more: theirs (an outside audit, 2026-12-24) */
+	if (want ? atoi(want) != v : json_object_get_boolean(json_object_object_get(k, "own"))) {
+		json_object_object_del(kept, id);
+		return false;
+	}
+	if (have != v && !config_put(jstr(k, "att"), v)) {
+		ULOG_WARN("USB configuration %d of %s not put back yet: %s\n", v, id, strerror(errno));
+		return false;
+	}
+	json_object_object_del(kept, id);
+	if (have == v)
+		return false;
+	/* the record still names the old one: no second write before a pass has read the device */
+	if (want)
+		json_object_object_add(slot(id), "pass", json_object_new_int64((long long)registry.passes));
+	snprintf(from, sizeof(from), "%d", have);
+	back_said(id, from, v);
+	return true;
+}
+
+/* the configuration a modem is still to get back after a reset, or NULL; it then goes the way of a chosen one, with the
+ * same looks at who holds the ports and the same limit of tries */
+static const char *kept_of(const char *id, json_object *rec, long long now)
+{
+	json_object *k = kept ? json_object_object_get(kept, id) : NULL;
+	const char *usb_id = jstr(rec, "vidpid");
+
+	if (!k || rec_busy(id) || bringup_busy(id) || !json_object_get_boolean(json_object_object_get(rec, "present")))
+		return NULL;
+	/* another composition of the firmware (its own ids and configurations): the number means something else there */
+	if (now - json_object_get_int64(json_object_object_get(k, "at")) > USBCONF_KEEP_MS || frozen(id) || wanted_of(id) ||
+	    json_object_get_boolean(json_object_object_get(k, "own")) || !usb_id || strcmp(usb_id, jstr(k, "vidpid")) ||
+	    json_object_get_int(json_object_object_get(rec, "usb_configurations")) != json_object_get_int(json_object_object_get(k, "count"))) {
+		json_object_object_del(kept, id);
+		return NULL;
+	}
+	return json_object_get_string(json_object_object_get(k, "value"));
+}
+
+/* a modem that never came back, or was forgotten meanwhile */
+static void kept_expire(long long now)
+{
+	json_object *gone = json_object_new_array();
+	size_t i;
+
+	if (kept) {
+		json_object_object_foreach(kept, id, k)
+			if (now - json_object_get_int64(json_object_object_get(k, "at")) > USBCONF_KEEP_MS)
+				json_object_array_add(gone, json_object_new_string(id));
+	}
+	for (i = 0; i < json_object_array_length(gone); i++)
+		json_object_object_del(kept, json_object_get_string(json_object_array_get_idx(gone, i)));
+	json_object_put(gone);
+}
+
 static const char *wanted_of(const char *id)
 {
 	json_object *img = medvemodem_uci();
@@ -79,7 +235,8 @@ static int recent(json_object *e, long long now)
 
 static void usbconf_one(const char *id, json_object *rec, long long now)
 {
-	const char *want = wanted_of(id), *have = jstr(rec, "usb_configuration"), *att = jstr(rec, "attachment_id");
+	const char *own = wanted_of(id), *want = own ? own : kept_of(id, rec, now), *have = jstr(rec, "usb_configuration"),
+		   *att = jstr(rec, "attachment_id");
 	int count = json_object_get_int(json_object_object_get(rec, "usb_configurations")), n;
 	json_object *e;
 	char path[512], *end;
@@ -100,6 +257,8 @@ static void usbconf_one(const char *id, json_object *rec, long long now)
 	if (have && strtol(have, NULL, 10) == v) {
 		say(e, "kept", NULL);
 		json_object_object_del(e, "failed_for");
+		if (!own)
+			json_object_object_del(kept, id);
 		return;
 	}
 	if (!json_object_get_boolean(json_object_object_get(rec, "present")) || !att || strncmp(att, "usb:", 4))
@@ -130,6 +289,8 @@ static void usbconf_one(const char *id, json_object *rec, long long now)
 	if ((n = recent(e, now)) >= USBCONF_TRIES) {
 		say(e, "failed", "the configuration did not stay after the tries");
 		json_object_object_add(e, "failed_for", json_object_new_string(want));
+		if (!own)
+			json_object_object_del(kept, id);
 		return;
 	}
 	/* nothing of ours on the old ports while they go: an AT job finishes first, the leases end, a helper hung on the
@@ -195,6 +356,11 @@ static void usbconf_one(const char *id, json_object *rec, long long now)
 	}
 	close(fd);
 	json_object_object_add(e, "pass", json_object_new_int64((long long)registry.passes));
+	if (!own) {
+		back_said(id, have ? have : "none", v);
+		say(e, "set", NULL);
+		return;
+	}
 	ULOG_WARN("USB configuration of %s: %s -> %ld (the operator's usb_config, try %d)\n", id, have ? have : "none", v, n + 1);
 	{
 		char detail[64];
@@ -211,6 +377,7 @@ void usbconf_sync(void)
 {
 	long long now = now_mono_ms();
 
+	kept_expire(now);
 	json_object_object_foreach(registry.devices, id, rec)
 		usbconf_one(id, rec, now);
 }
@@ -337,4 +504,6 @@ void usbconf_stop(void)
 {
 	json_object_put(usbconf);
 	usbconf = NULL;
+	json_object_put(kept);
+	kept = NULL;
 }

@@ -104,6 +104,7 @@ Curated model-family pages постепенно будут покрывать с
 - [MikroTik R11e-LTE — field incidents, compositions and safety](modems/mikrotik-r11e.md)
 - [Telit LM960 / LN960 / FN990 — field incidents, compositions and safety](modems/telit-lm-fn.md)
 - [iPhone USB tethering — field incidents, compositions and safety](modems/iphone-tether.md)
+- [TD Tech MT5700M-CN](modems/tdtech-mt5700.md)
 - [Global model-specific AT command corpus](AT-COMMANDS.md)
 - [Extended QModem/other scripts raw AT reference](AT-REFERENCE.md)
 - [Voice calls: what can call, how the neighbours do it](VOICE.md)

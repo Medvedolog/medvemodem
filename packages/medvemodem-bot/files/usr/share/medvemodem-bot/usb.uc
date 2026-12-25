@@ -68,8 +68,7 @@ function speed(mbps) {
 
 // one device: «1-1.2 · Quectel EP06 (2c7c:0306) · 480 Мбит/с · 📶 EP06 Билайн»
 function nodeLine(n) {
-    let what = n.product ? ui.esc(n.product) : n.vidpid ? null : T('unknown device', 'неизвестное устройство');
-    let parts = [ui.C(n.label || n.path), ui.joined([what, n.vidpid ? '(' + ui.esc(n.vidpid) + ')' : null], ' '), speed(n.speed_mbps)];
+    let parts = [ui.C(n.label || n.path), ui.usbWhat(n), speed(n.speed_mbps)];
     if (n.modem) push(parts, '📶 ' + (n.name ? ui.B(n.name) : T('modem', 'модем')) + (n.frozen ? ' ❄️' : ''));
     if (n.downgraded) push(parts, '⚠️ ' + T('slower than the port can', 'медленнее, чем позволяет порт'));
     return '• ' + ui.joined(parts, ' · ');

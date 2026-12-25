@@ -113,6 +113,14 @@ void alert_note(const char *id, const char *level)
 		json_object_object_del(levels, id);
 }
 
+/* a modem the registry has and that is plugged in now: one taken out is no sender (r68 audit) */
+static bool present(const char *id)
+{
+	json_object *rec = mm_registry_find(&registry, id);
+
+	return rec && json_object_get_boolean(json_object_object_get(rec, "present"));
+}
+
 /* the modems the helper tries, the chosen sender first, then those whose link answers, then the rest; `skip` (the modem
  * a forwarded SMS came in on) only when no other would take it */
 static json_object *senders_of(const char *first, const char *skip)
@@ -123,7 +131,7 @@ static json_object *senders_of(const char *first, const char *skip)
 	if (first && skip && !strcmp(first, skip))
 		first = NULL;
 
-	if (first && mm_registry_find(&registry, first) && !frozen(first))
+	if (first && present(first) && !frozen(first))
 		json_object_array_add(out, json_object_new_string(first));
 	for (pass = 0; pass < 2 && registry.devices; pass++) {
 		json_object_object_foreach(registry.devices, id, rec) {
@@ -136,7 +144,7 @@ static json_object *senders_of(const char *first, const char *skip)
 			json_object_array_add(out, json_object_new_string(id));
 		}
 	}
-	if (skip && !json_object_array_length(out) && mm_registry_find(&registry, skip) && !frozen(skip))
+	if (skip && !json_object_array_length(out) && present(skip) && !frozen(skip))
 		json_object_array_add(out, json_object_new_string(skip));
 	return out;
 }
@@ -163,6 +171,7 @@ static void remember(const char *kind, const char *text, bool ok)
 }
 
 static void send_next(void);
+static void refund(json_object *n);
 
 static void exited(struct uloop_process *p, int ret)
 {
@@ -205,6 +214,7 @@ static void send_next(void)
 		n = json_object_array_get_idx(queue, 0);
 		ULOG_INFO("sms alert %s: not sent, no modem took it\n", jstr(n, "kind"));
 		remember(jstr(n, "kind"), jstr(n, "text"), false);
+		refund(n);
 		json_object_array_del_idx(queue, 0, 1);
 	}
 	if (!json_object_array_length(queue))
@@ -233,6 +243,7 @@ static void send_next(void)
 	if (fd < 0 || json_object_to_fd(fd, job, JSON_C_TO_STRING_PLAIN)) {
 		if (fd >= 0)
 			close(fd);
+		unlink(job_path);	/* half written: the numbers do not lie about */
 		json_object_put(job);
 		return;
 	}
@@ -258,8 +269,10 @@ static void send_next(void)
 		execl(path, path, job_path, (char *)NULL);
 		_exit(127);
 	}
-	if (pid < 0)
+	if (pid < 0) {
+		unlink(job_path);
 		return;
+	}
 	running = true;
 	proc.pid = pid;
 	proc.cb = exited;
@@ -284,6 +297,22 @@ static bool within_rate(long long now)
 	return true;
 }
 
+/* a notice that never went out gives its place in the hour back (r68 audit: no modem for a while used the whole
+ * max_per_hour with nothing sent) */
+static void refund(json_object *n)
+{
+	long long at = json_object_get_int64(json_object_object_get(n, "at_ms"));
+	size_t i;
+
+	if (json_object_get_int64(json_object_object_get(n, "tries")) > 0 || jstr(n, "from"))
+		return;
+	for (i = 0; sent_ms && i < json_object_array_length(sent_ms); i++)
+		if (json_object_get_int64(json_object_array_get_idx(sent_ms, i)) == at) {
+			json_object_array_del_idx(sent_ms, i, 1);
+			return;
+		}
+}
+
 static void enqueue(const char *kind, const char *text)
 {
 	json_object *n = json_object_new_object();
@@ -302,6 +331,17 @@ static void enqueue(const char *kind, const char *text)
 	json_object_object_add(n, "at_ms", json_object_new_int64(now));
 	json_object_array_add(queue, n);
 	send_next();
+}
+
+/* mgr_health.c's notice: the language the alerts are set to */
+void alert_health(const char *kind, const char *ru_text, const char *en_text)
+{
+	char k[32];
+
+	if (!enabled())
+		return;
+	snprintf(k, sizeof(k), "health-%s", kind);
+	enqueue(k, ru() ? ru_text : en_text);
 }
 
 static void host_name(char *buf, size_t size)

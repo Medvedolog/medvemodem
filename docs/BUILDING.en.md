@@ -15,7 +15,7 @@ Use the published packages from [Releases](https://github.com/Medvedolog/medvemo
 From the repository root:
 
 ```sh
-tools/build.sh aarch64_cortex-a53 25.12.6
+tools/build.sh aarch64_cortex-a53 25.12.7
 ```
 
 Argument 1 is the **OpenWrt package architecture** (e.g. `aarch64_cortex-a53`, `aarch64_generic`, `x86_64`); argument 2 is the OpenWrt release. The script runs `openwrt/sdk:<architecture>-<release>` in Docker, adds this repository as a local feed and builds the packages to `dist/<architecture>-<release>/`.

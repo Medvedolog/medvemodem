@@ -72,14 +72,19 @@ return view.extend({
 				if (r && r.ok) {
 					self.routeOk = true;
 					said.set('ok', _('Token accepted by Telegram') + (r.username ? ': ' + _('bot @%s').format(r.username) : '') + (r.via === 'proxy' ? ' (' + _('via proxy') + ')' : ''));
-				} else said.set('bad', bc.CHECK_WORDS[r && r.code] || _('check failed'));
+				/* Telegram out of reach says nothing about the token (the owner, 2026-12-20: «криво проверяет токены»): only a
+				 * refusal by Telegram is the token's fault; no way there yet is the next step's job */
+				} else if (r && /^(telegram_unreachable|no_route|no_proxy|proxy_failed|proxy_auth|not_bot_api)$/.test(r.code))
+					said.set('wait', _('Token saved. Telegram cannot be reached from the router yet, so the token is not verified: set up the connection in step 2, it verifies the token too.'));
+				else said.set('bad', bc.CHECK_WORDS[r && r.code] || _('check failed'));
 				self.drawSteps();
 			}).catch(function() { said.set('bad', _('no response from router')); });
 		};
 		var save = this.button(_('Save token'), 'cbi-button-action', function() {
-			var token = field.value.trim();
-			field.value = '';
+			/* spaces and a line break around a pasted token are dropped; a wrong one stays in the field to be fixed */
+			var token = field.value.replace(/\s+/g, '');
 			if (!bc.tokenFormat(token)) { said.set('bad', _('invalid token format (expected 123456789:ABC… from @BotFather); nothing saved')); return; }
+			field.value = '';
 			save.disabled = true;
 			calls.tokenSet(token).then(function(r) {
 				if (!r || !r.ok) { said.set('bad', _('failed to save token (%s)').format(txt(r && r.code, _('no answer')))); return; }
@@ -183,6 +188,7 @@ return view.extend({
 				.catch(function() { said.set('bad', _('failed to save ID')); }).finally(function() { save.disabled = false; });
 		});
 		return [el('p', { 'class': 'description' }, [_('The bot responds only to this Telegram user. To find your ID, message @userinfobot and copy the numeric "Id" (not @username).')]),
+			el('p', { 'class': 'description' }, [_('The bot has one administrator for now; a second and a third are planned.')]),
 			el('div', { 'class': 'mmb-line' }, [id, save]), el('p', {}, [said])];
 	},
 
@@ -225,7 +231,7 @@ return view.extend({
 		this.card = el('div', { 'class': 'mmb-card mm-bot-wizard' });
 		var done = bc.setupDone(this.st), first = STEPS.findIndex(function(s) { return !done[s[0]]; });
 		this.go(first < 0 ? STEPS.length - 1 : first);
-		return el('div', { 'class': 'mm-bot-panel' }, [el('h2', {}, [_('Bot setup wizard')]),
+		return el('div', { 'class': 'mm-bot-panel' }, [el('h2', {}, [_('Bot setup wizard')]), bc.versionBar(),
 			el('p', { 'class': 'description' }, [_('Four steps (completed ones marked ✓). All options here are also available in "Settings".')]),
 			this.chips, this.card]);
 	},

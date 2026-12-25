@@ -54,7 +54,7 @@ static const char *const titles[][2] = {
 	{ "modeswitch-fix", "usb-modeswitch rule disabled" }, { "priority", "Modem priority changed" }, { "pinned", "Pinned as the only internet channel" }, { "unpinned", "Pin removed" },
 	{ "settings-follow", "Name and settings followed the modem" },
 	{ "moved", "The modem was found in another USB port; its old entry was removed" },
-	{ "usb-config", "USB configuration changed manually" },
+	{ "usb-config", "USB configuration changed manually" }, { "usb-config-back", "USB mode put back after the reset" },
 	{ "fcc-unlock-on", "FCC unlock enabled by user" },
 	{ "frozen", "Management paused by user" }, { "unfrozen", "Management resumed by user" },
 	{ "qmodem-release", "Reclaimed from QModem by user" },
@@ -68,13 +68,14 @@ static const char *failover_cause(const char *c)
 {
 	static const char *const map[][2] = {
 		{ "absent", "the modem is not on USB" }, { "recovery", "the modem was being recovered" },
-		{ "paused", "switched off by the administrator" }, { "session-failed", "the connection dropped" },
+		{ "paused", "switched off by the administrator" }, { "qmi-frame-format-mismatch", "QMI frame format mismatch (raw-IP / 802.3)" }, { "session-failed", "the connection dropped" },
 		{ "no-session", "no session with the operator" }, { "sim-missing", "no SIM card" }, { "sim-locked", "the SIM needs its PIN" },
 		{ "registration-denied", "the network refused the registration" }, { "searching", "searching for a network" },
 		{ "not-registered", "not registered in a network" }, { "composition", "the modem was not fully recognised" },
 		{ "service-mode", "the modem is in service mode" }, { "modeswitch-rule", "a usb-modeswitch rule resets the modem" },
 		{ "no-link", "no cable link" }, { "whitelist", "only the operator's whitelist works" },
-		{ "restricted", "the operator restricted access" }, { "no-answer", "the check addresses did not answer" },
+		{ "restricted", "the operator restricted access" }, { "modem-offline", "the modem itself is not connected to the internet" },
+		{ "no-answer", "the check addresses did not answer" },
 		{ "dns-failed", "DNS does not answer" },
 	};
 	for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)

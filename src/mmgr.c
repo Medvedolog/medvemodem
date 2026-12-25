@@ -626,6 +626,51 @@ static json_object *normalize(json_object *modem)
 	return o;
 }
 
+/* a serving NR cell or a level of the 5G, as the modem reads them */
+static bool nr_seen(json_object *rec)
+{
+	json_object *a = get(rec, "cells");
+
+	if (get(get(rec, "signal"), "5g"))
+		return true;
+	for (size_t i = 0; json_object_is_type(a, json_type_array) && i < json_object_array_length(a); i++) {
+		json_object *c = json_object_array_get_idx(a, i);
+
+		if (str(c, "type") && !strcmp(str(c, "type"), "5gnr") && json_object_get_boolean(get(c, "serving")))
+			return true;
+	}
+	return false;
+}
+
+/*
+ * «lte, 5gnr» of an LTE anchor that only offers 5G (the owner's T99W175 over QMI, 2026-12-23: RAT:LTE, two LTE carriers and no
+ * NR one, the card «5G · LTE+NR NSA»; the FM350's +COPS act 13 is the same). Over QMI ModemManager reads LTE's levels and
+ * NR's in one answer: LTE's there and NR's not means no NR leg. Another control port, or no levels yet: left as told.
+ */
+static void nr_offered_only(json_object *rec)
+{
+	json_object *at = get(rec, "access_tech"), *kept;
+	const char *prim = str(rec, "primary_port"), *type = prim ? str(get(rec, "port_types"), prim) : NULL;
+	bool lte = false;
+
+	if (!type || strcmp(type, "qmi") || !get(get(rec, "signal"), "lte") || nr_seen(rec) || !json_object_is_type(at, json_type_array))
+		return;
+	kept = json_object_new_array();
+	for (size_t i = 0; i < json_object_array_length(at); i++) {
+		const char *t = json_object_get_string(json_object_array_get_idx(at, i));
+
+		lte = lte || (t && !strcmp(t, "lte"));
+		if (t && strcmp(t, "5gnr"))
+			json_object_array_add(kept, json_object_new_string(t));
+	}
+	if (!lte || json_object_array_length(kept) == json_object_array_length(at)) {
+		json_object_put(kept);
+		return;
+	}
+	json_object_object_add(rec, "access_tech", kept);
+	json_object_object_add(rec, "nr_offered", json_object_new_boolean(true));	/* the page says so */
+}
+
 json_object *mm_mmgr_parse(const char *buf, size_t len)
 {
 	json_object *out = json_object_new_array(), *last = NULL;
@@ -678,6 +723,23 @@ json_object *mm_mmgr_parse(const char *buf, size_t len)
 				/* a reading clears an old reason (bench 2026-10-19: «install qmi-utils» stayed after it was installed) */
 				json_object_object_del(ant, "why");
 				json_object_object_add(ant, !strcmp(ri, "lte") ? "lte" : "nr", normalize_txrx(get(o, "txrx")));
+			}
+			json_object_put(o);
+			continue;
+		}
+		if (last && get(o, "qmi-format") && json_object_is_type(get(o, "qmi-format"), json_type_object)) {
+			json_object *qf = get(o, "qmi-format"), *n;
+			const char *md = str(qf, "modem"), *dr = str(qf, "driver");
+			bool m_ok = md && (!strcmp(md, "raw-ip") || !strcmp(md, "802-3"));
+			bool d_ok = dr && (!strcmp(dr, "raw-ip") || !strcmp(dr, "802-3"));
+			if (m_ok || d_ok) {
+				n = json_object_new_object();
+				if (d_ok)
+					json_object_object_add(n, "driver", json_object_new_string(dr));
+				if (m_ok)
+					json_object_object_add(n, "modem", json_object_new_string(md));
+				json_object_object_add(n, "mismatch", json_object_new_boolean(m_ok && d_ok && strcmp(md, dr) != 0));
+				json_object_object_add(last, "qmi_format", n);
 			}
 			json_object_put(o);
 			continue;
@@ -757,6 +819,8 @@ json_object *mm_mmgr_parse(const char *buf, size_t len)
 		}
 		json_object_put(o);
 	}
+	for (size_t i = 0; i < json_object_array_length(out); i++)
+		nr_offered_only(json_object_array_get_idx(out, i));
 	json_tokener_free(tok);
 	return out;
 }

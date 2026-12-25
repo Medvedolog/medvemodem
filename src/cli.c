@@ -12,9 +12,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/klog.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1503,8 +1507,219 @@ static void drop_callers_environment(void)
 	setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
 }
 
+
+static int timeout_sig_w = -1;
+
+static void timeout_sigchld(int sig)
+{
+	char b = 1;
+	ssize_t r;
+
+	(void)sig;
+	if (timeout_sig_w >= 0) {
+		r = write(timeout_sig_w, &b, 1);
+		(void)r;
+	}
+}
+
+static long long timeout_now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+static bool timeout_parse_ms(const char *arg, long long *out_ms)
+{
+	char *end = NULL;
+	double v, mul = 1000.0;
+
+	if (!arg || !*arg)
+		return false;
+	errno = 0;
+	v = strtod(arg, &end);
+	if (errno || end == arg || !(v >= 0.0))
+		return false;
+	if (*end == 's' && end[1] == '\0')
+		mul = 1000.0;
+	else if (*end == 'm' && end[1] == '\0')
+		mul = 60000.0;
+	else if (*end == 'h' && end[1] == '\0')
+		mul = 3600000.0;
+	else if (*end != '\0')
+		return false;
+	*out_ms = (long long)(v * mul);
+	if (v > 0.0 && *out_ms <= 0)
+		*out_ms = 1;
+	return true;
+}
+
+static int timeout_parse_sig(const char *arg)
+{
+	char *end = NULL;
+	long n;
+
+	if (!arg || !*arg)
+		return -1;
+	if (!strcmp(arg, "TERM") || !strcmp(arg, "SIGTERM"))
+		return SIGTERM;
+	if (!strcmp(arg, "KILL") || !strcmp(arg, "SIGKILL"))
+		return SIGKILL;
+	if (!strcmp(arg, "INT") || !strcmp(arg, "SIGINT"))
+		return SIGINT;
+	if (!strcmp(arg, "HUP") || !strcmp(arg, "SIGHUP"))
+		return SIGHUP;
+	n = strtol(arg, &end, 10);
+	if (end != arg && *end == '\0' && n > 0 && n < 64)
+		return (int)n;
+	return -1;
+}
+
+static bool timeout_wait_ms(pid_t pid, int rfd, long long wait_ms, int *st)
+{
+	long long deadline = timeout_now_ms() + wait_ms;
+
+	for (;;) {
+		pid_t w = waitpid(pid, st, WNOHANG);
+
+		if (w == pid)
+			return true;
+		if (w < 0 && errno != EINTR)
+			return true;
+		long long rem = deadline - timeout_now_ms();
+		if (rem <= 0)
+			return false;
+		struct pollfd pf = { .fd = rfd, .events = POLLIN };
+		int pr = poll(&pf, 1, rem > 1000 ? 1000 : (int)rem);
+		if (pr > 0) {
+			char buf[32];
+			while (read(rfd, buf, sizeof(buf)) > 0)
+				;
+		}
+	}
+}
+
+static bool timeout_pgrp_alive(pid_t pid)
+{
+	return kill(-pid, 0) == 0 || errno == EPERM;
+}
+
+static void timeout_wait_pgrp_gone(pid_t pid, long long deadline_ms)
+{
+	while (timeout_pgrp_alive(pid)) {
+		long long rem = deadline_ms - timeout_now_ms();
+		if (rem <= 0)
+			break;
+		poll(NULL, 0, rem > 15 ? 15 : (int)rem);
+	}
+}
+
+/* Built-in fallback for systems without coreutils-timeout (stock OpenWrt). */
+static int cmd_timeout(int argc, char **argv)
+{
+	int sig = SIGTERM, i = 0, pfd[2], st = 0;
+	long long dur_ms = 0, kill_ms = 2000;
+	struct sigaction sa, old_sa;
+	pid_t ppid, pid;
+
+	while (i < argc && argv[i][0] == '-') {
+		if (!strcmp(argv[i], "--")) {
+			i++;
+			break;
+		}
+		if (!strcmp(argv[i], "-s") && i + 1 < argc) {
+			sig = timeout_parse_sig(argv[++i]);
+			if (sig < 0)
+				return 125;
+			i++;
+		} else if (!strcmp(argv[i], "-k") && i + 1 < argc) {
+			if (!timeout_parse_ms(argv[++i], &kill_ms))
+				return 125;
+			i++;
+		} else {
+			return 125;
+		}
+	}
+	if (i + 1 >= argc || !timeout_parse_ms(argv[i], &dur_ms) || dur_ms <= 0)
+		return 125;
+	i++;
+	if (pipe2(pfd, O_NONBLOCK | O_CLOEXEC))
+		return 125;
+	timeout_sig_w = pfd[1];
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = timeout_sigchld;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGCHLD, &sa, &old_sa);
+	ppid = getpid();
+	pid = fork();
+	if (pid < 0) {
+		sigaction(SIGCHLD, &old_sa, NULL);
+		timeout_sig_w = -1;
+		close(pfd[0]);
+		close(pfd[1]);
+		return 125;
+	}
+	if (pid == 0) {
+		signal(SIGCHLD, SIG_DFL);
+		setpgid(0, 0);
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		if (getppid() != ppid)
+			_exit(126);
+		execvp(argv[i], argv + i);
+		_exit(errno == ENOENT ? 127 : 126);
+	}
+	setpgid(pid, pid);
+	if (timeout_wait_ms(pid, pfd[0], dur_ms, &st)) {
+		sigaction(SIGCHLD, &old_sa, NULL);
+		timeout_sig_w = -1;
+		close(pfd[0]);
+		close(pfd[1]);
+		if (WIFEXITED(st))
+			return WEXITSTATUS(st);
+		if (WIFSIGNALED(st))
+			return 128 + WTERMSIG(st);
+		return 1;
+	}
+	{
+		long long kill_deadline = timeout_now_ms() + kill_ms;
+		bool reaped = false;
+
+		kill(-pid, sig);
+		kill(pid, sig);
+		if (sig != SIGKILL) {
+			reaped = timeout_wait_ms(pid, pfd[0], kill_ms, &st);
+			if (reaped)
+				timeout_wait_pgrp_gone(pid, kill_deadline);
+			if (!reaped || timeout_pgrp_alive(pid)) {
+				kill(-pid, SIGKILL);
+				kill(pid, SIGKILL);
+				if (!reaped) {
+					while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+						;
+				}
+				timeout_wait_pgrp_gone(pid, timeout_now_ms() + 200);
+			}
+		} else {
+			while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+				;
+			if (timeout_pgrp_alive(pid)) {
+				kill(-pid, SIGKILL);
+				timeout_wait_pgrp_gone(pid, timeout_now_ms() + 200);
+			}
+		}
+	}
+	sigaction(SIGCHLD, &old_sa, NULL);
+	timeout_sig_w = -1;
+	close(pfd[0]);
+	close(pfd[1]);
+	return 124;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc >= 2 && !strcmp(argv[1], "_timeout"))
+		return cmd_timeout(argc - 2, argv + 2);
 	if (argc >= 2 && (!strcmp(argv[1], "diag") || !strcmp(argv[1], "channels") || !strcmp(argv[1], "dns-check") ||
 			  !strcmp(argv[1], "web-signal") || !strcmp(argv[1], "web-sms") || !strcmp(argv[1], "web-act")))
 		drop_callers_environment();

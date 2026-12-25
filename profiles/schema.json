@@ -374,6 +374,12 @@
             "xgauth"
           ]
         },
+        "attach_cid": {
+          "description": "MediaTek: the attach context LTE registers on (0 on the FM350); our APN and type are written there with the radio off before the registration when they differ",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31
+        },
         "before_activate": {
           "description": "commands sent after the context is defined (and the login), before it is activated; an error answer does not stop the dial (AT+XDNS on XMM)",
           "type": "array",

@@ -79,7 +79,14 @@ fetch() {
 
 # the lists read again, bounded: on a whitelisted default route apk's fetch never gave up (a field report, 2026-11-28)
 lists() {
-	if command -v timeout >/dev/null 2>&1; then timeout 120 "$PM" update; else "$PM" update; fi
+	local to
+	to=$(command -v timeout 2>/dev/null)
+	if [ -z "$to" ]; then
+		to=$(command -v medvemodem 2>/dev/null)
+		[ -z "$to" ] && [ -x /usr/sbin/medvemodem ] && to=/usr/sbin/medvemodem
+		[ -n "$to" ] && to="$to _timeout"
+	fi
+	if [ -n "$to" ]; then $to 120 "$PM" update; else "$PM" update; fi
 }
 
 state() {

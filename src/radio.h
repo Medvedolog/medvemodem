@@ -59,6 +59,8 @@ bool mm_qmi_pref_matches(const char *line, const char *want);
  * on a cell. Foxconn SDX55 (T99W175) and X20 (T77W968, DW5821e) `AT^DEBUG?`.
  */
 const char *mm_cells_command(const char *dialect);
+/* that answer lists the 5G leg of an NSA connection whenever there is one: none in it means none */
+bool mm_cells_list_nr(const char *dialect);
 /* the T77's carriers by number (band, width), sent after AT^DEBUG? on the engine's own port; its answer joins ^DEBUG?'s */
 #define MM_T77_CA_COMMAND "AT^CA_INFO?"
 json_object *mm_cells_from_at(const char *dialect, const char *raw);

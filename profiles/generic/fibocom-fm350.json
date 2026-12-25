@@ -36,6 +36,7 @@
     "transport": "at",
     "status": "field-reported",
     "cid": 1,
+    "attach_cid": 0,
     "setup": [
       "AT+CGDCONT={cid},\"{pdp}\",\"{apn}\"",
       "AT+CGACT=1,{cid}"

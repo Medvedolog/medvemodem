@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "compal-rxm-g1-05c6-90d6",
+  "extends": "generic-qmi",
+  "description": "Compal RXM-G1 (module SG500M2-X / VOS 5G) in QMI composition 05c6:90d6. Matched strictly per physical device by USB ID and ModemManager model; does not inherit Foxconn AT/radio dialects. ModemManager only, no reset levels declared until bench validation.",
+  "match": {
+    "bus": "usb",
+    "vid": "05c6",
+    "pid": "90d6",
+    "mm_model_contains": [
+      "SG500M2",
+      "RXM-G1",
+      "RXMG1",
+      "VOS"
+    ]
+  },
+  "policy": {
+    "owner_priority": [
+      "modemmanager"
+    ],
+    "allow_direct_at_when_mm_owned": false,
+    "allow_dynamic_new_id": false,
+    "allow_usb_rebind": false
+  },
+  "hints": {
+    "protocols": [
+      "modemmanager",
+      "qmi"
+    ]
+  },
+  "recovery": {
+    "status": "field-reported",
+    "radio_cycle": true,
+    "soft_reset": false,
+    "driver_rebind": false,
+    "usb_reauthorize": false,
+    "source": "radio through ModemManager only until bench validation"
+  }
+}

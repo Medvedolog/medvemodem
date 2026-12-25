@@ -36,6 +36,9 @@
 #ifndef SYS_GPIO
 #define SYS_GPIO "/sys/class/gpio"
 #endif
+#ifndef SYS_REG_CONSUMER
+#define SYS_REG_CONSUMER "/sys/bus/platform/drivers/reg-userspace-consumer"
+#endif
 #ifndef PROC_MOUNTS
 #define PROC_MOUNTS "/proc/mounts"
 #endif

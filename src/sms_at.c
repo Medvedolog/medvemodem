@@ -7,7 +7,9 @@
 #include "atport.h"
 #include "sms_at.h"
 
-#define BUF 65536
+/* AT+CMGL=4 of a full storage: 255 messages of the longest kind are 90 KB, and with 64 KB the whole list was lost as «no
+ * answer» (2026-12-24); a storage of 500 fits too. The pages are taken only as the answer fills them */
+#define BUF 262144
 
 static const char *jstr(json_object *o, const char *k)
 {

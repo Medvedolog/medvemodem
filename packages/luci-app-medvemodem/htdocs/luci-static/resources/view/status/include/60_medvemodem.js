@@ -117,11 +117,11 @@ return baseclass.extend({
 		var names = {}, carrierId = ((data[2] || {}).carrier || {}).device_id;
 		var rows = sorted.map(function(p) {
 			var mrow = (function() {
-			var d = withReading(p[0]), mmd = d.modemmanager || {}, st = stateOf(d, mmFresh), place = ranked.indexOf(d.device_id);
+			var d = withReading(p[0]), mmd = d.modemmanager || {}, old = mmd.stale === true, st = stateOf(d, mmFresh && !old), place = ranked.indexOf(d.device_id);
 			if (place > 0 && st[2]) st = [st[2].format(place), st[1]];
 			var model = mm.profileTitle(d, mmd) || words(mmd.model) || words(d.model) || words(d.product) || _('USB modem');
 			names[d.device_id] = words(d.name) || model;
-			var on = d.present === true && (mmFresh || !!d.reading_fresh);
+			var on = d.present === true && (mmFresh && !old || !!d.reading_fresh);
 			var badge = on ? mm.opBadge(mmd.operator_code, words(mmd.operator), (d.sim_operator || {}).code) : null;
 			var tech = on ? (expert ? mm.techExact : mm.techWords)(mmd.access_tech) : '';
 			var net_ = on ? [badge ? '' : words(mmd.operator), tech].filter(Boolean).join(' · ') : '';

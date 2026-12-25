@@ -12,9 +12,11 @@ import { T, W } from './lang.uc';
 // the kinds of notifications the admin switches, by their button's letter: [section, option, words, the option's default]
 const TOGGLES = {
     b:['events', 'backup', ['Backup modems', 'Резервные модемы'], '1'],
-    w:['events', 'whitelist', ['Whitelists on backup channels', 'Белые списки на резервных каналах'], '1'],
+    w:['events', 'whitelist', ['Whitelists on backup', 'БС на резерве'], '1'],
     s:['events', 'services', ['Service restarts', 'Перезапуски служб'], '1'],	/* ModemManager, QModem */
     k:['events', 'kernel', ['Router hardware', 'Сбои роутера'], '1'],	/* the kernel's words: dead USB controller, voltage, hangs */
+    // the owner, 2026-12-21: the router's and the modems' heat, the memory running out, a stuck processor
+    t:['events', 'health', ['Heat, memory and processor', 'Перегрев, память и процессор'], '1'],
     q:['events', 'quota', ['Data caps', 'Лимиты трафика'], '1'],
     r:['events', 'restart', ['Startup summary', 'Сводка при запуске'], '1'],	/* «MedveModem restarted» */
     f:['main', 'sms_forward', ['New SMS', 'Новые SMS'], '0'],
@@ -48,8 +50,8 @@ function parse(data) {
     if (data == 'gm') return {kind:'set', page:'notify', op:'mode'};
     if (data == 'gq') return {kind:'set', page:'notify', op:'ask_quiet'};
     if (data == 'ga') return {kind:'set', page:'proxies', op:'ask_proxy'};
-    let m = match(data, /^gt:([bwskqrfhu])$/);
-    if (m) return {kind:'set', page:'notify', op:'toggle', key:m[1]};
+    let m = match(data, /^gt:([a-z])$/);
+    if (m) return TOGGLES[m[1]] ? {kind:'set', page:'notify', op:'toggle', key:m[1]} : null;
     m = match(data, /^g([ecd]):([A-Za-z0-9_]{1,32})$/);
     if (m) return {kind:'set', page:'proxies', op:{e:'enable', c:'check', d:'ask_delete'}[m[1]], sec:m[2]};
     m = match(data, /^gk:([A-Za-z0-9_.:-]{1,48})$/);
@@ -134,7 +136,9 @@ function notifyPage(n, note) {
                 [{text:dotted(n, 'b'), callback_data:'gt:b'}, {text:dotted(n, 's'), callback_data:'gt:s'}],
                 [{text:dotted(n, 'q'), callback_data:'gt:q'}, {text:dotted(n, 'r'), callback_data:'gt:r'}],
                 // «Сбои роутера» was in TOGGLES, rpcd and LuCI but never a button here (audit r29dev BOT-02)
-                [{text:dotted(n, 'w'), callback_data:'gt:w'}, {text:dotted(n, 'k'), callback_data:'gt:k'}]];
+                [{text:dotted(n, 'w'), callback_data:'gt:w'}, {text:dotted(n, 'k'), callback_data:'gt:k'}],
+                // on a row of its own, it is long; never drawn before r70 (the owner's render of the screens, 2026-12-22)
+                [{text:dotted(n, 't'), callback_data:'gt:t'}]];
     if (n.sms_allowed) push(rows, [{text:dotted(n, 'f'), callback_data:'gt:f'}]);
     push(rows, [{text:dotted(n, 'h'), callback_data:'gt:h'}, {text:'⏰ ' + quietSpan(n.events), callback_data:'gq'}]);
     if (on(n, 'h')) push(rows, [{text:dotted(n, 'u'), callback_data:'gt:u'}]);
@@ -184,7 +188,7 @@ function proxiesPage(list, ctx) {
         let more = [];
         if (p.current) push(more, T('the bot works through it now', 'бот сейчас работает через него'));
         if (c) push(more, c);
-        if (length(more)) push(lines, '    ' + join('; ', more));
+        if (length(more)) push(lines, '└ ' + join('; ', more));
         // a loopback proxy where a manager's inbound listens on the same port at another address (the owner 2026-11-02:
         // 127.0.0.1:2080 refused, podkop listened on 192.168.1.1:2080)
         let lp = match(p.endpoint || '', /^socks5h?:\/\/(127\.[0-9.]+|localhost):([0-9]{1,5})$/);
@@ -227,7 +231,7 @@ function proxiesPage(list, ctx) {
             let more = [];
             if (x.current) push(more, T('the bot works through it now', 'бот сейчас работает через него'));
             if (c) push(more, c);
-            if (length(more)) push(lines, '    ' + join('; ', more));
+            if (length(more)) push(lines, '└ ' + join('; ', more));
             if (match(x.name, /^[A-Za-z0-9_.:-]{1,48}$/) && length(tools) < 6)
                 push(tools, {text:'🔍 ' + label(x.name), callback_data:'gk:' + x.name});
         }

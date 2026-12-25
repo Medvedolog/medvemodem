@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -191,6 +192,23 @@ static void bounce_said(const char *path, json_object *h, long long now)
 	ULOG_WARN("USB %s reconnected %d times in %lld min\n", path, n, USBT_BOUNCE_MS / 60000);
 }
 
+/* the model the engine knows a modem by («Thales Snapdragon X55»): the modem's own USB string may be a generic
+ * one (05c6:9025: «Generic Mobile Broadband Adapter») */
+static const char *model_of(json_object *rec, const char *id)
+{
+	static char buf[128];
+	json_object *k = daemon_known_model(rec, id);
+	const char *m = jstr(k, "model"), *v = jstr(k, "manufacturer");
+
+	if (!m || !*m)
+		return web_model(id);
+	if (v && *v && strncasecmp(m, v, strlen(v)))
+		snprintf(buf, sizeof(buf), "%s %s", v, m);
+	else
+		snprintf(buf, sizeof(buf), "%s", m);
+	return buf;
+}
+
 /* the last picture of a device, for its port while it is away («был: …») */
 static void remember(json_object *h, json_object *node, json_object *rec)
 {
@@ -211,6 +229,8 @@ static void remember(json_object *h, json_object *node, json_object *rec)
 		json_object_object_add(last, "device_id", json_object_new_string(id));
 		if (name)
 			json_object_object_add(last, "name", json_object_new_string(name));
+		if (model_of(rec, id) && *model_of(rec, id))
+			json_object_object_add(last, "model", json_object_new_string(model_of(rec, id)));
 		if (jstr(own, "control"))
 			json_object_object_add(last, "control", json_object_new_string(jstr(own, "control")));
 	}
@@ -561,6 +581,7 @@ static const char *port_label(const char *path)
 	return NULL;
 }
 
+
 static void modem_view(json_object *o, json_object *rec)
 {
 	const char *id = jstr(rec, "device_id"), *name = daemon_modem_name(id);
@@ -572,6 +593,8 @@ static void modem_view(json_object *o, json_object *rec)
 	json_object_object_add(o, "device_id", json_object_new_string(id));
 	if (name)
 		json_object_object_add(o, "name", json_object_new_string(name));
+	if (model_of(rec, id) && *model_of(rec, id))
+		json_object_object_add(o, "model", json_object_new_string(model_of(rec, id)));
 	if (jstr(own, "control"))
 		json_object_object_add(o, "control", json_object_new_string(jstr(own, "control")));
 	if (frozen(id))

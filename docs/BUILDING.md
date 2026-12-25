@@ -14,7 +14,7 @@
 Из корня репозитория:
 
 ```sh
-tools/build.sh aarch64_cortex-a53 25.12.6
+tools/build.sh aarch64_cortex-a53 25.12.7
 ```
 
 Первый аргумент — архитектура пакетов OpenWrt (`aarch64_cortex-a53`, `aarch64_generic`, `x86_64`, …), второй —
@@ -38,7 +38,7 @@ tools/build.sh …`. Первая сборка идёт долго, около 3
 
 ```sh
 .github/scripts/qmodem-src.sh .qmodem-src
-tools/build.sh aarch64_cortex-a53 25.12.6 .qmodem-src
+tools/build.sh aarch64_cortex-a53 25.12.7 .qmodem-src
 ```
 
 Первая команда берёт исходники QModem на коммите `QMODEM_COMMIT` из `Makefile` и вносит наши правки: свои DNS вместо

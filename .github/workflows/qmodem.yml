@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [aarch64_cortex-a53, aarch64_generic, x86_64]
-        release: ['25.12.6', '24.10.8']
+        release: ['25.12.7', '24.10.8']
     steps:
       - uses: actions/checkout@v5
       - name: Build pinned QModem in matching OpenWrt SDK
@@ -63,7 +63,7 @@ jobs:
           [ -n "$version" ]
           mkdir -p release-assets
           for arch in aarch64_cortex-a53 aarch64_generic x86_64; do
-            for release in 25.12.6 24.10.8; do
+            for release in 25.12.7 24.10.8; do
               line="${release%.*}"
               source="qmodem-artifacts/qmodem-$arch-$release/qmodem-$version-$arch-$line.tar.gz"
               [ -s "$source" ] || { echo "Missing expected archive: $source" >&2; exit 1; }
@@ -96,4 +96,4 @@ jobs:
           gh release create "$QMODEM_TAG" release-assets/* \
             --target "$GITHUB_SHA" --prerelease \
             --title "QModem $QMODEM_TAG for MedveModem" \
-            --notes "Pinned FUjr/QModem core and reviewed MedveModem patch overlay for OpenWrt 24.10.8 (IPK) and 25.12.6 (APK). Six architecture/firmware archives and SHA256SUMS. No QModem LuCI. Experimental: validate on FM350 hardware before production. This release is the pinned MedveModem LuCI auto-install source."
+            --notes "Pinned FUjr/QModem core and reviewed MedveModem patch overlay for OpenWrt 24.10.8 (IPK) and 25.12.7 (APK). Six architecture/firmware archives and SHA256SUMS. No QModem LuCI. Experimental: validate on FM350 hardware before production. This release is the pinned MedveModem LuCI auto-install source."

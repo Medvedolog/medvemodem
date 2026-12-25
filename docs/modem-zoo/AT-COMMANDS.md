@@ -290,6 +290,9 @@ For larger vendor/script dumps see [Extended QModem/other scripts AT reference](
 | `AT+CFUN=15` | reset | **HIGH** | Intel full reset used after freq_lock; may re-enumerate USB. | a field report L850/L860 |
 | `AT+CFUN=1` | reset | **HIGH** | Normal radio enable, but field evidence on L860-GL-16 fw 18601 shows it can leave endless network search when used to finish freq_lock; use context-specific recipe. | a field report field report |
 | `AT+GTDUALSIM?` | sim.switch | **READ** | Fibocom SIM-slot query on supported XMM variants. | a field report templates |
+| `AT@nvm:dyn_uta_3.data[2]?` | sms.diagnostic | **READ** | Read the NVM byte whose bit 2 (mask 0x04) a field report tied to SMS reception: 2 = no SMS, 6 = SMS received (fw 18500.5001.00.05.27.30, CustPack 001.035). | 4PDA field report 2026-12-13 |
+| `AT@nvm:dyn_uta_3.data[2]=6` | sms.repair | **HIGH** | Set bit 2 to restore SMS reception; lost at a power cycle without the store below. Manual only, never automatic. | 4PDA field report 2026-12-13 |
+| `AT@store_nvm(dyn_uta_3)` | sms.repair | **HIGH** | Persist dyn_uta_3 («Committed to NVM flash... OK»); the value then survives a power cycle. | 4PDA field report 2026-12-13 |
 
 ### Transport / behavior notes
 

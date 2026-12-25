@@ -235,13 +235,13 @@ static uint64_t fnv1a(const char *a, const char *b)
 }
 
 struct scrub {
-	const char *serial;
+	const char *serial, *salt;
 	char token[24];		/* "~" + 12 hex */
 	int removed, replaced;
 };
 
 static const char *const secret_keys[] = {
-	"serial", "imei", "imsi", "iccid", "msisdn", "equipment-identifier", "equipment_identifier",
+	"serial", "imei", "imsi", "iccid", "eid", "msisdn", "equipment-identifier", "equipment_identifier",
 	"own-numbers", "own_numbers", "pin", "pincode", "puk", "password", "web_password", "imei_key", "sim_key", "apn_password", "username", "psk", "key", "token", NULL
 };
 
@@ -253,6 +253,40 @@ static bool secret(const char *key)
 		if (!strcasecmp(key, secret_keys[i]))
 			return true;
 	return false;
+}
+
+/* the length of «scheme://» of a link that may carry a login or a secret path, or 0 */
+static size_t link_scheme(const char *p)
+{
+	static const char *const names[] = { "http://", "https://", "ws://", "wss://", "ftp://", "socks4://", "socks4a://",
+					     "socks5://", "socks5h://" };
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		if (!strncasecmp(p, names[i], strlen(names[i])))
+			return strlen(names[i]);
+	return 0;
+}
+
+/* the length of a number written «+7 9XX XXX-XX-XX», or 0; one without separators is the digits' own case */
+static size_t spaced_phone(const char *p)
+{
+	size_t i = 1, end = 0;
+	int digits = 0, max = p[0] == '+' && p[1] == '7' ? 11 : 15;
+	bool apart = false;
+
+	if (p[0] != '+' || p[1] < '1' || p[1] > '9')
+		return 0;
+	while (digits < max) {
+		size_t gap = strspn(p + i, " -()");
+
+		if (gap > 2 || !isdigit((unsigned char)p[i + gap]))
+			break;
+		apart = apart || gap;
+		i += gap + 1;
+		digits++;
+		end = i;
+	}
+	return apart && digits >= (max == 11 ? 11 : 10) ? end : 0;
 }
 
 /* Replace the serial and long digit runs; NULL when nothing changed. */
@@ -275,6 +309,22 @@ static char *scrub_text(const char *s, struct scrub *sc)
 			changed = true;
 			continue;
 		}
+		/* another modem's id (the owner's four reports in one file, 2026-12-23: each hid its own serial and named the
+		 * others'); the same hash as in that modem's own report */
+		if (!strncmp(p, "usb-serial:", 11) && p[11] != '~') {
+			size_t n = strcspn(p + 11, " \t\r\n\"',;:()");
+			/* its own whole serial goes below; one that only begins with it is another modem's */
+			char *one = n && !(n == slen && !strncmp(p + 11, sc->serial, slen)) ? strndup(p + 11, n) : NULL;
+
+			if (one) {
+				o += (size_t)snprintf(out + o, cap - o, "usb-serial:~%012llx",
+						      (unsigned long long)(fnv1a(sc->salt, one) & 0xffffffffffffULL));
+				p += 11 + n;
+				free(one);
+				changed = true;
+				continue;
+			}
+		}
 		if (slen && !strncmp(p, sc->serial, slen)) {
 			o += (size_t)snprintf(out + o, cap - o, "%s", sc->token);
 			p += slen;
@@ -283,8 +333,10 @@ static char *scrub_text(const char *s, struct scrub *sc)
 		}
 		/* a link's path and query: a webhook's or an ntfy topic's secret, a bot token (a field report elsewhere,
 		 * 2026-11-11: diagnostic bundles leaked webhook URLs); the scheme and the host stay */
-		if (!strncmp(p, "http://", 7) || !strncmp(p, "https://", 8)) {
-			size_t sch = p[4] == 's' ? 8 : 7, host = strcspn(p + sch, "/?#\" '<> \t\n");
+		size_t sch = link_scheme(p);
+
+		if (sch) {
+			size_t host = strcspn(p + sch, "/?#\" '<> \t\n");
 			const char *end = p + sch + host;
 
 			const char *at = memrchr(p + sch, '@', host);
@@ -315,12 +367,30 @@ static char *scrub_text(const char *s, struct scrub *sc)
 			}
 			continue;
 		}
+		size_t spaced = spaced_phone(p);
+
+		if (spaced) {
+			o += (size_t)snprintf(out + o, cap - o, "[phone]");
+			p += spaced;
+			changed = true;
+			continue;
+		}
 		if (isdigit((unsigned char)*p) && (p == s || !isdigit((unsigned char)p[-1]))) {
 			size_t run = strspn(p, "0123456789");
 			bool plus = p > s && p[-1] == '+';
 			const char *tag = NULL;
 
-			if (plus && run >= 10 && run <= 15)
+			/* the bot's report goes into a chat (audit of r70): a bot token outside a link, an eSIM chip's EID, a
+			 * Russian number written without «+» */
+			if (run >= 8 && run <= 12 && p[run] == ':' &&
+			    strspn(p + run + 1, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") >= 30) {
+				run += 1 + strspn(p + run + 1, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-");
+				tag = "[token]";
+			} else if (run == 32 && p[0] == '8' && p[1] == '9')
+				tag = "[eid]";
+			else if (run == 11 && (p[0] == '7' || p[0] == '8') && p[1] == '9' && !(p > s && (p[-1] == '.' || p[-1] == '_' || isalpha((unsigned char)p[-1]))))
+				tag = "[phone]";
+			else if (plus && run >= 10 && run <= 15)
 				tag = "[phone]";
 			else if (run >= 18 && run <= 20 && p[0] == '8' && p[1] == '9')
 				tag = "[iccid]";	/* 18 digits too: umbim prints them padded with F (a Nokia report, 2026-10-27) */
@@ -358,13 +428,24 @@ static void walk(json_object *o, struct scrub *sc)
 	size_t i;
 
 	if (json_object_is_type(o, json_type_object)) {
-		json_object *drop = json_object_new_array();
+		json_object *drop = json_object_new_array(), *renamed = NULL;
 
 		{
 			json_object_object_foreach(o, key, val) {
 				if (secret(key)) {
 					json_object_array_add(drop, json_object_new_string(key));
 					continue;
+				}
+				/* a map by device id */
+				if (!strncmp(key, "usb-serial:", 11) && key[11] != '~') {
+					char *t = scrub_text(key, sc);
+
+					if (t) {
+						if (!renamed)
+							renamed = json_object_new_object();
+						json_object_object_add(renamed, key, json_object_new_string(t));
+						free(t);
+					}
 				}
 				if (json_object_is_type(val, json_type_string)) {
 					char *t = scrub_text(json_object_get_string(val), sc);
@@ -382,6 +463,13 @@ static void walk(json_object *o, struct scrub *sc)
 			sc->removed++;
 		}
 		json_object_put(drop);
+		if (renamed) {
+			json_object_object_foreach(renamed, was, now) {
+				json_object_object_add(o, json_object_get_string(now), json_object_get(json_object_object_get(o, was)));
+				json_object_object_del(o, was);
+			}
+			json_object_put(renamed);
+		}
 	} else if (json_object_is_type(o, json_type_array)) {
 		for (i = 0; i < json_object_array_length(o); i++) {
 			json_object *v = json_object_array_get_idx(o, i);
@@ -420,6 +508,7 @@ void mm_diag_sanitize(json_object *bundle, const char *salt)
 	if (find_serial(bundle))
 		serial = strdup(find_serial(bundle));
 	sc.serial = serial && strlen(serial) >= 4 ? serial : NULL;
+	sc.salt = salt;
 	snprintf(sc.token, sizeof(sc.token), "~%012llx",
 		 (unsigned long long)(fnv1a(salt, sc.serial ? sc.serial : "") & 0xffffffffffffULL));
 	walk(bundle, &sc);

@@ -1,6 +1,6 @@
 # Зависимости пакетов MedveModem и QModem / Package dependencies
 
-Источник истины: `Makefile` и `packages/*/Makefile` в этом репозитории, а для QModem — [FUjr/QModem, закреплённый коммит `f9dd0af1d1f5a0353c2e44811b82162c7dcf6746`](https://github.com/FUjr/QModem/tree/f9dd0af1d1f5a0353c2e44811b82162c7dcf6746/application). Состав ниже — **заявленные зависимости пакетов**, а не гарантия наличия каждого имени в каждом feed. `apk` (OpenWrt 25.12.6) и `opkg` (OpenWrt 24.10.8) сами разрешают `DEPENDS`/`EXTRA_DEPENDS`; ручная установка всего списка не нужна.
+Источник истины: `Makefile` и `packages/*/Makefile` в этом репозитории, а для QModem — [FUjr/QModem, закреплённый коммит `f9dd0af1d1f5a0353c2e44811b82162c7dcf6746`](https://github.com/FUjr/QModem/tree/f9dd0af1d1f5a0353c2e44811b82162c7dcf6746/application). Состав ниже — **заявленные зависимости пакетов**, а не гарантия наличия каждого имени в каждом feed. `apk` (OpenWrt 25.12.7) и `opkg` (OpenWrt 24.10.8) сами разрешают `DEPENDS`/`EXTRA_DEPENDS`; ручная установка всего списка не нужна.
 
 ## Наш комплект: обязательные зависимости
 
@@ -42,7 +42,7 @@
 . /etc/openwrt_release
 printf 'OpenWrt=%s\nArch=%s\n' "$DISTRIB_RELEASE" "$DISTRIB_ARCH"
 command -v apk || command -v opkg
-# OpenWrt 25.12.6:
+# OpenWrt 25.12.7:
 apk update
 apk info -a libjson-c luci-base modemmanager qmi-utils jsonfilter
 # OpenWrt 24.10.8 (альтернатива, НЕ выполнять оба блока):
@@ -56,4 +56,4 @@ opkg info libjson-c luci-base modemmanager qmi-utils jsonfilter
 
 ---
 
-**English summary:** The table above is derived from the actual package Makefiles, not a blanket list of packages to install. `apk` on OpenWrt 25.12.6 and `opkg` on OpenWrt 24.10.8 resolve declared dependencies. Mandatory base pair: `medvemodem` + `luci-app-medvemodem`, with matching engine/LuCI version. Bot, bot LuCI, lpac and its APDU transport plugins, and the independent QModem core are optional. ModemManager, `qmi-utils`, `jsonfilter`, and `libjson-c` are currently declared by the MedveModem package; QModem declares many kernel USB drivers (including `kmod-usb3`) and its own helpers. All `kmod-*` packages must match the router's exact running kernel. See [English installation guide](INSTALL.en.md).
+**English summary:** The table above is derived from the actual package Makefiles, not a blanket list of packages to install. `apk` on OpenWrt 25.12.7 and `opkg` on OpenWrt 24.10.8 resolve declared dependencies. Mandatory base pair: `medvemodem` + `luci-app-medvemodem`, with matching engine/LuCI version. Bot, bot LuCI, lpac and its APDU transport plugins, and the independent QModem core are optional. ModemManager, `qmi-utils`, `jsonfilter`, and `libjson-c` are currently declared by the MedveModem package; QModem declares many kernel USB drivers (including `kmod-usb3`) and its own helpers. All `kmod-*` packages must match the router's exact running kernel. See [English installation guide](INSTALL.en.md).

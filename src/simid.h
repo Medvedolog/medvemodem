@@ -20,6 +20,11 @@ bool simid_imsi_from_cimi(const char *raw, char *out, size_t size);
  * F as filler: 18 to 20 digits, or false */
 bool simid_iccid_from_crsm(const char *raw, char *out, size_t size);
 
+/* EF_SPN's name (a byte of flags, then GSM 7-bit or UCS2 text, F's to the end) as UTF-8; EF_GID1 in hex without its
+ * filler; false when the card refused or the file is blank */
+bool simid_spn_from_crsm(const char *raw, char *out, size_t size);
+bool simid_gid1_from_crsm(const char *raw, char *out, size_t size);
+
 /* QModem's modem_ctrl.sh sim_info: {"responses": {"sim_info": {"modem_info": [{"key", "value"}...]}}}; IMSI and
  * ICCID by their keys. Each out may stay empty. */
 bool simid_from_qmodem(json_object *responses, char *imsi, size_t imsi_size, char *iccid, size_t iccid_size);

@@ -136,7 +136,7 @@ static void redirect_exited(struct uloop_process *p, int ret)
 	j->active = false;
 	if (n > 0 && host[0] != '=') {
 		host[n] = 0;
-		ULOG_INFO("reachability %s: plain HTTP is sent to %s: the operator restricted access\n", j->key, host);
+		ULOG_INFO("reachability %s: plain HTTP is sent to %s\n", j->key, host);
 		reach_redirect_found(j->key, host);
 	} else {
 		/* nothing named: said, so a report shows what the probe met (r163 §10: it left no trace) */

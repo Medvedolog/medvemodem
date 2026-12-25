@@ -27,6 +27,13 @@ function episodeWait(entry) {
     return live.mode != 'all' && (entry.kind == 'session' || entry.kind == 'present' || entry.kind == 'reach') &&
            entry.id != '-' && isBackup(entry.id) && internetUp() ? 600 : 90;
 }
+// the channel that carries the router's internet now, whole or under a whitelist: its path, or null
+function mainPath() {
+    let u = state.uplinksNow || state.uplinks, c = u?.carrier?.device;	/* the reading under way, when one is */
+    let p = filter(u?.paths || [], (p) => c ? p.device == c : p.role == 'carrying' || p.role == 'limited')[0];
+    return p && !p.id && c && u.carrier.name ? {...p, name:u.carrier.name} : p;
+}
+function pathName(p) { return ui.channelName({devices:state.deviceSafe, uplinks:state.uplinks}, p); }
 function incidentMessage(action, kind, id, count, level) {
     let d = id ? state.deviceSafe[id] : null;
     let name = d ? d.name : null;	/* null: the router itself */
@@ -35,6 +42,25 @@ function incidentMessage(action, kind, id, count, level) {
         let tech = ui.techWords(d.access_tech);
         name += ' (' + d.operator + (tech ? ', ' + tech : '') + ')';
     }
+    // a whitelist on the main channel: which one it is, and the backups under one already (the owner, 2026-12-22)
+    let wl = kind == 'reach' && level == 'limited' && !d, mp = wl ? mainPath() : null, also = [];
+    if (mp) {
+        let m = mp.id ? state.deviceSafe[mp.id] : null;
+        name = pathName(mp) + (length(m?.operator) ? ' (' + m.operator + ')' : '') + lang.T(' (main)', ' — основной канал');
+    }
+    if (!state.wlBook) state.wlBook = {};
+    // the main one is remembered as told: a backup later, its end is still said (audit of r70)
+    // its end is this very notice: nothing is left to say of it
+    if (mp?.device && action == 'recovery') delete state.wlBook[mp.device];
+    else if (mp?.device) state.wlBook[mp.device] = {since:state.wlBook[mp.device]?.since || time(), told:true, ok:null, name:pathName(mp), reach:true};
+    // the backups' own end is not said in «important only»: neither is their start
+    if (wl && action == 'outage' && live.mode != 'critical' && noticeOn('whitelist'))
+        for (let p in ((state.uplinksNow || state.uplinks)?.paths || []))
+            if (p.device && p.role == 'backup_limited') {
+                push(also, pathName(p));
+                // said here: its own notice is only of the end
+                state.wlBook[p.device] = {since:state.wlBook[p.device]?.since || time(), told:true, ok:null, name:pathName(p)};
+            }
     let carrier = state.uplinks.carrier, via = carrier ? (carrier.name || carrier.device) : null;
     if (d && carrier && (carrier.device == d.session.device || carrier.name == d.name)) via = null;	/* not through itself */
     let fix = id ? state.fixed[id] : null;
@@ -45,6 +71,7 @@ function incidentMessage(action, kind, id, count, level) {
     // the backup modems switched off on the settings page: nothing of them while the internet goes another way
     if (ctx.backup && !noticeOn('backup') && internetUp()) return;
     let text = ui.notice(action, kind, name, count, level, ctx);
+    if (text && length(also)) text += '\n' + lang.T('Whitelists on the backups too: ', 'Белые списки и на резервных каналах: ') + join(', ', also) + '.';
     // an alert has a sound when the internet suffered; good news and a backup's flaps come quietly
     let quiet = action == 'recovery' || ((action == 'flapping' || action == 'outage') && ctx.backup && internetUp());
     // «the internet is gone» rings in quiet hours too (events.quiet_urgent)
@@ -102,19 +129,19 @@ function ttlInLowText(detail) {
                           'Оператор задаёт входящим пакетам TTL %s: роутер в сети, устройства — нет (раздача ограничена). Обойти это можно в настройках модема: «Увеличивать TTL входящих пакетов».'), m[1]);
 }
 function report(kind, id, previous, current, why) {
-    if (!state.baseline || live.notices.enabled != '1' || live.mode == 'off') return;
+    if (!state.baseline || !noticeOn('enabled') || live.mode == 'off') return;
     // the first 2 min after the engine (re)started: every modem comes up again, one summary says it (plan step 3)
     // the restart's quiet holds the messages, not the accounting (audit r101 R01): an outage that begins in it and goes on
     // is told when it ends
     let quietNow = time() < state.quietUntil;
     // a backup's whitelist is told by its own notice (wlbackup, after the SMS alerts' minutes), not as a reach episode too
-    if (kind == 'reach' && id && id != '-' && current == 'limited' && isBackup(id)) current = 'unknown';
+    if (kind == 'reach' && id && id != '-' && current == 'limited' && (isBackup(id) || mainPath()?.id == id)) current = 'unknown';
     if (kind == 'present' || kind == 'session' || kind == 'reach' || kind == 'engine') {
         updateEpisode(state.episodes, id || '-', kind, previous, current, time(), live.mode, quietNow ? () => null : incidentMessage);
         return;
     }
     if (kind == 'wlmode') {
-        if (quietNow || live.mode == 'off') return;
+        if (quietNow || live.mode == 'off' || live.mode == 'critical') return;
         enqueue(ui.wlmodeText(current), 'warning', null);
         return;
     }
@@ -163,7 +190,11 @@ function report(kind, id, previous, current, why) {
     if (kind == 'stalled') {
         let name = id && state.deviceSafe[id] ? state.deviceSafe[id].name : null;
         if (!name || live.mode == 'critical' && current != 'stalled') return;
-        if (current == 'stalled')
+        if (current == 'stalled' && state.deviceSafe[id].facts?.why?.reason == 'modem-offline')
+            enqueue('❌ ' + sprintf(lang.T('“%s” is on, but it has no internet connection of its own. Open the modem\'s web page and check mobile data, the balance and the data limit.',
+                                           'Модем «%s» работает, но сам не подключён к интернету. Откройте его веб-интерфейс и проверьте мобильные данные, баланс и лимит трафика.'), name),
+                    'warning', null);
+        else if (current == 'stalled')
             enqueue('❌ ' + sprintf(lang.T('«%s»: every attempt of the automatic recovery failed, still no connection. Replug the modem or unplug the router for 15–20 seconds.',
                                            '«%s»: все попытки автоматического восстановления не помогли, связи всё нет. Переподключите модем или отключите роутер от розетки на 15–20 секунд.'), name),
                     'warning', null);
@@ -217,7 +248,7 @@ function watchModemManager() {
     let what = pid == '' ? 'stopped' : was == '' ? 'started' : 'restarted';
     dayNote('mm', what);
     log.syslog(log.LOG_INFO, 'modemmanager_%s', what);
-    if (!state.baseline || live.notices.enabled != '1' || live.mode == 'off' || !noticeOn('services')) return;
+    if (!state.baseline || !noticeOn('enabled') || live.mode == 'off' || !noticeOn('services')) return;
     if (what == 'stopped')
         enqueue('⚠️ ' + lang.T('ModemManager stopped: managed modems unavailable; verifying connections',
                                'ModemManager остановлен: управление через него недоступно, проверяем связь'), 'warning');
@@ -232,7 +263,7 @@ function serviceEvents() {
         let e = shift(state.svcEvents);
         dayNote(e.name == 'qmodem' ? 'qm' : 'mm', e.what);
         log.syslog(log.LOG_INFO, '%s_%s', e.name, e.what);
-        if (!state.baseline || live.notices.enabled != '1' || live.mode == 'off' || !noticeOn('services')) continue;
+        if (!state.baseline || !noticeOn('enabled') || live.mode == 'off' || !noticeOn('services')) continue;
         if (e.what == 'stopped' && e.by != 'medvemodem') enqueue(ui.serviceNotice(e), 'warning');
         else if (live.mode != 'critical')
             enqueue(ui.serviceNotice(e), 'info', {silent:e.by == 'medvemodem'});
@@ -244,8 +275,17 @@ function serviceEvents() {
 function kernelEvents() {
     while (length(state.kernEvents)) {
         let e = shift(state.kernEvents);
+        if (e.health) {
+            // the heat, memory and processor: an alarm rings like a hardware fault, its end is news
+            let alarm = e.level != 'ok' && e.level != 'warm';
+            log.syslog(log.LOG_WARNING, 'health_%s_%s', e.kind, e.level);
+            if (!noticeOn('enabled') || live.mode == 'off' || !noticeOn('health')) continue;
+            if (!alarm && live.mode == 'critical') continue;
+            enqueue(ui.healthNotice(e), alarm ? 'warning' : 'info', alarm ? {critical:true} : {});
+            continue;
+        }
         log.syslog(log.LOG_WARNING, 'kernel_%s', e.kind);
-        if (live.notices.enabled != '1' || live.mode == 'off' || !noticeOn('kernel')) continue;
+        if (!noticeOn('enabled') || live.mode == 'off' || !noticeOn('kernel')) continue;
         if (!e.critical && live.mode == 'critical') continue;
         enqueue(ui.kernelNotice(e), e.critical ? 'warning' : 'info', e.critical ? {critical:true} : {});
     }

@@ -2179,6 +2179,12 @@ const char *mm_cells_command(const char *dialect)
 	return dialect && (!strcmp(dialect, "foxconn-sdx") || !strcmp(dialect, "foxconn-t77")) ? "AT^DEBUG?" : NULL;
 }
 
+/* not Telit (#RFSTS says the LTE anchor alone) and not Quectel (+QCAINFO may leave the NR leg to +QENG: field practice) */
+bool mm_cells_list_nr(const char *dialect)
+{
+	return mm_cells_command(dialect) && strcmp(dialect, "telit") && strncmp(dialect, "quectel", 7);
+}
+
 /* a measured value: "-94.3dBm", "10.0MHz", "23.8dB"; "NA", "-" and the like are nothing */
 static bool measured(const char *v, double *out)
 {
@@ -3157,7 +3163,7 @@ json_object *mm_cells_from_at(const char *dialect, const char *raw)
 		char *end;
 		long c = t ? strtol(t, &end, 10) : -1000;
 
-		if (t && end != t && c > -40 && c < 150) {
+		if (t && end != t && c && c > -40 && c < 150) {
 			json_object *heat = json_object_new_object();
 
 			json_object_object_add(heat, "modem_c", json_object_new_int((int)c));
@@ -3194,7 +3200,7 @@ json_object *mm_quectel_temp_from_at(const char *raw)
 			if (end == q || (*end != ',' && *end != '\r' && *end != '\n' &&
 						    *end != '\0' && *end != ' ' && *end != '\t'))
 				break;
-			if (n > -40 && n < 150 && n > highest)
+			if (n && n > -40 && n < 150 && n > highest)	/* 0: a sensor that gave nothing */
 				highest = n;
 			q = end;
 			while (*q == ' ' || *q == '\t')
@@ -3213,28 +3219,37 @@ json_object *mm_quectel_temp_from_at(const char *raw)
 /* ---- the modem's heat (2026-11-02) ---- */
 
 /* FM350: report the hottest valid zone, or the SoC reading in millidegrees.
- * Sentinels from sensor initialization must not make it into telemetry. */
+ * Sentinels from sensor initialization must not make it into telemetry, and neither must a flat 0: a sensor that gave
+ * nothing, as LuCI's tempOf reads it (a tester's FM350 2026-11-11, the owner's bench 2026-12-22: «c: 0» for hours, its
+ * overheating never seen). The SoC sensor speaks in thousandths: a value
+ * under 1000 is no working modem's either (audit of r70: 100, a tenth of a degree, was taken for 100 °C). */
 json_object *mm_fibocom_temp_from_at(const char *thermal, const char *soc)
 {
 	const char *p;
 	double highest = -1000;
 	for (p = thermal; p && (p = strstr(p, "+ETHERMAL:")); p += 10) {
-		char buf[96], *f[3], *end;
+		char buf[96], *f[10], *end;
 		double t;
-		if (fields_after(p, "+ETHERMAL:", buf, sizeof(buf), f, 3) != 2)
+		/* «<zone>, <t>», or the eight fields of other firmware, the temperature second there too:
+		 * «3, 25, -127, -28479, 32767, 0, 0, 255» (the owner's bench 2026-12-22; a tester's says 31 there) */
+		int n = fields_after(p, "+ETHERMAL:", buf, sizeof(buf), f, 10);
+
+		if (n == 3 && !*f[2])	/* «3, 25,» */
+			n = 2;
+		if (n != 2 && n < 7)	/* a field lost or a closing comma: still the second */
 			continue;
 		t = strtod(f[1], &end);
 		if (end == f[1])
 			continue;
 		end += strspn(end, " \t");
-		if (!*end && t > -40 && t < 120 && t > highest)
+		if (!*end && t != 0 && t > -40 && t < 120 && t > highest)
 			highest = t;
 	}
 	if (highest == -1000) {
 		char buf[96], *f[3];
 		long milli;
 		if (fields_after(soc, "+GTSENRDTEMP:", buf, sizeof(buf), f, 3) == 2 &&
-		    !strcmp(f[0], "1") && qca_num(f[1], -39999, 119999, &milli))
+		    !strcmp(f[0], "1") && qca_num(f[1], -39999, 119999, &milli) && (milli >= 1000 || milli <= -1000))
 			highest = milli / 1000.0;
 	}
 	if (highest == -1000)
@@ -3300,7 +3315,7 @@ static bool heat_line(const char *raw, const char *name, long *out)
 			char *end;
 			long v = strtol(p + n + 1, &end, 10);
 
-			if (end != p + n + 1 && v > -40 && v < 150) {
+			if (end != p + n + 1 && v && v > -40 && v < 150) {	/* 0: a sensor that gave nothing */
 				*out = v;
 				return true;
 			}
@@ -3320,6 +3335,19 @@ json_object *mm_heat_from_at(const char *temp, const char *therm)
 		json_object_object_add(o, "modem_c", json_object_new_int((int)v));
 	if (temp && heat_line(temp, "PA", &v))
 		json_object_object_add(o, "pa_c", json_object_new_int((int)v));
+	/* no TSENS line: the hottest of the sensors named, as the page counts it */
+	if (temp && !json_object_object_get(o, "modem_c")) {
+		long top = -100;
+
+		for (p = temp; p; p = (p = strchr(p, '\n')) ? p + 1 : NULL) {
+			char name[32];
+
+			if (sscanf(p, " %31[A-Za-z0-9_ ]:", name) == 1 && heat_line(p, name, &v) && v > top)
+				top = v;
+		}
+		if (top > -100)
+			json_object_object_add(o, "modem_c", json_object_new_int((int)top));
+	}
 	/* every "... level: N" line, the highest N of 0-3 */
 	for (p = therm; p && (p = strstr(p, "level")); p += 5) {
 		const char *c = p + 5;

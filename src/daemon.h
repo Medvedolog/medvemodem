@@ -12,6 +12,7 @@
  * and asks it for views; nothing else touches the state.
  */
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -40,6 +41,7 @@ extern bool history_dirty;		/* history_save() at the next chance */
 extern const char *state_dir;		/* survives a reboot (flash) */
 extern const char *run_dir;		/* /tmp/medvemodem (RAM) */
 extern int uplink_override_ms;		/* -N, tests: every period of the uplink and the managers' timers */
+#define CHILD_KILL_MS (300 * 1000)
 
 long long now_mono_ms(void);
 const char *jstr(json_object *o, const char *key);
@@ -58,6 +60,8 @@ const char *daemon_modem_label(const char *id, char *buf, size_t size);
 json_object *present_record(struct blob_attr *idattr);
 json_object *medvemodem_uci(void);
 json_object *core_uci(void);
+char *slurp(const char *path);
+const char *sim_imsi_of(const char *id);
 
 extern const char *dev_dir;		/* /dev (tests: elsewhere) */
 extern const char *conf_dir;
@@ -65,6 +69,8 @@ extern const char *mmcli_path;
 extern int budget_override_ms;		/* -B, tests: every job's budget */
 const char *core_opt(const char *name, const char *dflt);	/* UCI medvemodem.core */
 void helper_path(const char *name, char *buf, size_t size);	/* <libexec>/medvemodem/<name>, beside route-metric */
+json_object *decision_of(const char *id);
+pid_t failover_exec(const char *const *argv);
 const char *ledger_backend(const char *id);
 const char *ledger_interface(const char *id);	/* the modem's interface by the ledger, or NULL */	/* who owns the modem by the ledger, or NULL */
 bool rec_busy(const char *id);		/* a recovery attempt runs on the device */
@@ -76,6 +82,11 @@ bool netifd_add_dynamic(json_object *config);	/* ubus network add_dynamic (r34.1
 bool device_options_set(const char *id, const char *const *keys, const char *const *values, int n);	/* config device */
 json_object *config_apply_device(const char *id);	/* the modem's interface from its settings, as config_apply */
 void schedule_pass(bool now);		/* a discovery pass */
+extern const char *reload_hook;
+bool hook_busy(void);
+bool hook_run(const char *const argv[], void (*done)(int));
+const char *bringup_qmodem_section(void);
+bool uci_plain_name(const char *s);
 
 /* tty leases (spec 11.6) */
 extern struct mm_leases leases;
@@ -104,8 +115,10 @@ extern json_object *uplinks;
 
 /* AT workers (spec 11.5, 11.6): one job per device and kind */
 #define MM_AT_RADIO_MS 3000
+#ifndef MM_RADIO_MAX_AGE_MS
 #define MM_RADIO_MAX_AGE_MS 600000
-enum at_kind { AT_CONSOLE, AT_METRICS, AT_PROBE, AT_DIAL, AT_HANGUP, AT_SMS, AT_RADIO, AT_CELLS, AT_SIM, AT_SLOT, AT_DNS, AT_ADDR };
+#endif
+enum at_kind { AT_CONSOLE, AT_METRICS, AT_PROBE, AT_DIAL, AT_HANGUP, AT_SMS, AT_RADIO, AT_CELLS, AT_SIM, AT_SLOT, AT_DNS, AT_ADDR, AT_HEAT };
 struct at_job {
 	bool active, deferred, eof, exited, killed;
 	enum at_kind kind;
@@ -130,15 +143,27 @@ void at_finish(struct at_job *j, json_object *reply);
 void at_release(struct at_job *j);
 extern json_object *radio_cache;	/* device_id -> {generation, at, via, radio} (spec 25.9.12) */
 bool at_running(const char *device_id, enum at_kind kind);
+int at_heat_read(json_object *rec);	/* the heat alone, for mgr_health.c: 1 started, 0 not now, -1 this modem has none to read */
 int at_refuse(struct ubus_context *ctx, struct ubus_request_data *req, const char *id, const char *why, const char *hazard);
 const char *engine_at_port(json_object *srv, const char **why);
 bool mm_lock_dialect(const char *dialect);
 int at_begin(struct ubus_context *ctx, struct ubus_request_data *req, json_object *rec, enum at_kind kind,
 	     const char *node, json_object *cmds, json_object *queue, int timeout_ms, json_object *results);
+/* ---- mgr_qmodem.c: QModem integration ---- */
+void qmodem_set_dir(const char *dir);
+bool qmodem_installed(void);
+const char *qmodem_scan_script(char *buf, size_t size);
+const char *qmodem_ctrl_script(char *buf, size_t size);	/* <QModem>/modem_ctrl.sh */
 const char *qmodem_section_of(json_object *rec);
 const char *qmodem_foreign_port(json_object *rec, const char *sec);	/* the section's AT port when it is not this modem's */
-bool qmodem_installed(void);
-const char *qmodem_ctrl_script(char *buf, size_t size);	/* <QModem>/modem_ctrl.sh */
+json_object *qmodem_section_obj(const char *sec);
+void qmodem_port_sync(void);
+void qmodem_port_retry_now(void);
+void qmodem_port_exited(int status);
+void qmodem_stale_sync(void);
+bool qmodem_leaving(json_object *rec, char *sec, size_t size);
+json_object *qmodem_ctrl_run(const char *section, const char *const *methods, int n, char *err, size_t size);
+void qmodem_stop(void);
 
 /* ---- mgr_radio.c: changes of the radio settings (spec 25.9.12 stage 2) ----
  * Owns: the last change per device (want, the way back, state). Journalled
@@ -147,9 +172,11 @@ const char *qmodem_ctrl_script(char *buf, size_t size);	/* <QModem>/modem_ctrl.s
  * is kept or rolled back once the device is back. */
 void radio_mgr_start(void);		/* load the journal: a change caught writing is written back */
 void radio_mgr_stop(void);
+void radio_forget(const char *id);	/* the modem forgotten: no setting is owed to it any more */
 void radio_mgr_tick(void);		/* each uplink pass: keep a change whose connection came back, roll back after wait_s */
 bool radio_txn_done(struct at_job *j, json_object *responses, const char *error, json_object *reply);
 json_object *radio_change_view(const char *id);	/* the device record's view, or NULL */
+json_object *radio_view(json_object *dev);	/* the served radio_settings block (spec 25.9.12) */
 /* The cell-lock guard: a cell lock MedveModem set and kept stays armed in
  * <state>/radio-guard.json; no registration for core.radio_lock_guard minutes (10 by default, 0 off) writes back
  * the settings read before the lock. */
@@ -333,8 +360,17 @@ extern const struct blobmsg_policy web_do_policy[4];
 int m_web_do(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req, const char *method,
 	     struct blob_attr *msg);	/* web_do (write): a HiLink's reconnect, counters cleared, mode and bands */
 const char *web_model(const char *id);
+json_object *daemon_known_model(json_object *rec, const char *id);
 void web_mgr_stop(void);
 void web_retain(json_object *devices);	/* the ids the registry no longer has go (second audit M01) */
+void webfwd_note(json_object *rec, json_object *st, json_object *sess);
+void webfwd_turn(void);
+void webfwd_view(const char *id, json_object *c);
+void webfwd_retain(json_object *devices);
+void webfwd_stop(void);
+extern const struct blobmsg_policy web_open_policy[1];
+int m_web_open(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
+	       const char *method, struct blob_attr *msg);
 
 /* ---- mgr_modemclass.c: «Это модем / не модем» by hand, by VID:PID (medvemodem.core usb_modem / usb_not_modem) ---- */
 void modem_class_sync(void);		/* before each discovery pass: the lists to discovery */
@@ -366,6 +402,8 @@ int m_usbtree_detail(struct ubus_context *ctx, struct ubus_object *obj, struct u
  * Owns: the writes of bConfigurationValue per device (RAM), at most 2 in 10 minutes. */
 void usbconf_sync(void);				/* after each discovery pass and each uplink tick */
 json_object *usbconf_view(const char *id, json_object *rec);	/* connection.usb_config, or NULL */
+void usbconf_keep(const char *id, json_object *rec);	/* before a reset of ours: the configuration it goes back to */
+bool usbconf_back(const char *id);			/* the modem is on the bus again: written at once when it differs */
 void usbconf_stop(void);
 
 /* ---- mgr_foreign.c: a session interface set up outside MedveModem (field 2026-10-27) ----
@@ -390,6 +428,27 @@ void downtime_mgr_stop(void);
 void downtime_note(const char *id, const char *state, const char *day);	/* "ok", "limited", "none", "off" or NULL */
 void downtime_retain(json_object *devices);
 json_object *downtime_of(const char *id);	/* the served view, or NULL (new object) */
+
+/* ---- mgr_chanhist.c: channel and whitelist mode history (r63/r64, tester Yuri 2026-12-17) ----
+ * Owns: RAM journal (chanhist.c), mirrored in <run>/channel-history.json and flushed to flash
+ * (<state>/channel-history.json) once an hour and on shutdown, capped at ~1 MB. */
+void chanhist_mgr_start(void);
+void chanhist_mgr_stop(void);
+void chanhist_tick(void);
+void chanhist_forget(const char *id);
+void chanhist_channel(const char *dev, const char *id, const char *name,
+		      const char *state, const char *reason, const char *detail);
+void chanhist_outage(bool all_down, const char *last_dev, const char *last_name,
+		     const char *rec_dev, const char *rec_name);
+void chanhist_switch(const char *from_dev, const char *from_name,
+		     const char *to_dev, const char *to_name,
+		     const char *reason, const char *detail);
+void chanhist_carrier(const char *dev, const char *name, bool (*from_routed)(const char *dev));
+void chanhist_backup(bool on_backup);
+void chanhist_wlmode(bool on, const char *reason, const char *signals, const char *server);
+extern const struct blobmsg_policy chanhist_policy[3];
+int m_channel_history(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
+		      const char *method, struct blob_attr *msg);
 
 /* ---- mgr_traffic.c: traffic and peak speed per modem (spec §42, 2026-11-02) ----
  * Owns: device_id -> trafhist.c's history (RAM, off with core.signal_history '0') and the peaks since the router's
@@ -475,6 +534,16 @@ void identity_web_imei(const char *id, long long generation, const char *imei);
 void kfault_start(void);
 void kfault_stop(void);
 json_object *kfault_status(void);	/* {kinds, previous_boot?} (a new object) */
+
+/* ---- mgr_health.c: the router's and the modems' temperature, memory and processor (the owner, 2026-12-21) ----
+ * Owns: per kind the level said and its last sample (RAM). Looked at every minute; a change is medvemodem.health. */
+void health_start(void);	/* with kfault_start */
+void health_stop(void);
+void health_modem_heat(const char *id, const char *name, double c);	/* each temperature the engine reads */
+void health_modem_no_heat(const char *id);	/* a heat read of its own that gave none */
+void health_oom(const char *who);	/* the kernel's OOM kill (mgr_kfault.c): the SMS, the bot has medvemodem.kernel */
+json_object *health_status(void);	/* status.kernel.health: {router_c?, mem_avail_mb?, cpu_pct?, load1?, modems} (a new object) */
+void alert_health(const char *kind, const char *ru, const char *en);	/* mgr_alert.c: one health SMS, when the alerts are on */
 /* the salted label key of a SIM by its ICCID (config sim / option key): false with no salt or no ICCID (r12) */
 bool sim_label_key_of(const char *iccid, char out[MM_IMEI_KEY_SIZE]);
 /* the router's salted hash of any text (the IMEI key's own): what the engine keeps instead of the text */
@@ -550,5 +619,51 @@ void after_stop_all(void);	/* the service stops: the looks and their AT children
 void after_forget(const char *id);	/* a freeze: this modem's look and its AT child end now */
 bool rec_running(void);		/* a recovery job runs (core) */
 bool rec_after_usb_reset(json_object *rec);	/* the look's USB reset, automatic rights only (core) */
+
+
+/* ---- mgr_presets.c: presets for the AT console and USSD (spec 11.5, 38) ---- */
+extern const struct blobmsg_policy presets_policy[1];
+int m_presets(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
+	      const char *method, struct blob_attr *msg);
+
+/* ---- mgr_dnscheck.c: operator DNS interception check (spec 25.9.20) ---- */
+void dnschk_turn(const char *id, json_object *st, json_object *sess, const char *dev);
+void dnschk_stop(void);
+
+/* ---- mgr_ttl.c: fixed outgoing TTL and incoming TTL raise (field 2026-10-13) ---- */
+void ttl_turn(void);
+json_object *ttl_view(const char *id);
+json_object *ttl_in_view(const char *id);
+
+/* ---- mgr_hooks.c: carrier-switch hooks and services restarted on uplink (spec 20.8, 2026-10-23) ---- */
+json_object *failover_reason_of_dev(const char *dev);	/* medvemodemd.c: failover reason for dev (borrowed), or NULL */
+void carrier_switched(const char *from, const char *to, const char *why);
+void ready_turn(const char *dev, const char *level);
+json_object *ready_services_view(void);
+
+
+/* host fixes (mgr_hostfix.c) */
+extern int host_fixes;
+extern const char *mm_rules_path;
+extern json_object *hostfixes;
+extern json_object *probes;
+extern json_object *frozen_map;
+bool fcc_path(const char *vidpid, char key[16], char path[PATH_MAX]);
+int fcc_hook_state(const char *path);
+json_object *fcc_served(const char *method, const char *vidpid);
+bool sysfs_put(const char *path, const char *value, char *err, size_t err_size);
+bool job_for(const char *id);
+bool rec_verifying_reset(const char *id);
+void hostfix_sync(void);
+void frozen_list_sync(void);
+void hostfix_stop(void);
+extern const struct blobmsg_policy fcc_policy[2];
+extern const struct blobmsg_policy msw_policy[1];
+int m_fcc_unlock(struct ubus_context *ctx, struct ubus_object *obj,
+		 struct ubus_request_data *req, const char *method, struct blob_attr *msg);
+int m_modeswitch_fix(struct ubus_context *ctx, struct ubus_object *obj,
+		     struct ubus_request_data *req, const char *method, struct blob_attr *msg);
+int m_modeswitch_run(struct ubus_context *ctx, struct ubus_object *obj,
+		     struct ubus_request_data *req, const char *method, struct blob_attr *msg);
 
 #endif

@@ -266,8 +266,12 @@ static void exited(struct uloop_process *p, int ret)
 			/* the LAN asked whole and refused: the direct section does not guard it (docs/WL-ROUTING-AND-SERVER-CHECKS-TZ.md §3.0) */
 			if (jstr(r, "whole") && *jstr(r, "whole"))
 				ULOG_WARN("wlmode: the LAN and the router not routed whole: the direct section %s\n", jstr(r, "whole"));
-			if (!was)
+			if (!was) {
+				const char *srv = jstr(r, "label") && *jstr(r, "label") ? jstr(r, "label") : jstr(r, "server");
+				chanhist_wlmode(true, manual ? "manual" : "auto_limited",
+						manual ? "operator" : "carrier limited (whitelist)", srv);
 				notify("on");
+			}
 		} else {
 			ULOG_WARN("wlmode: could not turn on: %s\n", r && jstr(r, "error") ? jstr(r, "error") : "the helper failed");
 			next_try = now + WL_RETRY_MS;
@@ -286,6 +290,13 @@ static void exited(struct uloop_process *p, int ret)
 			since = 0;
 			applied_keep("");
 			ULOG_WARN("wlmode: off (%s), the manager's settings given back\n", off_why[0] ? off_why : "?");
+			{
+				const char *code = strstr(off_why, "operator") ? "manual" :
+						   strstr(off_why, "settings") ? "disabled" : "carrier_ok";
+				const char *srv = last && jstr(last, "label") && *jstr(last, "label") ? jstr(last, "label") :
+						  (last ? jstr(last, "server") : NULL);
+				chanhist_wlmode(false, code, off_why[0] ? off_why : "carrier whole", srv);
+			}
 			notify("off");
 		} else {
 			ULOG_WARN("wlmode: could not turn off: %s\n", r && jstr(r, "error") ? jstr(r, "error") : "the helper failed");

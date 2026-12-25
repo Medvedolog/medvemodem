@@ -119,6 +119,9 @@ function ownNumbers() {
     let out = [];
     for (let id in keys(state.deviceSafe || {}))
         if (state.deviceSafe[id]?.sim?.number) push(out, state.deviceSafe[id].sim.number);
+    // and a number the owner put into the name of an eSIM profile
+    for (let p in (state.esim?.list || []))
+        for (let m in match(p.name || '', /\+?[0-9][0-9 \t().-]{7,}[0-9]/g) || []) push(out, m[0]);
     return out;
 }
 // quiet hours (events.quiet, quiet_from, quiet_to; the settings page): a notification comes without sound, none is

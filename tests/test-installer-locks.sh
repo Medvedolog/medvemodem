@@ -28,4 +28,12 @@ sh -c '. "$1"; release_lock "$2"' sh "$tmp/locks.sh" "$lock" >/dev/null 2>&1
 [ -d "$lock" ] || { echo 'FAIL: non-owner deleted lock' >&2; exit 1; }
 release_lock "$lock"
 [ ! -e "$lock" ] || { echo 'FAIL: stale lock not cleaned' >&2; exit 1; }
+# Without flock a dead owner's lock is not taken over (two could), a free one is.
+flock() { return 127; }
+mkdir "$lock"
+echo 99999999 > "$lock/owner"
+if (take_lock "$lock"); then echo 'FAIL: took over a dead lock without flock' >&2; exit 1; fi
+rm -rf "$lock"
+take_lock "$lock"
+release_lock "$lock"
 echo 'PASS: install lock ownership, concurrency, stale recovery, cleanup'

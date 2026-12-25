@@ -1,5 +1,5 @@
 #!/bin/sh
-# MedveModem SSH installer for OpenWrt 24.10 / 25.12 / SNAPSHOT (25.12.6 APK fallback).
+# MedveModem SSH installer for OpenWrt 24.10 / 25.12 / SNAPSHOT (25.12.7 APK fallback).
 # Interactive mode: sh /tmp/medvemodem-install.sh
 set -eu
 
@@ -47,25 +47,27 @@ trap 'exit 143' TERM
 
 # mkdir is the lock acquisition operation. Never delete a lock held by a
 # living process, including the interval between mkdir and writing owner.
+# Two that saw the same dead owner both got the lock: looked at and taken over under flock, as the router's scripts do.
 take_lock() {
     lock_dir=$1
     mkdir -p "${lock_dir%/*}"
-    if mkdir "$lock_dir" 2>/dev/null; then
+    (
+        # no flock on this build: a dead owner's lock is left alone, two could take it over at once
+        flock 8 2>/dev/null || [ ! -d "$lock_dir" ] || exit 1
+        if ! mkdir "$lock_dir" 2>/dev/null; then
+            owner=$(cat "$lock_dir/owner" 2>/dev/null || :)
+            if [ -n "$owner" ]; then
+                case "$owner" in *[!0-9]*) exit 1 ;; esac
+                kill -0 "$owner" 2>/dev/null && exit 1
+            else
+                # Another process might still be writing its PID.
+                [ -n "$(find "$lock_dir" -maxdepth 0 -mmin +1 2>/dev/null)" ] || exit 1
+            fi
+            rm -rf "$lock_dir"
+            mkdir "$lock_dir" 2>/dev/null || exit 1
+        fi
         echo $$ > "$lock_dir/owner"
-        return 0
-    fi
-    owner=$(cat "$lock_dir/owner" 2>/dev/null || :)
-    if [ -n "$owner" ]; then
-        case "$owner" in *[!0-9]*|'') return 1 ;; esac
-        kill -0 "$owner" 2>/dev/null && return 1
-    else
-        # Another process might still be writing its PID.
-        [ -n "$(find "$lock_dir" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1
-    fi
-    mv "$lock_dir" "$lock_dir.stale.$$" 2>/dev/null || return 1
-    rm -rf "$lock_dir.stale.$$"
-    mkdir "$lock_dir" 2>/dev/null || return 1
-    echo $$ > "$lock_dir/owner"
+    ) 8>"$lock_dir.guard"
 }
 release_lock() {
     [ "$(cat "$1/owner" 2>/dev/null || :)" = "$$" ] && rm -rf "$1"
@@ -124,7 +126,7 @@ ARCH=${DISTRIB_ARCH:-}
 REL=${DISTRIB_RELEASE:-}
 case "$REL" in
     24.10.*) PM=opkg; EXT=ipk; SDK_RELEASE=24.10.8 ;;
-    25.12.*|SNAPSHOT) PM=apk; EXT=apk; SDK_RELEASE=25.12.6 ;;
+    25.12.*|SNAPSHOT) PM=apk; EXT=apk; SDK_RELEASE=25.12.7; SDK_OLDER=25.12.6 ;;
     *) fail "unsupported OpenWrt $REL" ;;
 esac
 case "$ARCH" in aarch64_cortex-a53|aarch64_generic|x86_64|mipsel_24kc) ;; *) fail "no release archive for $ARCH" ;; esac
@@ -642,7 +644,7 @@ install_flow() {
     fi
     say "OpenWrt $REL / $ARCH / $PM; available release archive built for $SDK_RELEASE"
     if [ "$REL" = SNAPSHOT ]; then
-        say "WARNING: SNAPSHOT uses OpenWrt 25.12.6 APK packages; ABI compatibility is not guaranteed. Dependencies will be checked before installation."
+        say "WARNING: SNAPSHOT uses OpenWrt 25.12 APK packages; ABI compatibility is not guaranteed. Dependencies will be checked before installation."
     elif [ "$REL" != "$SDK_RELEASE" ]; then
         say "WARNING: firmware and SDK patch versions differ; running dependency check first."
     fi
@@ -687,6 +689,11 @@ install_flow() {
     fi
     base=$(printf '%s' "$TAG" | sed 's/^v//')
     archive="medvemodem-$base-$ARCH-$SDK_RELEASE.tar.gz"
+    # a release built before the move to 25.12.7 has 25.12.6 archives (one line, the same ABI): --tag of an older one works
+    if [ -n "${SDK_OLDER:-}" ] && ! awk -v n="$archive" '$2 == n || $2 == "*"n {f=1} END {exit !f}' "$TMP/SHA256SUMS" 2>/dev/null; then
+        older="medvemodem-$base-$ARCH-$SDK_OLDER.tar.gz"
+        awk -v n="$older" '$2 == n || $2 == "*"n {f=1} END {exit !f}' "$TMP/SHA256SUMS" 2>/dev/null && archive=$older
+    fi
     say "Downloading $archive"
     fetch "$REPO/releases/download/$TAG/$archive" "$TMP/$archive" || fail 'release archive not found'
     expected=$(awk -v n="$archive" '$2 == n || $2 == "*"n {print $1; exit}' "$TMP/SHA256SUMS")

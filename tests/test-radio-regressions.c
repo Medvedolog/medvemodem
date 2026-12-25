@@ -72,6 +72,26 @@ int main(void)
 	assert(r && json_object_get_double(json_object_object_get(r, "modem_c")) > 45.48);
 	json_object_put(r);
 	assert(!mm_fibocom_temp_from_at("+ETHERMAL: 0,  ", "+GTSENRDTEMP: 2,45485"));
+	/* a flat 0 is no reading (the owner's bench, 2026-12-22): the other sensor is taken, or none */
+	r = mm_fibocom_temp_from_at("+ETHERMAL: 0,0\r\n+ETHERMAL: 1,-127", "+GTSENRDTEMP: 1,45485");
+	assert(r && json_object_get_double(json_object_object_get(r, "modem_c")) > 45.48);
+	json_object_put(r);
+	/* thousandths near zero are not 100 °C (audit of r70) */
+	assert(!mm_fibocom_temp_from_at("+ETHERMAL: 3, 0, -127, -28479, 32767, 0, 0, 255", "+GTSENRDTEMP: 1,100"));
+	r = mm_fibocom_temp_from_at("+ETHERMAL: 3, 25,", NULL);
+	assert(r && json_object_get_double(json_object_object_get(r, "modem_c")) == 25);
+	json_object_put(r);
+	r = mm_fibocom_temp_from_at("+ETHERMAL: 3, 25, -127, -28479, 32767, 0, 0, 255,", NULL);
+	assert(r && json_object_get_double(json_object_object_get(r, "modem_c")) == 25);
+	json_object_put(r);
+	assert(!mm_fibocom_temp_from_at("+ETHERMAL: 0,0", "+GTSENRDTEMP: 1,0"));
+	/* the owner's FM350 as it answered (2026-12-22): eight fields, the temperature second, the SoC sensor a bare 0 */
+	r = mm_fibocom_temp_from_at("+ETHERMAL: 3, 25, -127, -28479, 32767, 0, 0, 255\r\n\r\n+ETHERMAL: 3, 25, -127, -28479, 32767, 0, 0, 255",
+				    "+GTSENRDTEMP: 1,0");
+	assert(r && json_object_get_double(json_object_object_get(r, "modem_c")) == 25);
+	json_object_put(r);
+	assert(!mm_heat_from_at("TSENS: 0C", NULL));
+	assert(!mm_quectel_temp_from_at("+QTEMP: 0,0,0"));
 	r = mm_cells_from_at("quectel-ep06", "+QCAINFO: \"PCC\",2850,100,\"LTE BAND 7\",2,123,-93,-12,-72,16\r\n"
 			     "+QRSRP: -95,-99,-140,-32768,LTE\r\nOK");
 	assert(r);

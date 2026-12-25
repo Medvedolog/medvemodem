@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# The address book's contacts under names of their own (the owner, r69 2026-12-22: the tick «who gets the SMS» was gone after an
+# update). An unnamed section answers to cfg<its place in the file><hash>: any section added or removed above it gave it
+# another name, and the recipients' lists (alerts.contact, sms_forward.sms_contact) pointed nowhere. Run by the init script
+# before the engine; nothing to rename, nothing written. The numbers are not printed.
+C=medvemodem
+ids=$(uci -q -X show "$C" | sed -n "s/^$C\.\(cfg[0-9a-f][0-9a-f]*\)=contact\$/\1/p")
+[ -n "$ids" ] || exit 0
+
+# somebody's edit not saved yet: neither saved for them nor thrown away (audit of r70); done at the next start
+if [ -n "$(uci -q changes "$C")" ]; then
+	logger -t medvemodemd "contact-names: unsaved changes in $C, the contacts are named at the next start"
+	exit 0
+fi
+# our own changes stay apart until the commit writes them all at once: an interrupted run leaves nothing half done
+D=$(mktemp -d) || exit 1
+trap 'rm -rf "$D"' EXIT
+trap 'exit 1' HUP INT TERM
+
+map=
+for old in $ids; do
+	new=c_$(head -c 8 /dev/urandom | md5sum | cut -c1-10)
+	uci -q -t "$D" rename "$C.$old=$new" || exit 1
+	map="$map $old=$new"
+done
+
+for ref in alerts.contact sms_forward.sms_contact; do
+	was=$(uci -q -t "$D" get "$C.$ref") || continue
+	uci -q -t "$D" delete "$C.$ref"
+	for x in $was; do
+		for m in $map; do
+			[ "${m%%=*}" = "$x" ] && { x=${m#*=}; break; }
+		done
+		uci -q -t "$D" add_list "$C.$ref=$x"
+	done
+done
+uci -q -t "$D" commit "$C"

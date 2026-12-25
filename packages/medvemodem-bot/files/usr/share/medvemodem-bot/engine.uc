@@ -2,16 +2,17 @@
 // The engine's picture: medvemodem status, devices, uplink and events read into the state, projected (safe.uc), and the
 // view the pages are drawn from.
 import * as fs from 'fs';
-import * as uci from 'uci';
 import * as log from 'log';
 import * as ui from './ui.uc';
 import * as lang from './lang.uc';
 import * as daylog from './daylog.uc';
 import { opaque, label, modem, uplink, stepWordKey, eventPair, reading } from './safe.uc';
-import { BOT_VERSION, HOST, REFRESH_SECONDS, key, live, state } from './conf.uc';
+import { BOT_VERSION, HOST, REFRESH_SECONDS, key, live, newCursor, state } from './conf.uc';
 import { dayNote, report, watchModemManager } from './notify.uc';
 import { whitelists } from './episodes.uc';
 import { caBands } from './ca.uc';
+import { serviceTemps } from './router.uc';
+import { healthFacts, modemFacts, uplinkFacts } from './facts.uc';
 
 function disconnectBus() {
     if (state.bus) {
@@ -63,6 +64,11 @@ function serviceMem(r) {
     let me = r?.services?.medvemodem, bot = r?.services?.bot;
     if (m.engine && type(me?.restarts_24h) == 'int') m.engine.restarts_24h = me.restarts_24h;
     if (type(bot?.restarts_24h) == 'int') m.bot = {restarts_24h:bot.restarts_24h};
+    // why the service last started (the owner, 2026-12-21): a known word, the run before it and its version
+    let st = me?.start;
+    if (m.engine && st?.why in ['boot', 'update', 'restart', 'crash'])
+        m.engine.start = {why:st.why, ran_s:type(st.ran_s) == 'int' ? st.ran_s : null,
+                          from:type(st.from) == 'string' && match(st.from, /^[0-9A-Za-z._-]{1,31}$/) ? st.from : null};
     for (let k in ['modemmanager', 'qmodem']) {
         let e = r?.services?.[k];
         if (type(e) != 'object') continue;
@@ -83,7 +89,7 @@ function refreshStatus() {
         if (!r) die('ubus_no_reply');
         // Only a minimal status projection; never cache the raw reply.
         let prev = state.cache.status, next = {version:label(r.version), uptime:type(r.uptime) == 'int' ? r.uptime : 0, devices:r.devices || 0,
-                                               mem:serviceMem(r)};
+                                               mem:serviceMem(r), temps:serviceTemps(r), health:healthFacts(r)};
         // the engine restarted or was updated while the bot ran: quiet for 2 min, then one summary (plan step 3);
         // at the bot's own start the greeting says it
         if (prev && (next.version != prev.version || next.uptime + REFRESH_SECONDS < prev.uptime)) {
@@ -119,6 +125,7 @@ function refreshDevices() {
         let safe = modem(d, key);
         if (!safe) continue;
         safe.ca = caBands(d);
+        safe.facts = modemFacts(d).facts;
         let id = d.device_id;
         // without ModemManager: the engine's last reading (at most a minute old; a web modem's page asked at most once a
         // minute, an AT port never: kept), as the dashboard reads it
@@ -228,30 +235,39 @@ function refreshUplink() {
     try {
         let raw = state.bus.call('medvemodem', 'uplink', {});
         if (!raw) die('ubus_no_reply');
-        let next = uplink(raw);
+        let next = uplink(raw), more = uplinkFacts(raw);
+        state.uplinksNow = next; state.rates = more.rates; state.dnsWarn = more.dns;
+        // a channel by its modem's name, as every page has it: the engine names a modem's channel by its id, and the
+        // notices said «wwan1 → wwan0» (the owner's r70, 2026-12-23)
+        for (let p in next.paths) p.name = state.deviceSafe?.[p.id]?.name || p.name;
+        if (next.carrier) {
+            let on = filter(next.paths, (p) => p.device == next.carrier.device)[0] || next.carrier;
+            next.carrier.name = ui.channelName({devices:state.deviceSafe}, {...on, name:next.carrier.name || on.name});
+        }
+        if (next.wlmode) next.wlmode.manager = more.manager;
         if (state.uplinkBaseline && state.uplinks.internet != next.internet)
             report('reach', null, state.uplinks.internet, next.internet);
         // Track failover from safe carrier identity, never raw detail strings.
         // against the last channel that carried the traffic, not the last reading: a moment without one between the two
         // (the main modem pulled out, the backup's route not yet up) lost the switch (the owner, 2026-11-16)
         let was = state.lastCarrier;
-        if (state.uplinkBaseline && was && next.carrier &&
-            (was.device != next.carrier.device || (was.name || '') != (next.carrier.name || ''))) {
+        // by the modem and its device, not by the name: one learnt later is no switch
+        let moved = !!was && !!next.carrier && (was.device != next.carrier.device || !!was.id && !!next.carrier.id && was.id != next.carrier.id);
+        if (state.uplinkBaseline && moved) {
             // why the old one lost the traffic, as its path says now (the owner's proofreading, 2026-11-27)
             let left = filter(next.paths, (p) => p.device == was.device)[0];
             let why = !left || left.role == 'backup_not_ready' || left.role == 'down' ? 'down' :
                       left.role == 'backup_limited' ? 'whitelist' : null;
             report('failover', null, was.name || was.device, next.carrier.name || next.carrier.device, why);
         }
-        if (state.uplinkBaseline && was && next.carrier &&
-            (was.device != next.carrier.device || (was.name || '') != (next.carrier.name || '')))
+        if (state.uplinkBaseline && moved)
             dayNote('main', 'switch');
-        if (next.carrier) state.lastCarrier = {device:next.carrier.device, name:next.carrier.name};
+        if (next.carrier) state.lastCarrier = {device:next.carrier.device, name:next.carrier.name, id:next.carrier.id};
         // the backups under a whitelist, after the SMS alerts' minutes (medvemodem.alerts whitelist_min, clear_min)
         if (state.uplinkBaseline) {
             if (!state.wlBook) state.wlBook = {};
             if (!state.wlMin || time() - state.wlMin.at > 300) {
-                let c = uci.cursor(), m = int(c.get('medvemodem', 'alerts', 'whitelist_min') || 15), k = int(c.get('medvemodem', 'alerts', 'clear_min') || 3);
+                let c = newCursor(), m = int(c.get('medvemodem', 'alerts', 'whitelist_min') || 15), k = int(c.get('medvemodem', 'alerts', 'clear_min') || 3);
                 state.wlMin = {at:time(), hold:(m > 0 && m <= 1440 ? m : 15) * 60, clear:(k > 0 && k <= 1440 ? k : 3) * 60};
             }
             for (let ev in whitelists(state.wlBook, next.paths, time(), state.wlMin.hold, state.wlMin.clear)) {
@@ -263,9 +279,12 @@ function refreshUplink() {
         // spec §44: the whitelist mode turned on or off, or its server moved
         let w0 = state.uplinks?.wlmode, w1 = next.wlmode;
         // and the LAN taken out of the tunnel while it is on (a site of the probe list seen in it, FR-1.0d)
-        if (state.uplinkBaseline && w1 && (!!w0?.on != !!w1.on || (w1.on && w0?.server && w1.server && w0.server != w1.server) ||
+        if (state.uplinkBaseline && w1 && (!!w0?.on != !!w1.on || (w1.on && w0?.on && w1.server && w1.server != state.wlServer) ||
                                            (w1.on && w0?.on && w1.whole_refused == 'leak' && w0.whole_refused != 'leak')))
-            report('wlmode', null, w0?.on ? 'on' : 'off', w1);
+            report('wlmode', null, w0?.on ? 'on' : 'off', {...w1, was:w0?.on ? state.wlServer : null,
+                                                               named:!!w0?.on && !state.wlServer});
+        // the last proxy known: one named a reading later, or after a reading without a name, is news only when it is another
+        state.wlServer = w1?.on ? w1.server || (w0?.on ? state.wlServer : null) : null;
         state.uplinks = next;
         state.uplinkBaseline = true;
         if (next.internet == 'available' || next.internet == 'limited' || next.internet == 'unavailable') dayNote('net', next.internet);
@@ -352,25 +371,9 @@ function view() {
     for (let r in live.routes) if (r.proxy) { proxies++; push(proxyNames, r.name); if (r.title) proxyTitles[r.name] = r.title; }
     return {host:HOST, ids:state.deviceIds, devices:state.deviceSafe, uplinks:state.uplinks,
             route:length(live.routes) ? live.routes[state.tiers.poll % length(live.routes)] : null, proxies, proxyNames, proxyTitles, tunnel:state.tunnelBy.poll, routeErrors:state.routeErrors,
-            engine:state.engine, version:(state.cache.status || {}).version, bot_version:BOT_VERSION,
+            rates:state.rates, dns:state.dnsWarn, health:state.cache.status?.health, engine:state.engine, version:(state.cache.status || {}).version, temps:state.cache.status?.temps?.modems || {}, bot_version:BOT_VERSION,
             mem:{...((state.cache.status || {}).mem || {}), bot:{...(((state.cache.status || {}).mem || {}).bot || {}), rss_kb:botRssKb()}},
             day:daylog.summary(state.daylog, time())};
-}
-/* the router itself for «Статус» (the owner, 2026-10-26: «там про
- * роутер много полезного»): the model and the OS, the time up, the load, the free memory, the LAN address, the tunnels */
-function routerInfo() {
-    let up = split(trim(fs.readfile('/proc/uptime', 64) || ''), ' ')[0], load = split(trim(fs.readfile('/proc/loadavg', 64) || ''), ' ');
-    let mem = fs.readfile('/proc/meminfo', 4096) || '', total = match(mem, /MemTotal:[ \t]*([0-9]+)/), free = match(mem, /MemAvailable:[ \t]*([0-9]+)/);
-    let os = match(fs.readfile('/etc/openwrt_release', 2048) || '', /DISTRIB_DESCRIPTION='([^'\n]{1,64})'/);
-    let lan = null, tunnels = [];
-    try { lan = uci.cursor().get('network', 'lan', 'ipaddr'); } catch (e) {}
-    for (let n in (fs.lsdir('/sys/class/net') || []))
-        if (match(n, /^(tun|wg|awg|tailscale|zt|ppp|l2tp|ipsec)[0-9a-z_-]{0,12}$/)) push(tunnels, n);
-    return {model:label(trim(fs.readfile('/tmp/sysinfo/model', 96) || '')), os:os ? label(os[1]) : null,
-            uptime_s:up && match(up, /^[0-9]+/) ? int(up) : null, load:length(load) >= 3 && match(join(' ', slice(load, 0, 3)), /^[0-9]{1,4}\.[0-9]{2}( [0-9]{1,4}\.[0-9]{2}){2}$/) ?
-                join(' / ', slice(load, 0, 3)) : null,
-            mem_total_mb:total ? int(int(total[1]) >> 10) : null, mem_free_mb:free ? int(int(free[1]) >> 10) : null,
-            lan:type(lan) == 'string' && match(lan, /^[0-9.]{7,15}$/) ? lan : null, tunnels:slice(sort(tunnels), 0, 8)};
 }
 // an answer reads the engine again if its picture is older than a few seconds: «Обновить» must mean it
 function freshen() {
@@ -388,4 +391,4 @@ function deviceByKey(short) {
     return id ? state.deviceSafe[id] : null;
 }
 
-export { disconnectBus, freshen, idByKey, refreshDevices, refreshEvents, refreshStatus, refreshUplink, routerInfo, view };
+export { disconnectBus, freshen, idByKey, refreshDevices, refreshEvents, refreshStatus, refreshUplink, view };

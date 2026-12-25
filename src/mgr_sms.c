@@ -65,6 +65,7 @@ static struct sms_job {
 	struct ubus_request_data req;
 } sms_jobs[MM_SMS_JOBS];
 static json_object *sms_cache;		/* device_id -> {messages, at, read_ms, error} */
+static json_object *gaps_said;		/* device_id -> the SMS boxes last said missing from the web's list */
 static json_object *sms_rx_seen;	/* "device|index" -> monotonic ms first seen in `receiving` */
 static json_object *ussd_states;	/* device_id -> {state, code, reply, error, session, at} */
 /* r31: USSD goes to the engine's own AT port first (never ModemManager's: engine_at_port gives none it holds), one request
@@ -2794,9 +2795,16 @@ void sms_web_done(const char *id, const char *op, int index, json_object *r, str
 		json_object *gaps = json_object_object_get(r, "boxes_unread");
 
 		/* a box the web did not give (the owner's E3372-325, 2026-12-07): said in the log, never its messages */
-		if (json_object_is_type(gaps, json_type_array) && json_object_array_length(gaps))
+		/* said once while the same boxes stay out (the owner's r61 bench, 2026-12-17: the same line every minute) */
+		const char *gs = json_object_is_type(gaps, json_type_array) && json_object_array_length(gaps) ?
+			json_object_to_json_string_ext(gaps, JSON_C_TO_STRING_PLAIN) : "";
+
+		if (!gaps_said)
+			gaps_said = json_object_new_object();
+		if (*gs && (!jstr(gaps_said, id) || strcmp(jstr(gaps_said, id), gs)))
 			ULOG_WARN("sms %s: the modem's web did not give %s (1 inbox, 2 sent, 5 and 6 the SIM card's): the list is not whole\n",
 				  id, json_object_to_json_string_ext(gaps, JSON_C_TO_STRING_PLAIN));
+		json_object_object_add(gaps_said, id, json_object_new_string(gs));
 		if (json_object_is_type(msgs, json_type_array)) {
 			sms_cache_put(id, json_object_get(msgs), "web", NULL, NULL);
 		} else {
@@ -3307,6 +3315,8 @@ void sms_mgr_stop(void)
 	if (sms_arch_dirty && !sms_arch_save())
 		ULOG_WARN("sms: the router's SMS archive could not reach the flash at the stop (%s)\n", strerror(errno));
 	json_object_put(sms_cache);
+	json_object_put(gaps_said);
+	gaps_said = NULL;
 	json_object_put(sms_rx_seen);
 	json_object_put(ussd_states);
 	json_object_put(sms_sent);

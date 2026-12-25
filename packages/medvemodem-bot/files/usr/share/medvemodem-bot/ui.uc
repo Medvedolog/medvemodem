@@ -6,6 +6,7 @@
 // Russian side by side (lang.uc picks one as a text is made).
 import { cut, label, stateWord, quotaWord, roleWord } from './safe.uc';
 import { T, W } from './lang.uc';
+import { LINKS, REASONS } from './facts.uc';
 
 // the persistent keyboard under the input field: a button sends its own text, which maps to a command. Either
 // language's text is taken: a keyboard drawn before the language changed stays in the chat until it is sent again
@@ -16,7 +17,8 @@ const COMMANDS = [['menu', 'Summary & controls', 'Сводка и кнопки']
                   ['modems', 'Modem list', 'Список модемов'], ['channels', 'Internet uplinks', 'Каналы доступа в интернет'],
                   ['sms', 'Incoming SMS', 'Входящие SMS'], ['send', 'Send an SMS', 'Отправить SMS'], ['ussd', 'A USSD request', 'USSD-запрос'],
                   ['network', 'IPs & diagnostics', 'Адреса и проверки'], ['whitelists', 'Carrier whitelists', 'Белые списки'],
-                  ['quota', 'Data caps', 'Лимиты трафика'], ['events', 'Latest events', 'Последние события'],
+                  ['quota', 'Traffic and data caps', 'Трафик и лимиты'], ['ping', 'Check an address', 'Проверить адрес'],
+                  ['events', 'Latest events', 'Последние события'], ['report', 'Diagnostics report as a file', 'Отчёт диагностики файлом'],
                   ['log', 'Download modem log', 'Скачать журнал модемов'],
                   ['logall', 'Download full router log', 'Скачать полный журнал роутера'], ['settings', 'Notifications and proxies', 'Уведомления и прокси'],
                   ['help', 'Help', 'Справка']];
@@ -48,7 +50,7 @@ function commandList() {
 //   n                       a label button (page counter)
 //   l / l:<page>            the modem list
 //   m:<key>                 a modem's card
-//   v:<m|s|u|q|j|i|l>       menu, status, channels, quotas, journal, incoming SMS, the log as a file
+//   v:<m|s|u|q|h|j|i|l>     menu and status (one page), channels (q: the old traffic page), history, journal, SMS, the log
 //   x:… xt:… xa:… xc        the exclusion menu (links failover never makes main by itself)
 //   a:<op>:<key>:<stamp>    an action (asks first when it disrupts); y:<op>:<key>:<stamp> its confirmation
 //   w / wi / wt / ws:<key|main>  «🌍 Сеть»: the page, the public addresses, the tunnel, the services through a link
@@ -62,7 +64,7 @@ function parseCallback(data) {
     if (m) return {kind:'list', page:int(m[1])};
     m = match(data, /^m:([a-f0-9]{16})$/);
     if (m) return {kind:'modem', key:m[1]};
-    m = match(data, /^v:([msuqjila])$/);
+    m = match(data, /^v:([msuqhjila])$/);
     if (m) return {kind:'view', view:m[1]};
     // the exclusion menu: x:<page> opens, xt:<i>:<page> ticks one in the draft, xa:<stamp> applies, xc drops the draft
     m = match(data, /^x:([0-9]{1,2})$/);
@@ -148,6 +150,12 @@ function shortKey(d) {
     return substr(substr(d?.key || '', 8), 0, 16);
 }
 
+// bytes a second as people say a speed; nothing below 0.1 Mbit/s: a channel's own checks are not traffic
+function rateWords(r) {
+    if (!r) return null;
+    let one = (v) => { let m = v * 8 / 1000000.0; return replace(sprintf(m < 10 ? '%.1f' : '%.0f', m), '.', T('.', ',')); };
+    return r.rx >= 12500 || r.tx >= 12500 ? T('now ', 'сейчас ') + '↓ ' + one(r.rx) + ' · ↑ ' + one(r.tx) + T(' Mbit/s', ' Мбит/с') : null;
+}
 function plural(n, one, few, many) {
     let a = n % 10, b = n % 100;
     return n + ' ' + (a == 1 && b != 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many);
@@ -183,6 +191,15 @@ function joined(parts, sep) {
     let out = [];
     for (let p in parts) if (p != null && p != '') push(out, p);
     return join(sep || ' · ', out);
+}
+
+// a USB device's name: the model the engine knows, the device's own USB string beside its VID:PID
+// (the owner, 2026-12-17: an X55 on 05c6:9025 calls itself «Generic Mobile Broadband Adapter»)
+function usbWhat(n) {
+    let own = n.model && n.product && lc(n.model) != lc(n.product) ? n.product : null;
+    let what = n.model ? esc(n.model) : n.product ? esc(n.product) : n.vidpid ? null : T('unknown device', 'неизвестное устройство');
+    let inb = joined([own ? esc(own) : null, n.vidpid ? esc(n.vidpid) : null], ', ');
+    return joined([what, inb ? '(' + inb + ')' : null], ' ');
 }
 
 // « · MTS RUS · 82%», or nothing when there is nothing after the name
@@ -241,6 +258,15 @@ function channelName(s, p) {
         if (x?.name && p.device && x.session?.device == p.device) return x.name;
     if (p.interface) return p.interface + (p.device ? ' (' + p.device + ')' : '');
     return p.name || p.device;
+}
+
+// a temperature the service reads for its alerts, «🔥» over the threshold (the owner, 2026-12-22)
+function tempWords(t) { return t ? (t.hot ? '🔥 ' : '') + t.c + ' °C' : null; }
+// the modem of a channel: by its id, else by the network device its session runs on
+function pathModem(s, p) {
+    if (p.id && s.devices?.[p.id]) return p.id;
+    for (let id, d in (type(s.devices) == 'object' ? s.devices : {})) if (p.device && d?.session?.device == p.device) return id;
+    return null;
 }
 
 // a modem's state at a glance: frozen, absent, connected, other
@@ -303,20 +329,14 @@ function channelWords(role, reach) {
 
 // the router reaches the internet through another link while some answer only the whitelist (the owner's status,
 // 2026-10-28: «о белых списках не пишет»): which ones, by their interface names
-function limitedLine(u) {
+// shown: the devices whose own line on the same page says it already
+function limitedLine(u, shown) {
     if (u.internet == 'limited') return null;
     let names = [];
-    for (let p in (u.paths || [])) if (p.reach == 'limited' && length(names) < 4) push(names, p.name || p.device);
+    for (let p in (u.paths || [])) if (p.reach == 'limited' && !shown?.[p.device] && length(names) < 4) push(names, p.name || p.device);
     return length(names) ? '🟡 ' + T('Whitelist only: ', 'Только белый список: ') + esc(join(', ', names)) : null;
 }
 
-// ▂▄▆█ from the signal quality: four steps, the empty ones as a low bar
-function bars(q) {
-    if (q == null) return '';
-    let n = q >= 75 ? 4 : q >= 50 ? 3 : q >= 25 ? 2 : q > 0 ? 1 : 0, full = ['▂', '▄', '▆', '█'], out = '';
-    for (let i = 0; i < 4; i++) out += i < n ? full[i] : '▁';
-    return out;
-}
 // the signal in percent as LuCI's basic card says it (common.js signalPct, the owner 2026-11-12: «проценты в боте
 // показываем тоже?»): the meters' fills of RSRP (0.6) and SINR (0.4), kept inside the quarter of the RSRP zone, heavy
 // noise (SINR below 0) in the lowest; ModemManager's own percent only without an RSRP. null when not registered
@@ -365,6 +385,23 @@ function duration(sec) {
     let min = int((sec + 30) / 60);
     if (min < 60) return min + T(' min', ' мин');
     return int(min / 60) + T(' h ', ' ч ') + sprintf('%02d', min % 60) + T(' min', ' мин');
+}
+
+// why the bot started, from its marks in /tmp (the owner, 2026-12-21: «что был именно перезапущен после стольких то часов
+// аптайма … аварийно или апдейт или ручное»): prev the last start's time and version, stopped the init script's stop mark
+function startWhy(prev, was, stopped, now, routerUp, version) {
+    if (!prev) return routerUp < 600 ? {why:'boot', up:routerUp} : {why:'first'};
+    let ran = (stopped >= prev ? stopped : now) - prev;
+    if (version && was && was != version) return {why:'update', from:was, to:version, ran};
+    return {why:stopped >= prev ? 'manual' : 'crash', ran};
+}
+function startText(s) {
+    if (s?.why == 'boot') return '🔄 ' + T('The router started ', 'Роутер загрузился ') + duration(s.up) + T(' ago; the bot is running.', ' назад, бот запущен.');
+    if (s?.why == 'update') return '🔄 ' + T('The bot was updated: ', 'Бот обновлён: ') + label(s.from) + ' → ' + label(s.to) + '.';
+    if (s?.why == 'manual') return '🔄 ' + T('The bot was restarted by hand; it had run ', 'Бот перезапущен вручную; до этого работал ') + duration(s.ran) + '.';
+    if (s?.why == 'crash') return '⚠️ ' + T('The bot restarted after a failure: its process ended by itself; it had run ',
+                                           'Бот перезапущен после сбоя: его процесс завершился сам; до этого работал ') + duration(s.ran) + '.';
+    return null;
 }
 
 // «📅 За сутки: интернет пропадал 2 раза (14 мин) · белые списки 5 ч 10 мин · перезапуск MedveModem 1 · ModemManager
@@ -447,10 +484,31 @@ function proxyNote(s) {
         let e = s.routeErrors?.[n];
         if (type(e?.at) == 'int') push(failed, '«' + esc(s.proxyTitles?.[n] || n) + '» ' + C(hhmm(e.at)));
     }
-    return '   ' + (length(failed) ? T('a backup path: proxies did not answer: ', 'резервный маршрут: прокси не ответили: ') + join(', ', failed) :
+    return '└ ' + (length(failed) ? T('a backup path: proxies did not answer: ', 'резервный маршрут: прокси не ответили: ') + join(', ', failed) :
                                      T('fallback route (proxies inactive)', 'резервный маршрут: прокси не используются'));
 }
 
+// what needs attention, in the menu and on the status page
+function warnings(s, shown) {
+    let warn = [];
+    // channel switching off while a backup could carry the traffic (2026-11-03) and the whitelist
+    if (s.uplinks.switch_off && s.uplinks.internet == 'unavailable')
+        push(warn, '⚠️ ' + T('Failover disabled: traffic remains on the failed uplink',
+                              'Переключение каналов выключено: трафик остаётся на неработающем канале'));
+    push(warn, limitedLine(s.uplinks, shown));
+    let h = s.health;
+    if (h?.router_hot) push(warn, '🔥 ' + T('The router is overheating', 'Роутер перегрелся'));
+    if (h?.mem_low) push(warn, '⚠️ ' + T('The router is running out of memory', 'На роутере заканчивается память') + (h.mem_mb != null ? T(': free ', ': свободно ') + h.mem_mb + T(' MB', ' МБ') : ''));
+    if (h?.cpu_busy) push(warn, '⚠️ ' + T('The router\'s processor has been busy for long', 'Процессор роутера долго загружен') + (h.cpu != null ? ': ' + h.cpu + ' %' : ''));
+    if (s.engine != 'ok') push(warn, T('⚠️ MedveModem service: ', '⚠️ Служба MedveModem: ') + stateWord(s.engine));
+    return warn;
+}
+// the proxies come first: off them only after they failed, back after two good probes. What is said is what was
+// seen (audit R06): the proxy whose request failed and when
+function telegramLines(s) {
+    return joined(['💬 Telegram: ' + esc(routeWords(s.route, s.tunnel)),
+                   s.proxies && s.route && !s.route.proxy ? proxyNote(s) : null], '\n');
+}
 // s: {host, ids, devices, uplinks, route, engine, version}
 // in blocks with a blank line between (the owner, 2026-11-05): who and when; the internet, the main channel and the
 // backups; what needs attention; how Telegram is reached
@@ -468,13 +526,6 @@ function header(s) {
     let mainText = main ? B(main.name) + (main.operator ? ' (' + esc(main.operator) + ')' : '') +
                           (type(ms) == 'int' ? ' · ' + ms + T(' ms', ' мс') : '') :
                    carrier ? B(carrier.name || carrier.device) : null;
-    let warn = [];
-    // channel switching off while a backup could carry the traffic (2026-11-03) and the whitelist
-    if (s.uplinks.switch_off && s.uplinks.internet == 'unavailable')
-        push(warn, '⚠️ ' + T('Failover disabled: traffic remains on the failed uplink',
-                              'Переключение каналов выключено: трафик остаётся на неработающем канале'));
-    push(warn, limitedLine(s.uplinks));
-    if (s.engine != 'ok') push(warn, T('⚠️ MedveModem service: ', '⚠️ Служба MedveModem: ') + stateWord(s.engine));
     let blocks = [
         joined(['📡 ' + B('MedveModem') + T(' · router “', ' · роутер «') + esc(label(s.host) || 'OpenWrt') + T('”', '»'), freshWords()], '\n'),
         joined([internetLine(s.uplinks),
@@ -484,11 +535,8 @@ function header(s) {
                 // отключённые показывать»)
                 T('📶 Modems: ', '📶 Модемы: ') + B(here) + (here ? T(', connected ', ', подключено ') + B(connected) : '') +
                     (fell ? T(', recently unplugged from USB: ', ', недавно отключилось от USB: ') + B(fell) : '')], '\n'),
-        joined(warn, '\n'),
-        // the proxies come first: off them only after they failed, back after two good probes. What is said is what was
-        // seen (audit R06): the proxy whose request failed and when
-        joined(['💬 Telegram: ' + esc(routeWords(s.route, s.tunnel)),
-                s.proxies && s.route && !s.route.proxy ? proxyNote(s) : null], '\n')];
+        joined(warnings(s), '\n'),
+        telegramLines(s)];
     return joined(blocks, '\n\n');
 }
 
@@ -520,6 +568,28 @@ const KERNEL_WORDS = {
     overheat:['critical temperature (%s)', 'критическая температура (%s)'], 'hung-task':['a task hung for minutes (%s)', 'задача зависла на несколько минут (%s)'],
     oom:['out of memory: the kernel stopped %s', 'не хватило памяти: ядро остановило %s'], 'fs-error':['storage errors (%s)', 'ошибки накопителя (%s)']
 };
+// mgr_health.c's levels (the owner, 2026-12-21)
+function healthNotice(e) {
+    let who = e.who ? '«' + esc(e.who) + '»' : 'USB', top = length(e.top) ? ': ' + esc(join(', ', e.top)) : '';
+    let lim = e.limit != null ? T(' (threshold ', ' (порог ') + e.limit + (e.kind == 'cpu' || e.kind == 'memory' ? ' %)' : ' °C)') : '';
+    if (e.kind == 'router-heat')
+        return e.level == 'ok' ? '🌡 ' + T('The router cooled down: ', 'Роутер остыл: ') + e.value + ' °C' :
+               (e.level == 'hot' ? '🔥 ' : '🌡 ') + T('The router is at ', 'Роутер нагрелся до ') + e.value + ' °C' + lim;
+    if (e.kind == 'modem-heat')
+        return e.level == 'ok' ? '🌡 ' + T('The modem ', 'Модем ') + who + T(' cooled down: ', ' остыл: ') + e.value + ' °C' :
+               (e.level == 'hot' ? '🔥 ' : '🌡 ') + T('The modem ', 'Модем ') + who + T(' is at ', ' нагрелся до ') + e.value + ' °C' + lim;
+    // the memory: the megabytes and the share, both (r68 audit: a share far above its threshold said under the MB one)
+    let free = e.mb != null ? e.mb + T(' MB (', ' МБ (') + e.value + ' %)' : e.value + ' %';
+    if (e.kind == 'memory')
+        return e.level == 'ok' ? '🧠 ' + T('The router\'s memory is fine again: free ', 'Память роутера снова в норме: свободно ') + free :
+               '⚠️ ' + T('The router is running out of memory: free ', 'На роутере высокое использование оперативной памяти: свободно ') + free;
+    // the processor: the load average too, a long run queue rings with a low share (r68 audit)
+    let la = e.load1 != null ? sprintf('%.1f', e.load1) : null;
+    if (la != null) la = T(la, replace(la, '.', ','));
+    return e.level == 'ok' ? '🖥 ' + T('The router\'s processor is no longer busy: ', 'Нагрузка на процессор роутера спала: ') + e.value + ' %' :
+           '⚠️ ' + T('The router\'s processor has been busy for long (', 'Зафиксирована длительная нагрузка на процессор (') + e.value + ' %' +
+           (la != null ? T(', load average ', ', средняя нагрузка ') + la : '') + ')' + top;
+}
 function kernelNotice(e) {
     let w = KERNEL_WORDS[e.kind] || [e.kind, e.kind];
     let s = replace(replace(replace(T(w[0], w[1]), '%s', e.who || ''), ' ()', ''), /  +/g, ' ');
@@ -542,51 +612,121 @@ function serviceNotice(e) {
            (e.restarts_24h > 1 ? ' · ' + T('in 24 h: ', 'за сутки: ') + e.restarts_24h : '');
 }
 
-function status(s, r) {
+// why the service last started, one line (the owner, 2026-12-21)
+function startLine(st) {
+    if (!st) return null;
+    let w = {boot:T('with the router', 'при загрузке роутера'),
+             update:T('after an update', 'после обновления') + (st.from ? T(' from ', ' с версии ') + C(st.from) : ''),
+             restart:T('a restart', 'перезапуск'),
+             crash:T('after a crash', 'после сбоя')}[st.why];
+    if (!w) return null;
+    return T('Last start: ', 'Последний запуск: ') + w +
+           (st.ran_s != null ? T(', the service ran before for ', ', до этого служба работала ') + duration(st.ran_s) : '');
+}
+// the channels of the status page, a block each: who carries the traffic first, the backups in their order, then the modems
+// without a session; under the name what the service has read anyway, nothing asked for it (the owner, 2026-12-22)
+function channelBlocks(s, temps) {
+    let used = {}, shown = {}, main = s.uplinks?.carrier, list = [], blocks = [], n = 0, sum = 0;
+    for (let p in (type(s.uplinks?.paths) == 'array' ? s.uplinks.paths : [])) {
+        if (p.today) sum += p.today;
+        if (p.role == 'carrying' || p.role == 'limited' || p.role == 'no_internet' || p.role == 'checking' || BACKUP_WORD[p.role] ||
+            main?.device && p.device == main.device) push(list, {...p, main:!!main?.device && p.device == main.device});
+    }
+    list = sort(list, (a, b) => a.main != b.main ? (a.main ? -1 : 1) : (a.metric ?? 1000000) - (b.metric ?? 1000000));
+    let facts = (d, id, p) => {
+        let q = d && d.present ? sigPct(d) : null, t = id ? temps?.[id] : null;
+        return joined([q != null ? '📶 ' + q + ' %' : null, p?.ms != null ? int(p.ms) + T(' ms', ' мс') : null,
+                       tempWords(t), p?.today ? '↕ ' + bytes(p.today) : null, p ? rateWords(s.rates?.[p.device]) : null,
+                       d?.quota?.limit_bytes && d.quota.percent != null ? T('limit ', 'лимит ') + int(d.quota.percent) + ' %' : null]);
+    };
+    for (let p in list) {
+        let id = pathModem(s, p), d = id ? s.devices[id] : null;
+        if (id) used[id] = true;
+        if (length(blocks) >= 8) continue;
+        if (p.device) shown[p.device] = true;
+        let bad = p.reach == 'unavailable' || p.role == 'backup_not_ready' || p.role == 'no_internet';
+        let lim = p.reach == 'limited' || p.role == 'backup_limited';
+        let why = bad || p.why == 'restricted' ? (WHY_WORD[p.why] ? W(WHY_WORD[p.why]) : W(REACH.unavailable)) : lim ? W(REACH.limited) : null, wait = !why && p.role == 'checking';
+        if (wait) why = W(PLACE.checking);
+        push(blocks, joined([(p.main ? '➡️ ' : ++n + '. ') + (bad ? '🔴 ' : wait ? '⏳ ' : why ? '🟡 ' : '🟢 ') + B(channelName(s, p)) + (d && opName(d) ? ' · ' + opName(d) : '') +
+                                 (why ? ' — ' + why : ''),
+                             facts(d, id, p) ? '└ ' + facts(d, id, p) : null], '\n'));
+    }
+    for (let id in (s.ids || [])) {
+        let d = s.devices[id];
+        if (used[id] || !(d.present || recentlyGone(d)) || length(blocks) >= 8) continue;
+        let on = d.present && d.session.state == 'connected';
+        push(blocks, joined([(on ? '🟢 ' : '⚪ ') + B(d.name) + (opName(d) ? ' · ' + opName(d) : '') +
+                                 (on ? '' : ' — ' + (d.present ? T('not connected', 'не подключён') : T('unplugged from USB', 'отключён от USB'))),
+                             facts(d, id, null) ? '└ ' + facts(d, id, null) : null], '\n'));
+    }
+    return {text:join('\n', blocks), today:sum, shown};
+}
+function serviceLines(s, short) {
     // the bot apart from the service only when they differ: one build is installed as a whole (the owner's r153 engine
     // beside an r146 bot, 2026-11-05)
     let other = s.bot_version && s.version && s.bot_version != s.version;
-    let svc = joined(['⚙️ ' + T('MedveModem service: ', 'Служба MedveModem: ') + stateWord(s.engine) +
-                      (s.version ? T(' · version ', ' · версия ') + C(s.version) : ''),
-                      s.bot_version ? T('Bot: version ', 'Бот: версия ') + C(s.bot_version) +
-                          (other ? ' ⚠️ ' + T('version mismatch with service — update both packages', 'версия не совпадает со службой: обновите оба пакета') : '') : null,
-                      memLine(s.mem, !!s.day)], '\n');
-    let text = joined([header(s), s.day ? esc(dayLine(s.day)) : null, svc], '\n\n');
-    if (!r) return text;
+    let one = short && s.engine == 'ok' && s.version && s.bot_version == s.version;
+    return joined([one ? '⚙️ ' + T('MedveModem and the bot: ', 'MedveModem и бот: ') + C(s.version) :
+                       '⚙️ ' + T('MedveModem service: ', 'Служба MedveModem: ') + stateWord(s.engine) + (s.version ? T(' · version ', ' · версия ') + C(s.version) : ''),
+                   startLine(s.mem?.engine?.start),
+                   !one && s.bot_version ? T('Bot: version ', 'Бот: версия ') + C(s.bot_version) +
+                       (other ? ' ⚠️ ' + T('version mismatch with service — update both packages', 'версия не совпадает со службой: обновите оба пакета') : '') : null,
+                   memLine(s.mem, !!s.day)], '\n');
+}
+function routerLines(r) {
     // one division a line: the pins' regex check reads «/ … /» on one line as a literal
     let up = r.uptime_s ?? 0, d = int(up / 86400);
     let h = int((up % 86400) / 3600);
     let m = int((up % 3600) / 60);
-    if (r.uptime_s == null) up = null;
-    let lines = ['🖥 ' + B(T('Router', 'Роутер')),
-        joined([r.model ? C(r.model) : null, r.os ? esc(r.os) : null]),
-        joined([up != null ? T('Up ', 'Время работы ') + (d ? d + T(' d ', ' д ') + h + T(' h', ' ч') : h + T(' h ', ' ч ') + m + T(' min', ' мин')) : null,
-                r.load ? T('load ', 'нагрузка ') + C(r.load) : null]),
-        r.mem_free_mb != null ? T('Memory: free ', 'Память: свободно ') + C(r.mem_free_mb + (r.mem_total_mb ? T(' of ', ' из ') + r.mem_total_mb : '') + T(' MB', ' МБ')) : null,
-        joined([r.lan ? 'LAN ' + C(r.lan) : null, length(r.tunnels) ? T('tunnels: ', 'туннели: ') + esc(join(', ', r.tunnels)) : null])];
-    return text + '\n\n' + joined(lines, '\n');
+    let tail = [], rest = [];
+    // Tailscale by its name, with the address the router is reached at (the owner, 2026-12-22)
+    for (let t in (r.tunnels || []))
+        if (index(t.name, 'tailscale') == 0) push(tail, 'Tailscale: ' + (t.ip ? C(t.ip) : T('no address', 'нет адреса')));
+        else push(rest, esc(t.name) + (t.ip ? ' ' + C(t.ip) : ''));
+    return joined(['🖥 ' + B(r.model || T('Router', 'Роутер')) + (r.os ? ' · ' + esc(r.os) : ''),
+        joined([r.temp ? '🌡 ' + (r.temp.hot ? '🔥 ' : '') + C(r.temp.c + ' °C') : null, r.cpu != null ? T('processor ', 'процессор ') + C(r.cpu + ' %') : null, r.load ? T('load ', 'нагрузка ') + C(r.load) : null]),
+        joined([r.mem_free_mb != null ? T('Free: memory ', 'Свободно: память ') + C(r.mem_free_mb + (r.mem_total_mb ? T(' of ', ' из ') + r.mem_total_mb : '') + T(' MB', ' МБ')) : null,
+                r.flash_free_mb != null ? T('storage ', 'накопитель ') + C(r.flash_free_mb + T(' MB', ' МБ')) : null]),
+        r.uptime_s != null ? T('Up ', 'Время работы ') + (d ? d + T(' d ', ' д ') + h + T(' h', ' ч') : h + T(' h ', ' ч ') + m + T(' min', ' мин')) : null,
+        joined([r.lan ? 'LAN: ' + C(r.lan) : null, ...tail]),
+        length(rest) ? T('Tunnels: ', 'Туннели: ') + join(', ', rest) : null], '\n');
+}
+// the whole picture, in blocks: the internet and its channels, the day, the router, the service, Telegram's way
+function status(s, r) {
+    let day = s.day ? esc(dayLine(s.day)) : null;
+    if (!r) return joined([header(s), day, serviceLines(s)], '\n\n');
+    let ch = channelBlocks(s, r.temps);
+    return joined([
+        joined(['📡 ' + B('MedveModem') + T(' · router “', ' · роутер «') + esc(label(s.host) || 'OpenWrt') + T('”', '»'), freshWords()], '\n'),
+        joined([internetLine(s.uplinks), ch.text], '\n'),
+        joined(warnings(s, ch.shown), '\n'),
+        joined([ch.today ? T('📊 Traffic today: ', '📊 Трафик за сегодня: ') + B(bytes(ch.today)) : null, day], '\n'),
+        routerLines(r), serviceLines(s, true), telegramLines(s)], '\n\n');
 }
 
-// the main menu under the summary: every page is a button, a press edits this very message
-function menu() {
+// the main menu under the status: seven buttons, a press edits this very message (the owner, 2026-12-22: ten were too many;
+// the traffic is in the channels, the log files in the journal, the maintenance in the settings)
+function menu(s) {
+    let n = 0;
+    for (let id in (s?.ids || [])) n += s.devices[id]?.facts?.unread || 0;
     return {inline_keyboard:[[{text:T('📶 Modems', '📶 Модемы'), callback_data:'l'}, {text:T('🌐 Channels', '🌐 Каналы'), callback_data:'v:u'}],
-                             [{text:T('📊 Data caps', '📊 Лимиты трафика'), callback_data:'v:q'}, {text:T('🧾 Journal', '🧾 Журнал'), callback_data:'v:j'}],
-                             [{text:T('✉️ Incoming SMS', '✉️ Входящие SMS'), callback_data:'v:i'}, {text:T('📜 Download log', '📜 Скачать журнал'), callback_data:'v:l'}],
-                             [{text:T('🌍 Network', '🌍 Сеть'), callback_data:'w'}, {text:T('🚧 Whitelists', '🚧 Белые списки'), callback_data:'bl'}],
-                             [{text:T('⚙️ Settings', '⚙️ Настройки'), callback_data:'g'}],
-                             [{text:T('🔄 Refresh', '🔄 Обновить'), callback_data:'v:m'}]]};
+                             [{text:T('✉️ SMS and USSD', '✉️ SMS и USSD') + (n ? ' (' + n + ')' : ''), callback_data:'v:i'}, {text:T('🌍 Network and whitelists', '🌍 Сеть и БС'), callback_data:'w'}],
+                             [{text:T('📜 History and journal', '📜 История и журнал'), callback_data:'v:h'}, {text:T('⚙️ Settings', '⚙️ Настройки'), callback_data:'g'}],
+                             [{text:T('🔄 Refresh', '🔄 Обновить'), callback_data:'v:s'}]]};
 }
 // a page reached from the menu: back to it, or refresh this one
 function back(self) {
     return {inline_keyboard:[[{text:T('🔄 Refresh', '🔄 Обновить'), callback_data:self}, {text:T('🏠 Menu', '🏠 Меню'), callback_data:'v:m'}]]};
 }
-// the journal page: the system log as a file beside it (the owner 2026-10-28: «где получить лог по модемам»)
-function journalKeys() {
-    let k = back('v:j');
-    push(k.inline_keyboard, [{text:T('📜 Modem log file', '📜 Скачать журнал модемов'), callback_data:'v:l'}]);
-    push(k.inline_keyboard, [{text:T('📜 Full router log', '📜 Весь журнал роутера'), callback_data:'v:a'}]);
-    return k;
+// «История и журнал», one section of two pages (the owner, 2026-12-22): the switch, then the logs as files
+function historyKeys(self) {
+    return [[{text:(self == 'h' ? '• ' : '') + T('Connection history', 'История связи'), callback_data:'v:h'}, {text:(self == 'j' ? '• ' : '') + T('Events', 'События'), callback_data:'v:j'}],
+            [{text:T('📜 Modem log file', '📜 Скачать журнал модемов'), callback_data:'v:l'}],
+            [{text:T('📜 Full router log', '📜 Весь журнал роутера'), callback_data:'v:a'}],
+            [{text:T('🔄 Refresh', '🔄 Обновить'), callback_data:'v:' + self}, {text:T('🏠 Menu', '🏠 Меню'), callback_data:'v:m'}]];
 }
+function journalKeys() { return {inline_keyboard:historyKeys('j')}; }
 // the channels page: the failover exclusions live here, not on the top menu (the audit: they need the routing policy)
 // (2026-12-08: the exclusion is a switch on each channel's screen now; the old screen still answers its buttons)
 function uplinkKeys() {
@@ -621,9 +761,9 @@ function modemList(s, page) {
     for (let i = page * PER_PAGE; i < n && i < (page + 1) * PER_PAGE; i++) {
         let id = s.ids[i], d = s.devices[id];
         push(lines, (i + 1) + '. ' + dot(d) + ' ' + B(d.name) + (id == mid ? ' ➡️' : '') +
-             (d.present ? sep(joined([opName(d), sigPct(d) != null ? sigPct(d) + '%' : null, usbWords(d)])) :
+             (d.present ? sep(joined([opName(d), sigPct(d) != null ? sigPct(d) + ' %' : null, tempWords(s.temps?.[id]), usbWords(d)])) :
                           T(' · unplugged from USB ', ' · отключён от USB ') + duration(time() - d.gone_at) + T(' ago', ' назад')));
-        if (simWords(d)) push(lines, '    SIM ' + simWords(d));
+        if (simWords(d)) push(lines, '└ SIM ' + simWords(d));
         // 64 bytes, not 40: about 30 Cyrillic letters before the cut (audit r29dev BOT-09)
         push(rows, [{text:cut((i + 1) + '. ' + dot(d) + ' ' + d.name + (id == mid ? ' ➡️' : ''), 64), callback_data:'m:' + shortKey(d)}]);
     }
@@ -649,7 +789,7 @@ function quotaWords(q) {
 }
 
 function signalWords(sig, pct) {
-    return joined([pct != null ? bars(pct) + ' ' + pct + '%' : null,
+    return joined([pct != null ? pct + ' %' : null,
                    sig.lte_rsrp_dbm != null ? 'LTE RSRP ' + sig.lte_rsrp_dbm + T(' dBm', ' дБм') : null,
                    sig?.lte_sinr_db != null ? 'SINR ' + sig.lte_sinr_db + T(' dB', ' дБ') : null,
                    sig.nr_rsrp_dbm != null ? 'NR RSRP ' + sig.nr_rsrp_dbm + T(' dBm', ' дБм') : null,
@@ -685,6 +825,8 @@ function downtimeWords(t) {
 }
 
 // a card: ctx {n, total, prev, next (keys), main (bool), control (bool), now}; the arrows go round the modems
+// a blank line between the card's blocks, never two (the owner, 2026-12-22: twelve lines stood as a wall)
+function gap(lines) { if (length(lines) && lines[-1] != '') push(lines, ''); }
 function card(d, ctx) {
     ctx = ctx || {};
     let key = shortKey(d), st = stamp(ctx.now), rows = [];
@@ -695,16 +837,22 @@ function card(d, ctx) {
         push(lines, B(T('Connection:', 'Подключение:')) + ' ' + (ctx.stale ? '⚪' : dot(d)) + ' ' + joined([stateWord(d.session.state), esc(d.session.interface)]) +
              (ctx.stale ? T(' (last known)', ' (последнее известное)') : ''));
         if (d.uplink.role) push(lines, B(T('Channel:', 'Канал:')) + ' ' + (ctx.main ? '➡️ ' : '') + channelWords(d.uplink.role, d.uplink.reach));
-        if (simWords(d)) push(lines, B('SIM:') + ' ' + simWords(d));
+        let slot = d.facts?.slots?.active ? sprintf(T('slot %d', 'слот %d'), d.facts.slots.active) : null;
+        if (simWords(d) || slot) push(lines, B('SIM:') + ' ' + joined([simWords(d), slot]));
         let net = joined([opName(d), techWords(d.access_tech), W(REGISTRATION[d.registration])]);
         // an MVNO's SIM on another network (the owner, 2026-11-05: Yota's SIM, the network MegaFon): the SIM's operator too
         if (d.sim_operator_code && d.sim_operator_code != d.operator_code)
             net = joined([net, T('SIM: ', 'SIM: ') + (SIM_OPS[d.sim_operator_code] ? W(SIM_OPS[d.sim_operator_code]) : d.sim_operator_code)]);
         if (net) push(lines, B(T('Network:', 'Сеть:')) + ' ' + net);
+        if (d.nr_offered) push(lines, T('└ The cell supports 5G, but it is not in use now', '└ Сота поддерживает 5G, но сейчас он не используется'));
         // the bands carried together (the owner, 2026-12-03), bands only
         if (d.ca) push(lines, B(T('Carrier aggregation:', 'Агрегация:')) + ' ' + esc(d.ca));
         let sig = signalWords(d.signal, sigPct(d));
         if (sig) push(lines, B(T('Signal:', 'Сигнал:')) + ' ' + joined([sig, noiseWords(d.signal)]));
+        gap(lines);
+        // why there is no internet, the broken link by its name (LuCI's words)
+        let f = d.facts, dg = f?.why;
+        if (dg && !d.frozen) push(lines, B(T('Reason:', 'Причина:')) + ' ' + (LINKS[dg.link] ? W(LINKS[dg.link]) + ' · ' : '') + W(REASONS[dg.reason]));
         // the internet check of this modem: its delay, or that it does not answer (audit 9.3)
         if (d.uplink?.reach == 'available' && d.uplink?.latency_ms != null)
             push(lines, B(T('Internet:', 'Интернет:')) + ' ' + d.uplink.latency_ms + T(' ms', ' мс'));
@@ -715,17 +863,25 @@ function card(d, ctx) {
         else if (d.uplink?.reach == 'unavailable' && d.session?.state == 'connected')
             push(lines, B(T('Internet:', 'Интернет:')) + ' ' + T('not responding', 'не отвечает'));
         if (d.up_s != null && d.session?.state == 'connected') push(lines, B(T('Connected:', 'Подключён:')) + ' ' + duration(d.up_s));
+        if (ctx.temp && !ctx.stale) push(lines, B(T('Temperature:', 'Температура:')) + ' ' + tempWords(ctx.temp));
         let dt = downtimeWords(d.downtime);
         if (dt) push(lines, B(T('Today:', 'Сегодня:')) + ' ' + dt);
+        if (ctx.today || rateWords(ctx.rate)) push(lines, B(T('Traffic:', 'Трафик:')) + ' ' + joined([ctx.today ? T('today ', 'сегодня ') + bytes(ctx.today) : null, rateWords(ctx.rate)]));
         if (d.quota.state && d.quota.state != 'none') push(lines, B(T('Traffic limit:', 'Лимит трафика:')) + ' ' + quotaWords(d.quota));
+        let net2 = joined([f?.apn ? 'APN ' + C(f.apn) : null, f?.ttl ? 'TTL ' + f.ttl : null]);
+        if (net2) push(lines, net2);
+        if (f?.ttl_low) push(lines, '⚠️ ' + T('The operator limits sharing (TTL 1): the devices may have no internet', 'Оператор ограничивает раздачу (TTL 1): у устройств может не быть интернета'));
+        if (f?.unread) push(lines, '✉️ ' + T('Unread SMS: ', 'Непрочитанных SMS: ') + B(f.unread));
         let health = joined([W(STABILITY[d.health.state]), RECOVERY[d.recovery] ? T('recovery: ', 'восстановление: ') + W(RECOVERY[d.recovery]) : null]);
+        gap(lines);
         if (health) push(lines, B(T('Stability:', 'Стабильность:')) + ' ' + health);
     }
     if (d.frozen) push(lines, '🧊 ' + I(T('Management paused: services will not touch this modem', 'Управление приостановлено: службы не обращаются к модему')));
     // what only a person can fix, first thing to read (audit 10)
     if (type(d.action_needed) == 'array' && length(d.action_needed)) push(lines, '🛠 ' + B(T('Action required:', 'Требуется действие:')) + ' ' + join('; ', map(d.action_needed, (a) => W(ACTION_WORDS[a]))) +
                                        T(' (on the modem page in LuCI)', ' (на странице модема в LuCI)'));
-    if (ctx.result) push(lines, '', ctx.result);
+    if (ctx.result) { gap(lines); push(lines, ctx.result); }
+    gap(lines);
     push(lines, ctx.stale ? staleWords(ctx.readAt) : freshWords(ctx.now));
     if (ctx.control && d.present && !ctx.stale) {
         let row = [];
@@ -746,6 +902,14 @@ function card(d, ctx) {
         if (!d.frozen) push(row, {text:T('📡 Re-register', '📡 Перерегистрировать'), callback_data:'a:rr:' + key + ':' + st});
         if (length(row)) push(rows, row);
         if (!d.frozen) push(rows, [{text:T('♻️ Restart the modem', '♻️ Перезагрузить модем'), callback_data:'a:rs:' + key + ':' + st}]);
+    }
+    if (ctx.control && d.present && !ctx.stale) {
+        // what else is done with this modem, a press away
+        let tools = [];
+        if (!d.frozen && ctx.dev && match(ctx.dev, /^[A-Za-z0-9_.@-]{1,15}$/)) push(tools, {text:T('⚡ Speed', '⚡ Скорость'), callback_data:'ct:' + ctx.dev + ':' + st});
+        push(tools, {text:T('✏️ Limit', '✏️ Лимит'), callback_data:'qm:' + key});
+        if (!d.frozen && d.facts?.sim_page) push(tools, {text:'💳 SIM', callback_data:'ei:' + key});
+        push(rows, tools);
     }
     if (ctx.total > 1)
         push(rows, [{text:'◀', callback_data:'m:' + ctx.prev}, {text:ctx.n + '/' + ctx.total, callback_data:'n'},
@@ -885,32 +1049,6 @@ function excludePage(cands, draft, page, control, now) {
     return {text:join('\n', lines), markup:{inline_keyboard:rows}};
 }
 
-// «📊 Лимиты трафика»: with management allowed, a ✏️ per present modem (the owner, 2026-11-15)
-function quotaKeys(s, control) {
-    let rows = [], row = [];
-    if (control) for (let id in s.ids) {
-        let d = s.devices[id];
-        if (!d?.present) continue;
-        push(row, {text:'✏️ ' + shortName(d.name), callback_data:'qm:' + shortKey(d)});
-        if (length(row) == 2) { push(rows, row); row = []; }
-    }
-    if (length(row)) push(rows, row);
-    push(rows, ...back('v:q').inline_keyboard);
-    return {inline_keyboard:rows};
-}
-function quotas(s) {
-    let lines = ['📊 ' + B(T('Data caps', 'Лимиты трафика'))], n = 0, any = false;
-    for (let id in s.ids) {
-        let d = s.devices[id];
-        if (!d.quota.state || d.quota.state == 'none') continue;
-        n++;	/* the shown rows only (audit r29dev BOT-09: «3.», «7.») */
-        any = true;
-        push(lines, n + '. ' + B(d.name) + ': ' + quotaWords(d.quota));
-    }
-    return any ? join('\n', lines) : '📊 ' + B(T('Data caps', 'Лимиты трафика')) +
-        T('\nNo traffic limits set. They are set with ✏️ below or in LuCI: “Modem” → “SIM”.', '\nЛимиты трафика не заданы. Их задают кнопкой ✏️ ниже или в LuCI: «Модем» → «Настройки» → «SIM-карта».');
-}
-
 function uplinks(s) {
     let lines = ['🌐 ' + B(T('Channels', 'Каналы')), internetLine(s.uplinks)];
     for (let p in s.uplinks.paths)
@@ -1009,7 +1147,13 @@ function wlmodeText(w) {
                           T('the «direct» section stands below the tunnel\'s one', 'секция «Напрямую» стоит ниже секции туннеля'),
                    leak: w.leak ? T(w.leak + ' went through the tunnel; until the mode turns off, only the section\'s lists go through it',
                                     w.leak + ' пошёл через туннель — до отключения режима через него идут только сайты из списков секции') : null};
-    return '🛡 ' + T('Whitelist mode enabled: server "', 'Режим белых списков включён: сервер «') + label(w.server || '—') + '»' +
+    // the proxy it moved to while on, or the one it turned on with; the manager by its name (the owner, 2026-12-22)
+    let by = w.manager ? ' (' + label(w.manager) + ')' : '', moved = w.was && w.server && w.was != w.server;
+    // on already, its server known now (the owner's words, 2026-12-23)
+    let named = w.named && w.server && !moved;
+    return '🛡 ' + (moved ? T('Whitelist mode: another server' + by + ', "', 'Режим белых списков: сменился сервер' + by + ', «') + label(w.was) + '» → «' + label(w.server) + '»' :
+                    named ? T('The server chosen for the whitelist mode' + by + ': ', 'Выбранный для режима белых списков сервер' + by + ': ') + label(w.server) :
+                            T('Whitelist mode enabled' + by, 'Режим белых списков включён' + by) + (w.server ? T(': server "', ': сервер «') + label(w.server) + '»' : '')) +
            (type(w.delay_ms) == 'int' ? ' (' + w.delay_ms + T(' ms)', ' мс)') : '') +
            (length(what) ? T(', through it: ', ', через него: ') + join(T(' and ', ' и '), what) : '') +
            (w.manual ? T(' · turned on by hand', ' · включён вручную') : '') +
@@ -1064,8 +1208,8 @@ function journal(entries, now) {
 
 function help(control) {
     return '❔ ' + B(T('Help', 'Справка')) + '\n' +
-           T('Tap "Menu" next to the input bar for commands, or send /menu for the dashboard (modems, uplinks, traffic, logs).\n',
-             'Кнопка «Меню» у поля ввода — список команд; /menu — сводка с меню: модемы, каналы, трафик, журнал.\n') +
+           T('Tap "Menu" next to the input bar for commands, or send /menu for the status with the buttons (modems, channels, SMS, network, history).\n',
+             'Кнопка «Меню» у поля ввода открывает список команд. Команда /menu показывает статус с кнопками: модемы, каналы, SMS, сеть, история.\n') +
            T('Tap any modem to open its card; use ◀ ▶ to switch between modems.\n',
              'В списке модемов нажмите на модем — откроется карточка; стрелки ◀ ▶ листают модемы.\n') +
            (control ? T('Card actions: set primary, connect/disconnect, reconnect, pause management. Disruptive actions require confirmation.\n',
@@ -1075,6 +1219,8 @@ function help(control) {
                         'Управление модемами отключено (только просмотр); включается на странице бота в LuCI.\n')) +
            T('Download modem log: /log or the button below Journal.\n',
              'Журнал модемов файлом: /log или кнопка под журналом.\n') +
+           T('No access to the router? /ping 1.1.1.1 checks an address, /report sends the diagnostics as a file.\n',
+             'Нет доступа к роутеру? /ping 1.1.1.1 проверит адрес, /report пришлёт отчёт диагностики файлом.\n') +
            T('Alerts (mode, types, quiet hours) and Telegram proxies: /settings.\n',
              'Уведомления (режим, виды, тихие часы) и прокси для Telegram: /settings.\n') +
            T('Commands: ', 'Команды: ') + join(' ', map(COMMANDS, (c) => '/' + c[0]));
@@ -1126,8 +1272,8 @@ const BLOCK_WORDS = {open:['🟢', 'no blocking', 'блокировки не о�
 function blockLine(name, v) {
     let w = BLOCK_WORDS[v.kind] || BLOCK_WORDS.none;
     return w[0] + ' ' + B(label(name)) + ': ' + (v.kind == 'none' ? v.words : T(w[1], w[2])) +
-           (v.open != null ? T(' · open services ', ' · общедоступные сервисы ') + v.open + '%' : '') +
-           (v.list != null ? T(' · whitelisted ', ' · из белых списков ') + v.list + '%' : '');
+           (v.open != null ? T(' · open services ', ' · общедоступные сервисы ') + v.open + ' %' : '') +
+           (v.list != null ? T(' · whitelisted ', ' · из белых списков ') + v.list + ' %' : '');
 }
 function blocksConfirm(count, from) {
     return {text:'🧪 ' + B(T('All channels', 'Все каналы')) + '\n\n' +
@@ -1135,7 +1281,7 @@ function blocksConfirm(count, from) {
                   'Проверка сервисов напрямую через каждый канал (%d) по очереди. Маршруты и основной канал не меняются (около 10 с и менее 1 МБ на канал).'), count) +
         '\n' + I(T('Shows for each channel whether a whitelist is in force, by the weights of the services that answered (no list of sites).',
                     'Для каждого канала показано, действует ли белый список (по весам ответивших сервисов, без перечня сайтов).')),
-        markup:{inline_keyboard:[[{text:T('▶️ Run', '▶️ Запустить'), callback_data:'wby'}], [{text:T('◀️ Back', '◀️ Назад'), callback_data:from == 'wl' ? 'wpb' : 'wp'}]]}};
+        markup:{inline_keyboard:[[{text:T('▶️ Run', '▶️ Запустить'), callback_data:'wby'}], [{text:T('← Back', '← Назад'), callback_data:from == 'wl' ? 'wpb' : 'wp'}]]}};
 }
 // the answer of «Все каналы»: a line a channel
 function blocksLines(bl) {
@@ -1153,7 +1299,7 @@ function svcPick(links, from) {
         push(rows, [{text:(l.wired ? '🔌 ' : '🧪 ') + (l.main ? T('Main route', 'Основной маршрут') : shortName(l.name)) + ' (' + l.device + ')', callback_data:'ws:' + l.key}]);
     }
     if (n > 1) unshift(rows, [{text:sprintf(T('🧪 All channels (%d)', '🧪 Все каналы (%d)'), n), callback_data:'wb'}]);
-    push(rows, [{text:T('◀️ Back', '◀️ Назад'), callback_data:from == 'wl' ? 'bl' : 'w'}]);
+    push(rows, [{text:T('← Back', '← Назад'), callback_data:from == 'wl' ? 'bl' : 'w'}]);
     return {text:'🧪 ' + B(T('Services check', 'Проверка сервисов')) + '\n' +
             T('Through which link? A modem is checked straight, without the router\'s tunnel; the main route as the router\'s own traffic goes.',
               'Через какой канал проверить? Модем проверяется напрямую, без туннеля роутера; основной маршрут — тем же путём, что и трафик роутера.'),
@@ -1183,17 +1329,22 @@ function svcLines(results) {
                   (slow && slow.ms >= 1000 ? sprintf(T(' · the slowest %s (%s s)', ' · медленнее всех %s (%s с)'), slow.name, sprintf('%.1f', slow.ms / 1000.0)) : '')));
     return lines;
 }
+// one section of two pages
+function netSwitch(self) {
+    return [{text:(self == 'w' ? '• ' : '') + T('Network', 'Сеть'), callback_data:'w'}, {text:(self == 'bl' ? '• ' : '') + T('Whitelists', 'Белые списки'), callback_data:'bl'}];
+}
 function netPage(info) {
     let c = info.cache || {}, pub = c.ip?.public || {};
     let lines = ['🌍 ' + B(T('Network', 'Сеть'))];
     if (info.note) push(lines, I(esc(info.note)));
+    if (info.dns) push(lines, '⚠️ DNS: ' + W(REASONS[info.dns.reason]) + (info.dns.device ? ' (' + esc(info.dns.device) + ')' : ''));
     for (let l in info.links) {
         // the main route through a modem is that modem's line («основной»): said once
         if (l.main && l.modem) continue;
         let p = l.main ? pub['-'] : pub[l.device];
         let name = l.main ? T('➡️ Main route', '➡️ Основной маршрут') : (l.wired ? '🔌 ' : '📶 ') + esc(shortName(l.name));
         push(lines, B(name) + (l.main ? '' : linkState(l)));
-        push(lines, '     ' + esc(l.device) + (l.addr ? ' · ' + C(l.addr) : '') +
+        push(lines, '└ ' + esc(l.device) + (l.addr ? ' · ' + C(l.addr) : '') +
              (p ? ' → ' + C(p) : c.ip && p === null ? T(' · public address unknown', ' · внешний адрес не определён') : ''));
     }
     if (!length(info.links)) push(lines, T('No uplinks with an IP address.', 'Нет ни одного канала с адресом.'));
@@ -1248,9 +1399,10 @@ function netPage(info) {
     }
     if (info.busy) push(lines, '', '⏳ ' + T('Testing…', 'Идёт проверка…'));
     push(lines, '', freshWords(info.now));
-    return {text:join('\n', lines), markup:{inline_keyboard:[
+    return {text:join('\n', lines), markup:{inline_keyboard:[netSwitch('w'),
         [{text:T('🔍 Public IP', '🔍 Внешние IP'), callback_data:'wi'}, {text:T('🛡 Tunnel', '🛡 Туннель'), callback_data:'wt'}],
         [{text:T('🧪 Check the services', '🧪 Проверить сервисы'), callback_data:'wp'}],
+        [{text:T('🏓 Ping', '🏓 Пинг'), callback_data:'kp'}, {text:T('👥 Devices', '👥 Устройства'), callback_data:'kc'}],
         [{text:T('🔄 Refresh', '🔄 Обновить'), callback_data:'w'}, {text:T('🏠 Menu', '🏠 Меню'), callback_data:'v:m'}]]}};
 }
 
@@ -1288,13 +1440,12 @@ function wlPage(info) {
     if (c.blocks) for (let x in blocksLines(c.blocks)) push(lines, x);
     if (info.busy) push(lines, '', '⏳ ' + T('Testing…', 'Идёт проверка…'));
     push(lines, '', freshWords(info.now));
-    return {text:join('\n', lines), markup:{inline_keyboard:[
-        [{text:T('🧪 Check the services', '🧪 Проверить сервисы'), callback_data:'wpb'}], ...(length(wlRow) ? [wlRow] : []), ...(length(wlAuto) ? [wlAuto] : []),
+    return {text:join('\n', lines), markup:{inline_keyboard:[netSwitch('bl'), ...(length(wlRow) ? [wlRow] : []), ...(length(wlAuto) ? [wlAuto] : []),
         [{text:T('🔄 Refresh', '🔄 Обновить'), callback_data:'bl'}, {text:T('🏠 Menu', '🏠 Меню'), callback_data:'v:m'}]]}};
 }
 
 // ucode as pinned by OpenWrt 24.10 and 25.12 does not parse `export function` declarations
-export { opName, channelName, channelWords, internetLine, NET_DOT, sigPct, visibleIds, backupWlText, svcPick, kernelNotice, dayLine, journalKeys, menuKeyboard, buttonCommand, commandList, parseCallback, shortKey, plural, bytes, techWords, stamp, stampFresh,
-         header, status, menu, back, uplinkKeys, modemList, card, confirm, asks, quotas, uplinks, help, duration, incidentText,
+export { startWhy, startText, usbWhat, opName, channelName, channelWords, internetLine, NET_DOT, sigPct, visibleIds, backupWlText, svcPick, kernelNotice, healthNotice, dayLine, journalKeys, historyKeys, rateWords, freshWords, menuKeyboard, buttonCommand, commandList, parseCallback, shortKey, plural, bytes, techWords, stamp, stampFresh,
+         header, status, menu, back, uplinkKeys, modemList, card, confirm, asks, uplinks, help, duration, incidentText,
          failoverText, wlmodeText, journal, mainId, smsPage, smsNew, smsCode, serviceNotice, memLine, excludePage, stampWords, notice, restartText, netPage, wlPage, blocksConfirm, blockVerdict,
-         B, C, I, esc, joined, shortName, quotaWords, quotaKeys };
+         B, C, I, esc, joined, shortName, quotaWords, pathModem };

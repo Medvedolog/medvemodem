@@ -402,33 +402,84 @@ int mm_dial_cgatt(const char *raw)
 	return r;
 }
 
-bool mm_dial_cgcontrdp(const char *raw, char gw[16], json_object *dns)
+static bool is_service_apn(const char *apn)
 {
-	const char *p = raw;
-	json_object *f;
+	static const char *const skip[] = { "ims", "sos", "hos", "xcap", "ut", "cbs", "fota", "mms" };
+	size_t i, n;
 
-	gw[0] = '\0';
-	/* <cid>,<bearer>,<apn>,<local address and mask>,<gateway>,<DNS>,<DNS>,...: one line per address family */
-	while (p && (f = fields_of(p, "+CGCONTRDP:", &p))) {
-		bool any = false;
-
-		if (ipv4_ok(field(f, 4))) {
-			snprintf(gw, 16, "%s", field(f, 4));
-			any = true;
-		}
-		if (ipv4_ok(field(f, 5))) {
-			json_object_array_add(dns, json_object_new_string(field(f, 5)));
-			any = true;
-		}
-		if (ipv4_ok(field(f, 6))) {
-			json_object_array_add(dns, json_object_new_string(field(f, 6)));
-			any = true;
-		}
-		json_object_put(f);
-		if (any)
+	if (!apn || !*apn)
+		return false;
+	for (i = 0; i < sizeof(skip) / sizeof(skip[0]); i++) {
+		n = strlen(skip[i]);
+		if (!strncasecmp(apn, skip[i], n) && (apn[n] == '\0' || apn[n] == '.'))
 			return true;
 	}
 	return false;
+}
+
+static bool apn_matches(const char *ctx_apn, const char *want)
+{
+	size_t n;
+
+	if (!ctx_apn || !*ctx_apn || !want || !*want)
+		return false;
+	n = strlen(want);
+	return !strncasecmp(ctx_apn, want, n) && (ctx_apn[n] == '\0' || ctx_apn[n] == '.');
+}
+
+bool mm_dial_cgcontrdp_for(const char *raw, const char *apn, int *cid_out, char gw[16], json_object *dns)
+{
+	const char *p = raw;
+	json_object *f;
+	int best_score = 0, best_cid = -1;
+	char best_gw[16] = "", best_d1[16] = "", best_d2[16] = "";
+
+	gw[0] = '\0';
+	if (cid_out)
+		*cid_out = -1;
+	/* <cid>,<bearer>,<apn>,<local address and mask>,<gateway>,<DNS>,<DNS>,...: skip IMS/service contexts, prefer matching APN */
+	while (p && (f = fields_of(p, "+CGCONTRDP:", &p))) {
+		const char *ctx_apn = field(f, 2);
+		const char *f_gw = field(f, 4), *f_d1 = field(f, 5), *f_d2 = field(f, 6);
+		bool has_gw = ipv4_ok(f_gw), has_d1 = ipv4_ok(f_d1), has_d2 = ipv4_ok(f_d2);
+
+		if ((has_gw || has_d1 || has_d2) && !is_service_apn(ctx_apn)) {
+			int score = (apn && *apn && apn_matches(ctx_apn, apn)) ? 2 : 1;
+			if (score > best_score) {
+				best_score = score;
+				best_cid = is_num(field(f, 0)) ? atoi(field(f, 0)) : -1;
+				if (has_gw)
+					snprintf(best_gw, sizeof(best_gw), "%s", f_gw);
+				else
+					best_gw[0] = '\0';
+				if (has_d1)
+					snprintf(best_d1, sizeof(best_d1), "%s", f_d1);
+				else
+					best_d1[0] = '\0';
+				if (has_d2)
+					snprintf(best_d2, sizeof(best_d2), "%s", f_d2);
+				else
+					best_d2[0] = '\0';
+			}
+		}
+		json_object_put(f);
+	}
+	if (!best_score)
+		return false;
+	if (best_gw[0])
+		snprintf(gw, 16, "%s", best_gw);
+	if (best_d1[0])
+		json_object_array_add(dns, json_object_new_string(best_d1));
+	if (best_d2[0])
+		json_object_array_add(dns, json_object_new_string(best_d2));
+	if (cid_out)
+		*cid_out = best_cid;
+	return true;
+}
+
+bool mm_dial_cgcontrdp(const char *raw, char gw[16], json_object *dns)
+{
+	return mm_dial_cgcontrdp_for(raw, NULL, NULL, gw, dns);
 }
 
 json_object *mm_dial_job(json_object *recipe, const char *apn, const char *pdp, bool cold, const char *plmn_was,
@@ -476,6 +527,9 @@ json_object *mm_dial_job(json_object *recipe, const char *apn, const char *pdp, 
 	 * command, commands before the activation (AT+XDNS, or +XDNS? stays empty), and commands for the data port once
 	 * an address is there (AT+XDATACHANNEL, AT+CGDATA="M-RAW_IP": without them the address carries nothing).
 	 */
+	/* MediaTek: the attach context (cid 0) gets our APN before the registration (dial_at.c attach_context) */
+	if (get(recipe, "attach_cid") && json_object_is_type(get(recipe, "attach_cid"), json_type_int))
+		json_object_object_add(job, "attach_cid", json_object_new_int(json_object_get_int(get(recipe, "attach_cid"))));
 	if (get(recipe, "login") && !strcmp(json_object_get_string(get(recipe, "login")), "xgauth"))
 		json_object_object_add(job, "login", json_object_new_string("xgauth"));
 	{
