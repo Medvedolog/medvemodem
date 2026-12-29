@@ -64,6 +64,22 @@ const url = 'file://' + file;
     await p.waitForFunction(() => document.querySelectorAll('.mm-chtree-ch').length === 4);
     assert.doesNotMatch(await p.locator('#view').evaluate(n => n.innerText), /[а-яё]/i);
   };
+  // the owner, 2026-12-25: the project and this very release a tap away, on a phone too
+  const links = async () => {
+    for (const [q, w] of [['', 1200], ['', 390], ['?lang=en', 390]]) {
+      const p = await open(q);
+      await p.setViewportSize({ width: w, height: 800 });
+      const a = await p.evaluate(() => ({ version: WORLD.status.version, over: document.documentElement.scrollWidth - innerWidth,
+        links: [...document.querySelectorAll('.fx-bar a, .demo-top a, .fx-links a')].filter(n => n.offsetParent).map(n => [n.textContent, n.href, n.target]) }));
+      const repo = 'https://github.com/Medvedolog/medvemodem', tag = repo + '/releases/tag/v' + a.version;
+      assert.match(a.version, /^\d+\.\d+\.\d+(-alpha\d+)?-r\d+$/);
+      assert.ok(a.links.filter(l => l[1] === tag && l[0].includes(a.version)).length >= 2, JSON.stringify(a.links));
+      assert.ok(a.links.filter(l => l[1] === repo && l[0] === 'GitHub').length >= 2, JSON.stringify(a.links));
+      assert.ok(a.links.every(l => l[2] === '_blank'));
+      assert.ok(a.over <= 0, 'no sideways scroll at ' + w);
+      if (q) assert.ok(a.links.some(l => l[0] === 'Release ' + a.version));
+    }
+  };
   // the file looked at in a messenger or an app, not a browser: no address to write (the owner, 2026-12-24: a modem did not open)
   const viewer = async kind => {
     const p = await b.newPage({ viewport: { width: 390, height: 800 } });
@@ -81,9 +97,9 @@ const url = 'file://' + file;
     await f.locator('[data-p=whitelist]').click();
     await f.locator('#view h2', { hasText: 'Белые списки' }).waitFor();
   };
-  const r = await Promise.allSettled([history(), modem(), settings(), english(), viewer('blob'), viewer('srcdoc')]);
+  const r = await Promise.allSettled([history(), modem(), settings(), english(), links(), viewer('blob'), viewer('srcdoc')]);
   await b.close();
-  r.forEach((x, i) => { if (x.reason) console.log(['history', 'modem', 'settings', 'english', 'blob', 'srcdoc'][i], String(x.reason.message || x.reason).slice(0, 700)); });
+  r.forEach((x, i) => { if (x.reason) console.log(['history', 'modem', 'settings', 'english', 'links', 'blob', 'srcdoc'][i], String(x.reason.message || x.reason).slice(0, 700)); });
   assert.deepEqual(errors, []);
   assert.ok(r.every(x => x.status === 'fulfilled'));
   console.log('PASS: the demo\'s history, eSIM, bands, traffic, alerts; RU and EN');

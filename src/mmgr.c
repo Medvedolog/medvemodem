@@ -627,7 +627,7 @@ static json_object *normalize(json_object *modem)
 }
 
 /* a serving NR cell or a level of the 5G, as the modem reads them */
-static bool nr_seen(json_object *rec)
+bool mm_mmgr_nr_seen(json_object *rec)
 {
 	json_object *a = get(rec, "cells");
 
@@ -645,15 +645,20 @@ static bool nr_seen(json_object *rec)
 /*
  * «lte, 5gnr» of an LTE anchor that only offers 5G (the owner's T99W175 over QMI, 2026-12-23: RAT:LTE, two LTE carriers and no
  * NR one, the card «5G · LTE+NR NSA»; the FM350's +COPS act 13 is the same). Over QMI ModemManager reads LTE's levels and
- * NR's in one answer: LTE's there and NR's not means no NR leg. Another control port, or no levels yet: left as told.
+ * NR's in one answer: LTE's there and NR's not means no NR leg. Over MBIM its levels say nothing of NR (a live 5G came with
+ * none, the bench 2026-10-26), so the modem's own QMI answer inside MBIM decides ("nr_none_at": LTE's levels, no NR's).
+ * Another control port, or nothing read that would tell: left as told.
  */
-static void nr_offered_only(json_object *rec)
+void mm_mmgr_nr_offered(json_object *rec)
 {
 	json_object *at = get(rec, "access_tech"), *kept;
 	const char *prim = str(rec, "primary_port"), *type = prim ? str(get(rec, "port_types"), prim) : NULL;
-	bool lte = false;
+	bool lte = false, told;
 
-	if (!type || strcmp(type, "qmi") || !get(get(rec, "signal"), "lte") || nr_seen(rec) || !json_object_is_type(at, json_type_array))
+	if (!type || mm_mmgr_nr_seen(rec) || !json_object_is_type(at, json_type_array))
+		return;
+	told = !strcmp(type, "qmi") ? get(get(rec, "signal"), "lte") != NULL : !strcmp(type, "mbim") && get(rec, "nr_none_at");
+	if (!told)
 		return;
 	kept = json_object_new_array();
 	for (size_t i = 0; i < json_object_array_length(at); i++) {
@@ -744,6 +749,11 @@ json_object *mm_mmgr_parse(const char *buf, size_t len)
 			json_object_put(o);
 			continue;
 		}
+		if (last && get(o, "qsig-none")) {
+			json_object_object_add(last, "nr_none_at", json_object_new_int64((long long)time(NULL)));
+			json_object_put(o);
+			continue;
+		}
 		if (last && get(o, "qsig")) {
 			/* 5G NR levels from QMI (inside MBIM too): they stand in where ModemManager's read gave none */
 			json_object *sig = get(last, "signal");
@@ -820,7 +830,7 @@ json_object *mm_mmgr_parse(const char *buf, size_t len)
 		json_object_put(o);
 	}
 	for (size_t i = 0; i < json_object_array_length(out); i++)
-		nr_offered_only(json_object_array_get_idx(out, i));
+		mm_mmgr_nr_offered(json_object_array_get_idx(out, i));
 	json_tokener_free(tok);
 	return out;
 }

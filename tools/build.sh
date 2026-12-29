@@ -68,8 +68,16 @@ make defconfig >/dev/null
 failed=""
 for p in medvemodem luci-app-medvemodem medvemodem-bot luci-app-medvemodem-bot medvemodem-lpac; do
 	make -j"$JOBS" "package/$p/compile" V=s && continue
-	echo "=== $p failed; again with one job"
-	make -j1 "package/$p/compile" V=s || failed="$failed $p"
+	# a build machine whose clock steps back (a virtual one corrected by its host) fails meson with "Clock skew detected"
+	# on a file written a moment ago: that reason alone gets more tries, any other failure one
+	for try in 1 2 3 4 5 6; do
+		sleep 3
+		echo "=== $p failed; again with one job ($try)"
+		if make -j1 "package/$p/compile" V=s >/tmp/again.log 2>&1; then cat /tmp/again.log; continue 2; fi
+		cat /tmp/again.log
+		grep -q "Clock skew detected" /tmp/again.log || break
+	done
+	failed="$failed $p"
 done
 find bin \( -name "*medvemodem*.apk" -o -name "*medvemodem*.ipk" \) -exec cp {} /out/ \;
 ls -1 /out

@@ -81,6 +81,22 @@ lpac medvemodem-lpac,medvemodem-lpac-uqmi ours
 bot medvemodem-bot ours
 bot-luci luci-app-medvemodem-bot ours"
 
+# the packages MedveModem cannot do without, and who needs them: the dependencies of our Makefiles, said in the report
+# when a forced installation or a removal left one out. The bot's only where the bot is installed
+NEEDS="medvemodem engine
+luci-app-medvemodem pages
+jsonfilter engine
+curl engine
+ca-bundle engine
+ucode bot
+ucode-mod-ubus bot
+ucode-mod-uloop bot
+ucode-mod-fs bot
+ucode-mod-uci bot
+ucode-mod-log bot
+ucode-mod-digest bot
+jq bot"
+
 # read, never sourced: a value is text, not a command
 osrel() { sed -n "s/^$1=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "$RELEASE_FILE" 2>/dev/null | head -n 1; }
 REL=$(osrel DISTRIB_RELEASE)
@@ -151,6 +167,18 @@ installed_versions() {
 	fi
 }
 
+# "needs" of the status: nothing when the package database could not be read (missing would be a guess)
+needs() {
+	[ -n "$VERSIONS" ] || return 0
+	{ printf '%s\n' "$VERSIONS"; echo =; printf '%s\n' "$NEEDS"; } | awk '
+		$1 == "=" { list = 1; next }
+		!list { v[$1] = $2; next }
+		$2 == "bot" && !("medvemodem-bot" in v) { next }
+		{ has = ($1 in v); ver = has ? v[$1] : ""; gsub(/[^A-Za-z0-9._~+:-]/, "", ver)
+		  printf "%s{\"package\":\"%s\",\"for\":\"%s\",\"state\":\"%s\"%s}", sep, $1, $2, has ? "installed" : "missing",
+			ver != "" ? ",\"version\":\"" ver "\"" : ""; sep = "," }'
+}
+
 # the version of a component's first package (the one that carries it); empty when that package is not installed,
 # e.g. a driver built into the kernel. Only the characters a version has reach the JSON.
 version_of() {
@@ -182,8 +210,8 @@ status() {
 		list="$list}"
 		sep=,
 	done
-	printf '{"ok":true,"pm":"%s","openwrt":"%s","supported":%s,"components":[%s],"state":"%s","result":"%s","target":"%s","log":"%s"}\n' \
-		"$PM" "$REL" "$([ -n "$PM" ] && echo true || echo false)" "$list" "$state" "$result" "$target" "$LOG"
+	printf '{"ok":true,"pm":"%s","openwrt":"%s","supported":%s,"components":[%s],"needs":[%s],"state":"%s","result":"%s","target":"%s","log":"%s"}\n' \
+		"$PM" "$REL" "$([ -n "$PM" ] && echo true || echo false)" "$list" "$(needs)" "$state" "$result" "$target" "$LOG"
 }
 
 check_ids() {

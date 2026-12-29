@@ -482,6 +482,22 @@ bool mm_dial_cgcontrdp(const char *raw, char gw[16], json_object *dns)
 	return mm_dial_cgcontrdp_for(raw, NULL, NULL, gw, dns);
 }
 
+int mm_dial_mtu(const char *raw, int cid)
+{
+	const char *p = raw;
+	json_object *f;
+	int mtu = 0;
+
+	while (!mtu && p && (f = fields_of(p, "+CGCONTRDP:", &p))) {
+		if (json_object_array_length(f) > 11 && is_num(field(f, 0)) && atoi(field(f, 0)) == cid && is_num(field(f, 11)))
+			mtu = atoi(field(f, 11));
+		if (mtu < 1280 || mtu > 1500)
+			mtu = 0;
+		json_object_put(f);
+	}
+	return mtu;
+}
+
 json_object *mm_dial_job(json_object *recipe, const char *apn, const char *pdp, bool cold, const char *plmn_was,
 			 int budget_ms, char *err, size_t err_size)
 {
@@ -638,6 +654,8 @@ json_object *mm_dial_flow_result(json_object *recipe, json_object *run, char *er
 	/* a link that answers no ARP (XMM NCM): the handler turns it off, or the address carries nothing */
 	if ((v = get(addressing, "arp")) && json_object_is_type(v, json_type_boolean) && !json_object_get_boolean(v))
 		json_object_object_add(out, "arp", json_object_new_boolean(false));
+	if (json_object_get_int(get(run, "mtu")) > 0)
+		json_object_object_add(out, "mtu", json_object_get(get(run, "mtu")));
 	json_object_object_add(out, "pdp", json_object_get(get(run, "pdp")));
 	json_object_object_add(out, "reused", json_object_new_boolean(json_object_get_boolean(get(run, "reused"))));
 	if (get(run, "plmn"))

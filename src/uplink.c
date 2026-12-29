@@ -54,9 +54,14 @@ static void best4(const char *text, char *out, size_t size, unsigned long *best,
 	}
 }
 
+/*
+ * A default for one's own prefix only («default from 2001:db8:1::/64», as netifd writes them) carries what has that source
+ * and nothing else: it is the main channel only when no default for every source is there (r4), whatever its metric.
+ */
 static void best6(const char *text, char *out, size_t size, unsigned long *best, bool *found)
 {
 	const char *line = text;
+	bool plain = false;
 
 	while (line && *line) {
 		char dst[40], src[40], hop[40], dev[32];
@@ -66,7 +71,8 @@ static void best6(const char *text, char *out, size_t size, unsigned long *best,
 		if (sscanf(line, "%39s %x %39s %x %39s %lx %lx %lx %lx %31s", dst, &dlen, src, &slen, hop, &metric, &ref, &use,
 			   &flags, dev) == 10 &&
 		    dlen == 0 && strspn(dst, "0") == strlen(dst) && (flags & RTF_UP_) && !(flags & RTF_REJECT_) &&
-		    strcmp(dev, "lo") && (!*found || metric < *best)) {
+		    strcmp(dev, "lo") && (!*found || (slen == 0) > plain || ((slen == 0) == plain && metric < *best))) {
+			plain = slen == 0;
 			snprintf(out, size, "%s", dev);
 			*best = metric;
 			*found = true;

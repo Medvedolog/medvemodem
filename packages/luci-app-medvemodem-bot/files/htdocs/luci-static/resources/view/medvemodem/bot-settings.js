@@ -106,6 +106,7 @@ return view.extend({
 		 ['whitelist', _('Whitelists on backup channels'), _('Alerts when an operator whitelist starts or ends on a backup channel, using the same delay as SMS alerts (MedveModem → Whitelists).')],
 		 ['services', _('ModemManager and QModem restarts'), null],
 		 ['kernel', _('Router hardware faults: USB controller, power, hangs'), null],
+		 ['recovery', _('A modem did not recover by itself'), _('When every automatic step is used up and the modem needs hands, and when it works again. Without internet the message waits up to 3 days for a way out.')],
 		 ['health', _('Heat, memory and processor'), _('The router or a modem too hot, the router’s memory running out, its processor busy for long. Thresholds: MedveModem → Settings → Notifications.')],
 		 ['quota', _('Data caps'), null],
 		 ['restart', _('“MedveModem restarted”'), _('Sends a single silent summary after a service restart or update.')]].forEach(function(t) {

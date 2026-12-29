@@ -80,6 +80,11 @@ int mm_dial_cgauth(const char *raw, int cid, char *user, size_t user_size);
 /* +CGCONTRDP: the first line with IPv4 values: gateway (field 5) and DNS (6, 7); false when none */
 bool mm_dial_cgcontrdp(const char *raw, char gw[16], json_object *dns);
 bool mm_dial_cgcontrdp_for(const char *raw, const char *apn, int *cid_out, char gw[16], json_object *dns);
+/*
+ * The IPv4 MTU the network named for cid: <IPv4_MTU>, the 12th field of its +CGCONTRDP line (3GPP 27.007), read by its
+ * place. 0 when absent, 0 (the network named none) or outside 1280..1500.
+ */
+int mm_dial_mtu(const char *raw, int cid);
 /* the IPv4 addresses on the line starting with prefix, in order, 0.0.0.0 and dotted IPv6 left out; new array */
 json_object *mm_dial_ipv4s(const char *raw, const char *prefix);
 /* the first host of ipv4/plen, or the second when the address is that host */

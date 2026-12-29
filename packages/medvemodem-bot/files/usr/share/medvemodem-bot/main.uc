@@ -181,6 +181,8 @@ state.startedAt = time();
     const D = '/tmp/medvemodem-bot', ran = split(trim(fs.readfile(D + '/ran', 128) || ''), ' ');
     const stopped = int(trim(fs.readfile(D + '/stopped', 32) || '0')) || 0, up = int(split(fs.readfile('/proc/uptime', 64) || '0', ' ')[0]) || 0;
     state.startWhy = ui.startWhy(int(ran[0]) || 0, ran[1] || '', stopped, state.startedAt, up, BOT_VERSION);
+    // since when nobody looked: the stop, or a crash's restart just now; 0 after the router's boot
+    state.awayAt = !ran[0] || !int(ran[0]) ? 0 : stopped >= int(ran[0]) ? stopped : state.startedAt - 60;
     fs.unlink(D + '/stopped');
     fs.writefile(D + '/ran', state.startedAt + ' ' + (BOT_VERSION || ''));
 }

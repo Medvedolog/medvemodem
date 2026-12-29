@@ -105,6 +105,10 @@ msgid "General state"
 msgstr "Общее состояние"
 
 #: at-presets.json
+msgid "HP lt4220 (Foxconn T77W676)"
+msgstr "HP lt4220 (Foxconn T77W676)"
+
+#: at-presets.json
 msgid "Huawei"
 msgstr "Huawei"
 
@@ -625,6 +629,10 @@ msgid "\"Match admin's Telegram language\": follows the admin's Telegram app lan
 msgstr "«Как в Telegram администратора»: язык приложения после первого сообщения или нажатия кнопки; до этого — русский."
 
 #: files/htdocs/luci-static/resources/view/medvemodem/bot-settings.js
+msgid "A modem did not recover by itself"
+msgstr "Модем не восстановился сам"
+
+#: files/htdocs/luci-static/resources/view/medvemodem/bot-settings.js
 msgid "Actions"
 msgstr "Действия"
 
@@ -1059,6 +1067,10 @@ msgstr "Отправителя и текст SMS видит только адм�
 #: files/htdocs/luci-static/resources/view/medvemodem/bot-settings.js
 msgid "When MedveModem \"SMS forwarding\" is enabled for specific modems, the bot forwards from those modems only."
 msgstr "Если «Пересылка SMS» включена и выбраны модемы, бот пересылает SMS только с них."
+
+#: files/htdocs/luci-static/resources/view/medvemodem/bot-settings.js
+msgid "When every automatic step is used up and the modem needs hands, and when it works again. Without internet the message waits up to 3 days for a way out."
+msgstr "Когда автоматика исчерпала все способы и модему нужна помощь, а затем — когда он снова заработал. Если интернета нет, сообщение хранится до 3 суток и уйдёт через любой рабочий канал."
 
 #: files/htdocs/luci-static/resources/view/medvemodem/bot-settings.js
 msgid "When off, backup modem events are suppressed while another uplink provides internet."
@@ -1742,6 +1754,10 @@ msgstr "%s (интерфейс %s)"
 msgid "%s DNS responded in %s ms vs TCP %s ms: possible DNS hijacking, further check needed"
 msgstr "%s отвечает за %s мс (TCP: %s мс): возможен перехват DNS, требуется проверка"
 
+#: htdocs/luci-static/resources/medvemodem/common.js htdocs/luci-static/resources/view/medvemodem/dashboard.js htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "%s dBm"
+msgstr "%s дБм"
+
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "%s of %s GB"
 msgstr "%s из %s ГБ"
@@ -1836,6 +1852,10 @@ msgid "A TTL rule not from MedveModem"
 msgstr "Стороннее правило TTL"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "After “%s”"
+msgstr "После шага «%s»"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "All services are reachable via %s."
 msgstr "Все сервисы доступны через %s."
 
@@ -1910,6 +1930,10 @@ msgstr "Закрыть"
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "Collapse: %s"
 msgstr "Свернуть: %s"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "Compact view"
+msgstr "Компактный вид"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "Connection down"
@@ -2036,6 +2060,10 @@ msgid "Identifiers hidden"
 msgstr "Идентификаторы скрыты"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "In progress"
+msgstr "Идёт проверка"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "Incoming SMS were not stored (CNMI 0,0): fixed"
 msgstr "Входящие SMS не сохранялись (CNMI 0,0): исправлено"
 
@@ -2074,6 +2102,10 @@ msgstr "КБ"
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "Last resort by hand: the USB controller or the power line"
 msgstr "Крайняя мера вручную: USB-контроллер или линия питания"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "Less space between the lines and blocks, less scrolling."
+msgstr "Уменьшает отступы между строками и блоками — меньше прокрутки."
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "Letai"
@@ -2150,6 +2182,10 @@ msgstr "Управление модемом возобновлено"
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "Modem port busy (used by another process)"
 msgstr "Порт модема занят другой программой"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "Modem return check"
+msgstr "Проверка возвращения модема"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "Modem taken over from QModem per user setting"
@@ -2568,6 +2604,10 @@ msgid "SMS sent"
 msgstr "SMS отправлено"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "SMS: sending not confirmed"
+msgstr "SMS: отправка не подтверждена"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "Saved password was rejected by the modem web UI"
 msgstr "Сохранённый пароль не подошёл к веб-интерфейсу модема"
 
@@ -2660,12 +2700,24 @@ msgid "The AT port hung in the system"
 msgstr "AT-порт завис в системе"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "The automatic recovery did not help"
+msgstr "Автоматическое восстановление не помогло"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "The hung AT port re-attached to its driver"
 msgstr "Зависший AT-порт переподключён к драйверу"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "The interface %s is set up for %s, but the modem is in the %s composition: the session does not come up. MedveModem sets the interface up again by itself; if it does not, press “Connect”."
 msgstr "Интерфейс %s настроен под %s, а модем в композиции USB %s: сеанс не поднимается. MedveModem перенастроит интерфейс сам; если этого не произошло, нажмите «Подключить»."
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "The internet is back"
+msgstr "Интернет восстановлен"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "The modem is back, its connection is off"
+msgstr "Модем вернулся, соединение отключено"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "The modem is forgotten: plugged in again, it starts afresh."
@@ -2802,6 +2854,10 @@ msgstr "Лимит трафика исчерпан"
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "Traffic switching"
 msgstr "Переключение трафика"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "USB"
+msgstr "USB"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "USB configuration switched"
@@ -3096,6 +3152,10 @@ msgid "changing the settings is not done for this model yet"
 msgstr "изменение настроек этой модели пока не поддерживается"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "check the balance and the SIM card"
+msgstr "проверьте баланс и SIM-карту"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "code: digits, “*”, “#” and “+”, 2 to 32 characters"
 msgstr "код: цифры, «*», «#» и «+», от 2 до 32 символов"
 
@@ -3146,6 +3206,10 @@ msgstr "команды вызова (ATD) и ввода с приглашени�
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "did not help"
 msgstr "не помогло"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "did not help: %s"
+msgstr "не помогло: %s"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "did not leave it after 3 restarts: check the M.2 slot or adapter and the power"
@@ -3246,6 +3310,10 @@ msgstr "полный доступ в интернет восстановлен"
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "giving up control"
 msgstr "отказ от управления"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "helped"
+msgstr "помогло"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "host unreachable"
@@ -3392,6 +3460,10 @@ msgid "no address"
 msgstr "нет адреса"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "no address from the operator"
+msgstr "оператор не выдал адрес"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "no answer in time"
 msgstr "нет ответа вовремя"
 
@@ -3421,7 +3493,7 @@ msgstr "связи нет 3 мин — выполняется переподкл
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "no connection for 3 min; pull the modem out or unplug the router for 15–20 s"
-msgstr "связи нет 3 минуты — переподключите модем или отключите роутер от розетки на 15–20 секунд"
+msgstr "связи нет 3 минуты — переподключите модем или выключите роутер из розетки на 15–20 секунд"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "no internet, traffic failed over"
@@ -3486,6 +3558,10 @@ msgstr "только одна строка печатных символов"
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "only the operator's whitelist answers"
 msgstr "доступны только сайты из белого списка оператора"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "only the sites of the operator's whitelist answer (%s)"
+msgstr "отвечают только сайты из белого списка оператора (%s)"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "only the sites on the operator's whitelist work"
@@ -3629,6 +3705,26 @@ msgid "spoofed"
 msgstr "подмена"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgctxt "stage"
+msgid "SIM"
+msgstr "SIM"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgctxt "stage"
+msgid "address"
+msgstr "адрес"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgctxt "stage"
+msgid "internet"
+msgstr "интернет"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgctxt "stage"
+msgid "network"
+msgstr "сеть"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "start error (code %s)"
 msgstr "ошибка запуска (код %s)"
 
@@ -3657,6 +3753,10 @@ msgid "the AT port is unavailable:"
 msgstr "AT-порт недоступен:"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the FM350 lost its working ports, probably after a power sag: disconnect it from power and connect it again, then check the power supply or the USB hub"
+msgstr "FM350 остался без рабочих портов, вероятно, после просадки питания: отключите его от питания и подключите снова, затем проверьте блок питания или USB-хаб"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the PIN: 4 to 8 digits"
 msgstr "PIN-код — от 4 до 8 цифр"
 
@@ -3665,12 +3765,20 @@ msgid "the PUK: exactly 8 digits"
 msgstr "PUK-код — ровно 8 цифр"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the SIM card asks for its PIN"
+msgstr "SIM-карта требует PIN-код"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the SIM card asks for its PIN, not its PUK"
 msgstr "SIM-карта требует PIN-код, а не PUK-код"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the SIM card asks for neither the PIN nor the PUK any more"
 msgstr "PIN-код и PUK-код больше не требуются"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the SIM card does not answer"
+msgstr "SIM-карта не отвечает"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the SIM card is locked with a PIN code: enter it on the “Settings” tab"
@@ -3729,6 +3837,10 @@ msgid "the connection is not restored"
 msgstr "соединение не восстановлено"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the connection is off"
+msgstr "соединение отключено"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the connection protocol's package is not installed (resets will not help)"
 msgstr "не установлен пакет протокола подключения; перезапуски не помогут"
 
@@ -3763,6 +3875,10 @@ msgstr "модем не найден службой MedveModem: возможно
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the firewall reloaded: its rules had no device %s"
 msgstr "правила межсетевого экрана перезагружены: в них отсутствовало устройство %s"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the internet is back in %s"
+msgstr "интернет восстановлен через %s"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the internet through the modem did not come back in %s s"
@@ -3825,8 +3941,16 @@ msgid "the modem did not answer within the time given (the port may be the wrong
 msgstr "модем не ответил за отведённое время (возможно, выбран не тот порт: «Настройки» → «AT-порт»)"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the modem did not appear on USB"
+msgstr "модем не появился на USB"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the modem did not come back after a reset"
+msgstr "модем не вернулся после сброса"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem did not come back; pull it out or unplug the router for 15–20 s"
-msgstr "модем не вернулся — переподключите его или отключите роутер от розетки на 15–20 секунд"
+msgstr "модем не вернулся — переподключите его или выключите роутер из розетки на 15–20 секунд"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem did not confirm the new slot"
@@ -3835,6 +3959,10 @@ msgstr "модем не подтвердил смену слота"
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem did not list its messages over AT"
 msgstr "модем не выдал список сообщений по AT"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the modem did not register in the network"
+msgstr "модем не зарегистрировался в сети"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem did not take it"
@@ -3863,6 +3991,10 @@ msgstr "модем не поддерживает такое сочетание �
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem fell back to 2G, no data is possible"
 msgstr "модем переключился на 2G, передача данных недоступна"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the modem gave no clear answer: the USSD request may have been sent"
+msgstr "не удалось разобрать ответ модема — возможно, USSD-запрос уже ушёл"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem has no mobile network: no signal of an operator"
@@ -3933,6 +4065,10 @@ msgid "the modem management is paused: resume it first"
 msgstr "управление модемом приостановлено — сначала возобновите управление"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the modem needs to be replugged"
+msgstr "модем нужно переподключить вручную"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem refused the change, the previous settings are written"
 msgstr "модем отклонил изменение, записаны прежние настройки"
 
@@ -3953,6 +4089,10 @@ msgid "the modem searches for a network"
 msgstr "модем ищет сеть"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the modem sees no SIM card"
+msgstr "модем не видит SIM-карту"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem stayed on the previous slot"
 msgstr "модем остался на прежнем слоте"
 
@@ -3967,6 +4107,17 @@ msgstr "шло восстановление модема"
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem was not fully recognised (no driver or some of its ports)"
 msgstr "модем распознан не полностью: отсутствует драйвер или часть портов"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the modem was reset %d time in 24 h without success, the next attempt is later"
+msgid_plural "the modem was reset %d times in 24 h without success, the next attempt is later"
+msgstr[0] "модем сбрасывали %d раз за сутки — не помогло, следующая попытка позже"
+msgstr[1] "модем сбрасывали %d раза за сутки — не помогло, следующая попытка позже"
+msgstr[2] "модем сбрасывали %d раз за сутки — не помогло, следующая попытка позже"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the modem works again"
+msgstr "модем снова работает"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem's AT port is busy with another SMS/USSD exchange; try again in a few seconds"
@@ -3986,7 +4137,7 @@ msgstr "управляющий канал модема завис"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem's control channel is hung: unplug the modem or switch the router off at the socket for 15–20 s"
-msgstr "управляющий канал модема завис: выньте модем или отключите роутер от розетки на 15–20 с"
+msgstr "управляющий канал модема завис: выньте модем или выключите роутер из розетки на 15–20 с"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem's firmware does not answer USSD"
@@ -4011,6 +4162,10 @@ msgstr "вход в веб-интерфейс модема временно за
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the modem's web page wants its password: set it in «Settings» on this page"
 msgstr "веб-интерфейс модема требует пароль; задайте его в «Настройках» этой страницы"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "the network did not accept the SMS"
+msgstr "сеть не приняла SMS"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "the network did not answer in time"
@@ -4169,6 +4324,10 @@ msgid "the transfer failed"
 msgstr "передача не удалась"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
+msgid "there is an address but no internet"
+msgstr "адрес получен, но интернета нет"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
 msgid "there is no SIM card in the modem"
 msgstr "в модеме нет SIM-карты"
 
@@ -4179,6 +4338,10 @@ msgstr "такой линии питания нет"
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "this modem cannot lock a cell of this kind"
 msgstr "модем не поддерживает привязку к соте этого типа"
+
+#: htdocs/luci-static/resources/medvemodem/common.js
+msgid "this modem cannot send SMS through its web interface"
+msgstr "этот модем не умеет отправлять SMS через свой веб-интерфейс"
 
 #: htdocs/luci-static/resources/medvemodem/common.js
 msgid "this modem is sensitive to AT commands: its signal and settings are read once ModemManager has finished probing it"
@@ -4410,10 +4573,6 @@ msgstr "%s Мбит/с"
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "%s dB"
 msgstr "%s дБ"
-
-#: htdocs/luci-static/resources/view/medvemodem/dashboard.js htdocs/luci-static/resources/view/medvemodem/modem.js
-msgid "%s dBm"
-msgstr "%s дБм"
 
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js
 msgid "%s is back online, kept as lowest priority per settings."
@@ -4744,6 +4903,10 @@ msgstr "Счётчики %s"
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js
 msgid "Cron job accesses modems"
 msgstr "Задание cron обращается к модемам"
+
+#: htdocs/luci-static/resources/view/medvemodem/dashboard.js htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "Data from the app on the phone"
+msgstr "Данные из приложения на телефоне"
 
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js
 msgid "Deactivated by the user"
@@ -5131,6 +5294,10 @@ msgstr "Модемы не обнаружены"
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js
 msgid "No modems found."
 msgstr "Модемы не найдены."
+
+#: htdocs/luci-static/resources/view/medvemodem/dashboard.js
+msgid "No server answers yet: the whole network goes into the tunnel once one does."
+msgstr "Серверы пока не отвечают — вся сеть пойдёт через туннель, как только один из них откликнется."
 
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js
 msgid "Not a modem"
@@ -5600,6 +5767,10 @@ msgstr "Переключение: %s"
 msgid "Table"
 msgstr "Таблица"
 
+#: htdocs/luci-static/resources/view/medvemodem/dashboard.js
+msgid "The FM350 has lost its working ports, probably after a power sag. Disconnect it from power and connect it again, then check the power supply or the USB hub."
+msgstr "FM350 остался без рабочих портов, вероятно, после просадки питания. Отключите его от питания и подключите снова, затем проверьте блок питания или USB-хаб."
+
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The MedveModem service does not answer."
 msgstr "Служба MedveModem не отвечает."
@@ -5671,6 +5842,10 @@ msgstr "Канал оставлен в резерве до начала ново
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js
 msgid "The check through “%s” gave no result within 2 minutes."
 msgstr "Проверка через «%s» не завершилась за 2 минуты."
+
+#: htdocs/luci-static/resources/view/medvemodem/dashboard.js
+msgid "The chosen servers are no longer in the section: choose others in the settings."
+msgstr "Указанных серверов больше нет в секции — выберите другие в настройках."
 
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The code %s is copied."
@@ -5839,6 +6014,10 @@ msgstr "Телефон раздаёт интернет по USB"
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js
 msgid "The phone shares its internet, but the router has no interface for it: “Connect” creates one (the address from the phone, by DHCP)."
 msgstr "Телефон раздаёт интернет, но на роутере нет сетевого интерфейса для него. Нажмите «Подключить»: интерфейс будет создан и получит адрес от телефона по DHCP."
+
+#: htdocs/luci-static/resources/view/medvemodem/dashboard.js
+msgid "The phone's battery and its temperature"
+msgstr "Заряд и температура батареи телефона"
 
 #: htdocs/luci-static/resources/view/medvemodem/dashboard.js
 msgid "The ports are numbered in the order of the router's controllers and may not match the case. A port can be given a name in the «Detailed» level."
@@ -7215,6 +7394,10 @@ msgid "Base station on a map"
 msgstr "Базовая станция на карте"
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "Battery"
+msgstr "Батарея"
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "Billing month"
 msgstr "Расчётный месяц"
 
@@ -7421,6 +7604,10 @@ msgstr "Скопировать журнал"
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "Copy the line"
 msgstr "Скопировать строку"
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "Copy the summary"
+msgstr "Скопировать сводку"
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "Could not verify saved backend; ensure configuration changes are applied."
@@ -7804,6 +7991,10 @@ msgstr "Скрыто: %s"
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "Hour"
 msgstr "Час"
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "How the modem came back"
+msgstr "Как модем вернулся"
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "IP version"
@@ -9449,6 +9640,10 @@ msgid "The book holds up to %d numbers."
 msgstr "В контактах может быть не более %d номеров."
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "The browser did not copy it: select the text by hand."
+msgstr "Браузер не дал скопировать — выделите и скопируйте текст вручную."
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The browser did not let copy: select the journal's lines and copy them by hand."
 msgstr "Браузер запретил копирование. Выделите строки журнала и скопируйте вручную."
 
@@ -9735,6 +9930,10 @@ msgstr "Устройство распознано как USB-накопител�
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The modem did not answer the antenna request."
 msgstr "Модем не ответил на запрос об антеннах."
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "The modem did not confirm the SMS. It may have been sent: check before sending it again."
+msgstr "Модем не подтвердил отправку SMS. Возможно, сообщение уже ушло — проверьте, прежде чем отправлять снова."
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The modem did not take the SMS centre"
@@ -10210,6 +10409,10 @@ msgstr "Шаги выполнятся по порядку, пока не зар�
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The storage is not cleared: %s."
 msgstr "Память не очищена: %s."
+
+#: htdocs/luci-static/resources/view/medvemodem/modem.js
+msgid "The summary is copied."
+msgstr "Сводка скопирована."
 
 #: htdocs/luci-static/resources/view/medvemodem/modem.js
 msgid "The switch is not started: %s."
@@ -11779,6 +11982,10 @@ msgid "A level is said when two readings in a row agree and its end when the val
 msgstr "Оповещение приходит после двух замеров подряд за порогом, а отбой — когда значение вернётся в норму с запасом в 5. Повтор одного и того же — не чаще раза в 30 минут. Telegram-бот сообщает о каждом изменении, а SMS отправляются через блок «SMS-оповещения» выше."
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
+msgid "A modem did not recover by itself and needs hands"
+msgstr "Модем не восстановился сам — нужна помощь"
+
+#: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "A modem locked to one cell or to a few bands on its page loses the network when that cell or band goes away (a sector switched off, the operator's works, another place). After this long without a registration MedveModem writes back the settings the modem had before the lock, not «everything automatic». Only a lock set from MedveModem; a paused modem is left alone."
 msgstr "Если при привязке к соте или к нескольким диапазонам регистрация отсутствует дольше указанного времени (сектор выключен, работы оператора, другое место), MedveModem восстановит настройки, которые были до привязки, а не «всё автоматически». Применяется только к привязке, заданной через MedveModem. Приостановленные модемы не затрагиваются."
 
@@ -13115,6 +13322,10 @@ msgid "The LAN and the router are not routed whole: %s"
 msgstr "Весь LAN и роутер не направляются через туннель: %s"
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
+msgid "The LAN and the router stay out of the tunnel for now: no server of the list answers. They go in by themselves once one does."
+msgstr "Весь LAN и роутер пока не идут через туннель: ни один сервер из списка не отвечает. Перенаправление включится само, как только хотя бы один откликнется."
+
+#: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "The MedveModem service is restarted."
 msgstr "Служба MedveModem перезапущена."
 
@@ -13185,6 +13396,10 @@ msgstr "Каналы ещё не проверены"
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "The chosen section does not send its sites past the tunnel: in forkop it needs the action Bypass, in podkop every server row «direct»."
 msgstr "Выбранная секция не направляет сайты мимо туннеля: в forkop нужно действие Bypass, а в podkop — значение «direct» для всех серверов."
+
+#: htdocs/luci-static/resources/view/medvemodem/settings.js
+msgid "The chosen servers are no longer in the section: the manager chooses by itself. Choose others in the list."
+msgstr "Указанных серверов больше нет в секции — пока сервер подбирает сам менеджер туннеля. Выберите другие в списке."
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "The chosen «direct» section is no longer in %s's settings."
@@ -13570,8 +13785,8 @@ msgid "When it is not needed:"
 msgstr "Когда не нужен:"
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
-msgid "When it is over: the whitelist lifted, the internet back, the traffic back"
-msgstr "После окончания события: ограничения сняты, интернет или основной канал восстановлены"
+msgid "When it is over: the whitelist lifted, the internet back, the traffic back, the modem works again"
+msgstr "Возврат в норму: белые списки сняты, интернет появился, трафик вернулся на основной канал, модем снова работает"
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "When it is worth it:"
@@ -14087,6 +14302,10 @@ msgstr "вернуть приоритет сразу"
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "router %s °C"
 msgstr "роутер %s °C"
+
+#: htdocs/luci-static/resources/view/medvemodem/settings.js
+msgid "sending not confirmed"
+msgstr "отправка не подтверждена"
 
 #: htdocs/luci-static/resources/view/medvemodem/settings.js
 msgid "service stopped"

@@ -7,6 +7,7 @@ import * as ui from './ui.uc';
 import * as lang from './lang.uc';
 import * as daylog from './daylog.uc';
 import { opaque, stepWord } from './safe.uc';
+import { gaveUpText, phoneWatch } from './facts.uc';
 import { update as updateEpisode } from './episodes.uc';
 import { DAYLOG_FILE, PROC, key, live, noticeOn, state } from './conf.uc';
 import { enqueue } from './queue.uc';
@@ -24,6 +25,8 @@ function isBackup(id) {
 }
 // an episode waits 90 s before it is told; a backup modem 10 min while the internet works (mode «all»: 90 s for all)
 function episodeWait(entry) {
+    // not on the list: its card was taken off it, or it is in another port under a new id; told if it comes back still down
+    if (entry.id != '-' && !state.deviceSafe[entry.id]) return 1e9;
     return live.mode != 'all' && (entry.kind == 'session' || entry.kind == 'present' || entry.kind == 'reach') &&
            entry.id != '-' && isBackup(entry.id) && internetUp() ? 600 : 90;
 }
@@ -189,17 +192,20 @@ function report(kind, id, previous, current, why) {
     // the engine's watch ran out of steps for a modem, and its end; once each
     if (kind == 'stalled') {
         let name = id && state.deviceSafe[id] ? state.deviceSafe[id].name : null;
-        if (!name || live.mode == 'critical' && current != 'stalled') return;
+        if (!name || !noticeOn('recovery') || live.mode == 'critical' && current != 'stalled') return;
         if (current == 'stalled' && state.deviceSafe[id].facts?.why?.reason == 'modem-offline')
             enqueue('❌ ' + sprintf(lang.T('“%s” is on, but it has no internet connection of its own. Open the modem\'s web page and check mobile data, the balance and the data limit.',
                                            'Модем «%s» работает, но сам не подключён к интернету. Откройте его веб-интерфейс и проверьте мобильные данные, баланс и лимит трафика.'), name),
-                    'warning', null);
-        else if (current == 'stalled')
-            enqueue('❌ ' + sprintf(lang.T('«%s»: every attempt of the automatic recovery failed, still no connection. Replug the modem or unplug the router for 15–20 seconds.',
-                                           '«%s»: все попытки автоматического восстановления не помогли, связи всё нет. Переподключите модем или отключите роутер от розетки на 15–20 секунд.'), name),
-                    'warning', null);
+                    'warning', {keep:true});
+        else if (current == 'stalled') {
+            // by the clock: with no way out it waits for one (keep), and says when it was
+            let d = state.deviceSafe[id], g = why, c = state.uplinks.carrier, t = localtime(time());
+            if (!g) return;
+            let via = c && c.device != d.session.device && c.name != d.name ? (c.name || c.device) : null;
+            enqueue(gaveUpText(g, name, d.operator, via, internetUp(), sprintf('%02d.%02d, %02d:%02d', t.mday, t.mon, t.hour, t.min)), 'warning', {keep:true});
+        }
         else if (current == 'ok')
-            enqueue('✅ ' + sprintf(lang.T('«%s» works again.', '«%s» снова работает.'), name), 'info', {silent:true});
+            enqueue('✅ ' + sprintf(lang.T('«%s» works again.', '«%s» снова работает.'), name), 'info', {silent:true, keep:true});
         return;
     }
     if (kind == 'fastboot') {
@@ -222,6 +228,16 @@ function report(kind, id, previous, current, why) {
     state.seen[fingerprint] = time();
     let name = id && state.deviceSafe[id] ? state.deviceSafe[id].name : null;
     enqueue(name ? msg + ' · ' + name : msg, 'warning', kind == 'quota' && current == 'exceeded' ? {critical:true} : null);
+}
+// a tethering phone running down or hot (r71): the health switch; «critical only» hears of the one the internet goes through
+function phoneNotices(id, name, p, main) {
+    if (!state.baseline || !p) return;
+    let w = (state.phoneTold ??= {})[id] ??= {};
+    for (let what in phoneWatch(w, p, time())) {
+        log.syslog(log.LOG_INFO, 'phone_%s', what);
+        if (!noticeOn('enabled') || live.mode == 'off' || !noticeOn('health') || live.mode == 'critical' && (!main || what == 'cool')) continue;
+        enqueue(ui.phoneNotice(what, name, p), what == 'cool' ? 'info' : 'warning', what == 'cool' ? {silent:true} : null);
+    }
 }
 // the day's log for «Статус» («За сутки»): written only when something changed
 function dayNote(k, v) {
@@ -291,4 +307,4 @@ function kernelEvents() {
     }
 }
 
-export { dayNote, episodeWait, incidentMessage, kernelEvents, report, serviceEvents, watchModemManager };
+export { dayNote, episodeWait, incidentMessage, kernelEvents, phoneNotices, report, serviceEvents, watchModemManager };

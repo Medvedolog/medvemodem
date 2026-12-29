@@ -4,7 +4,8 @@
 #
 #   sms-alert <job.json>    {"ids": [device_id, ...], "numbers": ["+7...", ...], "text": "..."}, written by the engine
 #
-# Exit 0: every recipient got it; 2: some did; 1: none (the engine tries again later). A modem that refused or failed
+# Exit 0: every recipient got it; 2: some did; 3: none for sure, but a modem took one and did not confirm it (not sent
+# again: it may have gone); 1: none (the engine tries again later). A modem that refused or failed
 # is not tried again for the next recipient of this job. The numbers and the text are not logged.
 
 case "$0" in
@@ -32,6 +33,7 @@ T=$(quote "$TEXT")
 
 dead=""
 sent=0
+unclear=0
 total=0
 for num in $NUMS; do
 	case "$num" in *[!0-9+]*|'') continue ;; esac
@@ -43,10 +45,21 @@ for num in $NUMS; do
 			sent=$((sent + 1))
 			continue 2
 		fi
+		# the modem took it and did not say what became of it: another modem would send it twice
+		if [ "$(printf '%s' "$r" | $JF -e '@.unconfirmed' 2>/dev/null)" = true ]; then
+			unclear=$((unclear + 1))
+			# the next recipient through another modem first: this one's word on the first message is still to come, and
+			# a ZTE web has one such word for all
+			rest=''
+			for o in $IDS; do [ "$o" = "$id" ] || rest="$rest $o"; done
+			IDS="$rest $id"
+			continue 2
+		fi
 		dead="$dead $id"
 	done
 done
-logger -t medvemodem "sms-alert: sent to $sent of $total recipients"
-[ "$sent" -gt 0 ] || exit 1
+logger -t medvemodem "sms-alert: sent to $sent of $total recipients$([ "$unclear" = 0 ] || echo ", $unclear not confirmed")"
+[ "$sent$unclear" != 00 ] || exit 1
+[ "$sent" -gt 0 ] || exit 3
 [ "$sent" -eq "$total" ] || exit 2
 exit 0

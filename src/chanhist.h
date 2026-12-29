@@ -55,6 +55,11 @@ bool mm_chanhist_switch(json_object *book, long long now_s,
 			const char *to_dev, const char *to_name,
 			const char *reason, const char *detail);
 
+/* Record how a recovery step of a modem ended (recstage.c): state "ok", "stopped" or "unused", the stage it stopped at,
+ * the seconds to the internet or -1. */
+bool mm_chanhist_recovery(json_object *book, long long now_s, const char *id, const char *name, const char *level,
+			  const char *state, const char *at, int internet_s);
+
 /* Track whether traffic is currently on a backup channel instead of the configured primary. */
 bool mm_chanhist_backup(json_object *book, long long now_s, bool on_backup);
 

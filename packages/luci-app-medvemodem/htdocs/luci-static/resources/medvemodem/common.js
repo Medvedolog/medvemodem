@@ -9,7 +9,7 @@
 
 /* the stylesheet carries the package version: LuCI versions its own scripts, not an app's
  * <link>, and a browser keeps an old dashboard.css after an upgrade (seen on the bench, 0.7.2) */
-var VERSION = '0.16.0-alpha1-r70';	/* = the engine's version */
+var VERSION = '0.16.0-alpha1-r71';	/* = the engine's version */
 
 /* a value as a list: the module has its own (a view's list is not in its scope; r26 broke the icon on this) */
 function list(v) { return Array.isArray(v) ? v : v == null || v === '' ? [] : [v]; }
@@ -43,10 +43,13 @@ function dnsDetail(d) {
 }
 /* the engine's reach error (English, for its log) in the page's language; an unknown one as it is */
 function reachError(e) {
+	var m;
+
 	e = String(e || '');
 	return /^answered in under 4 ms/.test(e) ? _('modem responded locally, no cellular network (no SIM or no service)') :
 		/^an answer that is not TLS/.test(e) ? _('redirected to carrier portal instead of internet (zero balance or block)') :
 		/^the connection was cut right after it opened/.test(e) ? _('connection reset immediately — carrier portal or block (zero balance?)') :
+		(m = /^not the internet: only whitelisted sites answer \(([^)]*)\)/.exec(e)) ? _('only the sites of the operator\'s whitelist answer (%s)').format(m[1]) :
 		/^not the internet: the plain check passes, but no strict request/.test(e) ? _('no answer to the strict access checks twice in a row, though the simple test passes') :
 		/^not the internet: the certificate of/.test(e) ? _('forged certificate: a carrier proxy or the modem itself answers instead of the internet') :
 		/^not the internet: /.test(e) ? _('a carrier or modem page answers instead of the internet (zero balance, block or no network)') : CHANHIST_DETAIL[e.toLowerCase()] || e;
@@ -287,6 +290,15 @@ var LEVEL_HINT = { normal: _('Essentials only: connection status and hints.'),
 function level() {
 	try { var v = localStorage.getItem('mm:level'); return v === 'pro' ? 'expert' : LEVELS[v] ? v : 'normal'; } catch (e) { return 'normal'; }
 }
+/* the dense view (a tester, 2026-12-26: «меньше скроллить»; the owner: a switch, not for everyone): this browser's choice, on a
+ * wide window only; dashboard.css, html.mm-dense */
+function dense() {
+	try { return localStorage.getItem('mm:dense') === '1'; } catch (e) { return false; }
+}
+function setDense(on) {
+	try { localStorage.setItem('mm:dense', on ? '1' : '0'); } catch (e) { /* the page works without storage */ }
+	document.documentElement.classList.toggle('mm-dense', on);
+}
 function setLevel(v) {
 	try { localStorage.setItem('mm:level', v); } catch (e) { /* the page works without storage */ }
 }
@@ -307,13 +319,18 @@ function pageHead(title, sub, onLevel, here) {
 		if (shift) pop.style.left = shift + 'px';
 	});
 	Object.keys(LEVELS).forEach(function(k) {
-		pop.appendChild(E('button', { type: 'button', 'class': 'mm-btn is-quiet' + (k === lv ? ' is-on' : ''), 'aria-pressed': String(k === lv),
+		pop.appendChild(E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-lv' + (k === lv ? ' is-on' : ''), 'aria-pressed': String(k === lv),
 			click: function() { setLevel(k); menu.removeAttribute('open'); summary.firstChild.textContent = LEVELS[k] + ' ';
-				Array.prototype.forEach.call(pop.children, function(b, i) { var on = Object.keys(LEVELS)[i] === k;
+				Array.prototype.forEach.call(pop.querySelectorAll('.mm-lv'), function(b, i) { var on = Object.keys(LEVELS)[i] === k;
 					b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on)); });
 				if (onLevel) onLevel(k); } },
 			[E('b', {}, LEVELS[k]), E('span', { 'class': 'mm-faint' }, LEVEL_HINT[k])]));
 	});
+	var tight = dense(), tightBtn = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-dense-btn', role: 'switch', 'aria-checked': String(tight),
+		click: function() { tight = !tight; setDense(tight); tightBtn.setAttribute('aria-checked', String(tight)); } },
+		[E('b', {}, _('Compact view')), E('span', { 'class': 'mm-faint' }, _('Less space between the lines and blocks, less scrolling.'))]);
+	document.documentElement.classList.toggle('mm-dense', tight);
+	pop.appendChild(tightBtn);
 	menu.appendChild(summary); menu.appendChild(pop);
 	/* «Modems» and «Settings» are LuCI's own menu tabs: no second switch here (bench 2026-10-15) */
 	var on = privacy(), priv = E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-privacy', 'aria-pressed': String(on),
@@ -325,7 +342,7 @@ function pageHead(title, sub, onLevel, here) {
 	head.mmEngine = vbar.mmEngine;
 	head.syncLevel = function(k) {
 		summary.firstChild.textContent = LEVELS[k] + ' ';
-		Array.prototype.forEach.call(pop.children, function(b, i) { var on = Object.keys(LEVELS)[i] === k;
+		Array.prototype.forEach.call(pop.querySelectorAll('.mm-lv'), function(b, i) { var on = Object.keys(LEVELS)[i] === k;
 			b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on)); });
 	};
 	return head;
@@ -536,6 +553,8 @@ var EVENTS = {
 	'port-held': [_('Modem port busy (used by another process)'), 'warn'], 'port-released': [_('Another program released a modem port'), ''],
 	'mm-ports-withdrawn': [_('Serial ports withdrawn from ModemManager'), ''],
 	'reset-check': [_('Checked after the restart'), ''],
+	'gave-up': [_('The automatic recovery did not help'), 'warn'],
+	'return-check': [_('Modem return check'), ''],
 	'mm-restart': ['⚠ ' + _('ModemManager restart'), 'act'], 'mm-restart-end': [_('ModemManager restart finished'), ''],
 	'sim-unlock': ['⚠ ' + _('SIM card unlock'), 'act'],
 	'sms-received': [_('SMS received'), 'ok'], 'sms-sent': [_('SMS sending'), ''], 'sms-cnmi-fixed': [_('Incoming SMS were not stored (CNMI 0,0): fixed'), 'warn'],
@@ -596,6 +615,26 @@ var FOLLOW_WHAT = { modem: _('name'), device: _('connection settings'), esim: _(
 var RESET_CHECK = { connected: _('the connection is back'), 'radio-on': _('the modem came back with the radio off; it was turned on'),
 	'usb-reset': _('no connection for 3 min: the modem is reconnected over USB'), stalled: _('no connection for 3 min; pull the modem out or unplug the router for 15–20 s'),
 	'not-back': _('the modem did not come back; pull it out or unplug the router for 15–20 s') };
+var GAVE_UP = { replug: _('the modem needs to be replugged'), operator: _('check the balance and the SIM card'),
+	gone: _('the modem did not come back after a reset'), back: _('the modem works again') };
+/* how far a modem came back after a step or a return to USB (the engine's mgr_recstage.c) */
+var BACK_STAGE = { port: _('USB'), sim: _('SIM', 'stage'), network: _('network', 'stage'), ip: _('address', 'stage'), internet: _('internet', 'stage') };
+var BACK_STOP = { port: _('the modem did not appear on USB'), sim: _('the SIM card does not answer'), 'sim:absent': _('the modem sees no SIM card'),
+	'sim:locked': _('the SIM card asks for its PIN'), network: _('the modem did not register in the network'), ip: _('no address from the operator'),
+	internet: _('there is an address but no internet') };
+function backStop(at, note) { return BACK_STOP[at + ':' + note] || BACK_STOP[at] || at || ''; }
+function backTimes(stages) {
+	return ['port', 'sim', 'network', 'ip', 'internet'].filter(function(k) { return typeof (stages || {})[k] === 'number'; })
+		.map(function(k) { return BACK_STAGE[k] + ' ' + _('%d s').format(stages[k]); }).join(' → ');
+}
+/* recovery.check of a device in words, '' for none */
+function backWords(c) {
+	if (!c || !c.state) return '';
+	var t = backTimes(c.stages);
+	var stop = c.state === 'stopped' ? backStop(c.at, c.note) : '';
+	return (stop ? stop.charAt(0).toUpperCase() + stop.slice(1) : c.state === 'running' ? _('In progress') :
+		c.state === 'unused' ? _('The modem is back, its connection is off') : _('The internet is back')) + (t ? ': ' + t : '');
+}
 var WHO = { luci: _('from the web interface'), cli: _('from the command line'), automatic: _('automatically'), operator: _('by the administrator') };
 function eventWords(e) {
 	var d = words(e.detail), k = EVENTS[e.kind] || [e.kind, ''], m;
@@ -614,6 +653,13 @@ function eventWords(e) {
 		.replace(/: from parked$/, ': ' + _('the modem came back')).replace(/: from (\S+)$/, function(m0, p) { return ': ' + _('from port %s').format(p); })
 		.replace(/: parked, another modem is in this port$/, ': ' + _('put aside, another modem is in this port'));
 	else if (e.kind === 'iface-repair') d = d.replace(/device path of this boot/, _('the path to the modem updated')).replace(/joined the wan zone/, _('added to the wan zone'));
+	else if (e.kind === 'gave-up') d = GAVE_UP[d] || d;
+	else if (e.kind === 'return-check' && (m = /^(\S+) ([a-z]+)(?::([a-z]+))?(?::([a-z]+))?(.*)$/.exec(d))) {
+		var sg = {};
+		m[5].replace(/([a-z]+)=(\d+)/g, function(m0, a, b) { sg[a] = +b; });
+		d = backWords({ state: m[2], at: m[3], note: m[4], stages: sg });
+		k = [m[1] === 'return' ? k[0] : _('After “%s”').format((STAGES[m[1]] || [m[1]])[0]), m[2] === 'stopped' ? 'warn' : ''];
+	}
 	else if (e.kind === 'reset-check') d = RESET_CHECK[d.split(':')[0]] || d;
 	else if (e.kind === 'session-up' || e.kind === 'session-down' || e.kind === 'session-failed') d = d ? _('interface %s').format(d) : '';
 	else if (e.kind === 'mbim-dns') d = d.replace(/^(\S+): (\d+) from the MBIM session(, netifd refused)?$/, function(m0, i, n, bad) {
@@ -641,7 +687,7 @@ function eventWords(e) {
 	else if (e.kind === 'backend-return') d = d.replace(/^native interface down, ModemManager may take the modem$/, _('the direct QMI connection stopped, the modem handed to ModemManager'))
 		.replace(/^ModemManager took the modem$/, _('ModemManager claimed the modem; connecting via ModemManager'))
 		.replace(/^ModemManager did not take the modem$/, _('ModemManager did not claim the modem; reverting to direct mode')).replace(/^bring-up refused$/, _('the connection was not started'));
-	else if (e.kind === 'sms-sent') { k = [/^failed/.test(d) ? _('SMS not sent') : _('SMS sent'), /^failed/.test(d) ? 'warn' : 'ok'];
+	else if (e.kind === 'sms-sent') { k = [/^failed/.test(d) ? _('SMS not sent') : d === 'unconfirmed' ? _('SMS: sending not confirmed') : _('SMS sent'), /^(failed|unconfirmed)/.test(d) ? 'warn' : 'ok'];
 		d = / at$/.test(d) ? _('through the modem\'s AT port') : ''; }
 	else if (e.kind === 'service-restart' || e.kind === 'service-stop') {
 		var sv = /^qmodem/.test(d) ? 'QModem' : 'ModemManager', ours = / medvemodem$/.test(d);
@@ -743,6 +789,7 @@ function tempOf(lines) {
 		(body.match(/(?<![\w.])-?\d+(?:\.\d+)?(?![\d.])/g) || []).forEach(function(x) {
 			var v = parseFloat(x);
 			if (zones && v === 255) return;	/* its closing marker, however many fields came */
+			if (v === 255 && /tsens/i.test(l)) return;	/* the HP lt4220's sensor that is not there */
 			if (v >= 65000 || TEMP_PLACEHOLDERS.indexOf(v) >= 0) return;	/* 65535: a sensor that is not there */
 			/* a flat 0 is a sensor that gave nothing, not a working modem at the freezing point (a tester's FM350,
 			 * 2026-11-11: «0 °C» for a day); the next command of the model is asked instead */
@@ -1017,6 +1064,31 @@ function atAsMm(m) {
 		band_mhz: typeof m.bandwidth_mhz === 'number' ? m.bandwidth_mhz : undefined,
 		/* the FM350's carriers from AT+GTCAINFO? (the engine reads it beside the metrics), in ModemManager's QMI shape */
 		ca: m.ca && Array.isArray(m.ca.cells) ? m.ca : undefined };
+}
+/* a tethering phone's own report (the engine's `phone`, r71) as a reading: its card shows bars and bands as any modem's */
+var PHONE_RAT = { LTE: 'lte', LTE_CA: 'lte', NR: 'nr', NR_NSA: 'nr-nsa', UMTS: 'umts', HSPA: 'umts', GSM: 'gsm', EDGE: 'gsm' };
+function phoneAsMm(p) {
+	var n = (p || {}).network;
+	if (!n) return null;
+	var nr = n.rat === 'NR', cell = { rsrp_dbm: n.rsrp, rsrq_db: n.rsrq, sinr_db: n.sinr, band: n.band }, ca = n.ca || {};
+	return Object.assign(atAsMm(Object.assign({ model: p.model, operator: n.operator, operator_code: n.plmn, access_technology: PHONE_RAT[n.rat],
+		earfcn: n.earfcn, pci: n.pci, cell_id: n.ci, tac: n.tac, bandwidth_mhz: n.bw_mhz,
+		ca: ca.active === false ? [] : (Array.isArray(ca.bands) ? ca.bands : []).filter(function(b) { return b !== n.band; }) },
+		nr ? { nr: cell } : Object.assign({ rssi_dbm: n.rssi }, cell))), { via_at: false, via_phone: true });
+}
+/* a phone in the channels' table: its battery; a Wi-Fi uplink has no card, so its network too */
+function phoneLine(p, whole) {
+	var n = (p || {}).network || {}, b = phoneBattery(p).text;
+	return [whole && n.operator, whole && n.rat ? techWords(AT_TECH[PHONE_RAT[n.rat]] || []) : '',
+		whole && typeof n.rsrp === 'number' ? _('%s dBm').format(num(n.rsrp)) : '', b ? '🔋 ' + b : ''].filter(Boolean).join(' · ');
+}
+/* «84 % ⚡ · 35 °C» of the phone's battery; warn: running down or hot */
+function phoneBattery(p) {
+	var b = (p || {}).battery || {}, heat = ((p || {}).thermal || {}).status, out = [];
+	if (typeof b.pct === 'number') out.push(num(b.pct) + ' %' + (b.charging ? ' ⚡' : ''));
+	if (typeof b.temp_c === 'number') out.push(num(Math.round(b.temp_c)) + ' °C');
+	return { text: out.join(' · '), warn: (typeof b.pct === 'number' && b.pct < 20 && !b.charging) || b.temp_c >= 43 ||
+		['moderate', 'severe', 'critical', 'emergency', 'shutdown'].indexOf(heat) >= 0 };
 }
 /* A note in the page's corner (the owner, 2026-10-20: «процесс починки … никак не отображается после нажатия кнопки, и
  * вообще всплывало бы»): one per key, replaced in place; tone ok|warn|err|run; ttl ms, 0 keeps it until replaced */
@@ -1351,6 +1423,7 @@ var WHY = [
 	[/^Qualcomm crash dump mode/, _('Qualcomm crash dump mode')],
 	[/^fastboot bootloader \(interface ff\/42\/03 without driver\)/, _('fastboot bootloader (interface ff/42/03 without a driver)')],
 	[/^(Sierra \S+) firmware download \(QDL\)/, _('%s: firmware download (QDL)')],
+	[/^FM350 without working ports, probably after a power sag/, _('the FM350 lost its working ports, probably after a power sag: disconnect it from power and connect it again, then check the power supply or the USB hub')],
 	[/^MediaTek boot ROM download mode/, _('MediaTek boot ROM download mode')],
 	[/^control channel \(cdc-wdm\) without its network interface/, _('control channel (cdc-wdm) without its network interface')],
 	[/^network interface without its control channel \(cdc-wdm\)/, _('network interface without its control channel (cdc-wdm)')],
@@ -1449,6 +1522,7 @@ var WHY = [
 	[/through ModemManager, which does not own/, _('the step runs through ModemManager, but another service manages the modem')],
 	[/^manual recovery required after (\d+) failed/, _('a check by hand is needed: failed attempts in a row: %s')],
 	[/^cooling down for (\d+) s/, _('a pause after an error, %s s left')],
+	[/^(\d+) modem resets in the last 24 hours did not help/, function(n) { return N_(+n, 'the modem was reset %d time in 24 h without success, the next attempt is later', 'the modem was reset %d times in 24 h without success, the next attempt is later').format(+n); }],
 	[/^(\d+) disruptive recoveries in the last 5 minutes/, _('the limit of steps that break the link is reached (in 5 min: %s)')],
 	[/another recovery is running/, _('another recovery is running')],
 	[/a recovery is running on this modem/, _('a recovery step runs on the modem; try again later')],
@@ -1524,6 +1598,10 @@ var WHY = [
 	[/^busy/, _('the port is busy with another task')],
 	[/the port is held by another program[:,]\s*(.+)$/, _('the port is busy with another program: %s; MedveModem does not touch it')],
 	[/no answer from the network in time/, _('the network did not answer in time')],
+	/* a ZTE stick's web (websig.c, r71) */
+	[/takes messages and does not send them/, _('this modem cannot send SMS through its web interface')],
+	[/the network did not take the message/, _('the network did not accept the SMS')],
+	[/gave no clear answer: the code may have been sent/, _('the modem gave no clear answer: the USSD request may have been sent')],
 	[/ModemManager did not answer in time/, _('ModemManager did not answer in time')],
 	[/ModemManager did not list the messages/, _('ModemManager did not list the messages')],
 	[/not attached/, _('the modem is not connected')],
@@ -1565,7 +1643,7 @@ var WHY = [
 function why(line) {
 	var t = words(line).replace(/^L\d+: /, ''), m;
 	for (var i = 0; i < WHY.length; i++)
-		if ((m = WHY[i][0].exec(t))) return WHY[i][1].format(m[1] || '');
+		if ((m = WHY[i][0].exec(t))) return typeof WHY[i][1] === 'function' ? WHY[i][1](m[1]) : WHY[i][1].format(m[1] || '');
 	return t;
 }
 
@@ -1690,6 +1768,11 @@ function chanHistRow(e, nameOf, own) {
 		if (e.last_name || e.last_dev) p2.push(_('last alive: %s').format(chanHistName(nameOf, e.last_dev, e.last_name)));
 		if (e.recovered_name || e.recovered_dev) p2.push(_('back: %s').format(chanHistName(nameOf, e.recovered_dev, e.recovered_name)));
 		return { time: t, event: ev2, reason: p2.join(' · ') };
+	}
+	if (e.kind === 'recovery') {
+		var rs = (STAGES[e.level] || [e.level])[0], rw = e.state === 'stopped' ? _('did not help: %s').format(backStop(e.at)) :
+			e.state === 'unused' ? _('the connection is off') : typeof e.internet_s === 'number' ? _('the internet is back in %s').format(chanHistDur(e.internet_s)) : _('helped');
+		return { time: t, event: own ? rs : chanHistName(nameOf, e.dev, e.name) + ': ' + rs, reason: rw };
 	}
 	if (e.kind === 'service') {
 		return { time: t, event: _('Service was not running'), reason: dur ? _('offline %s').format(dur) : '' };
@@ -1831,7 +1914,7 @@ return baseclass.extend({
 	sinrOf: sinrOf,
 	OPS: OPS,
 	opBadge: opBadge,
-	atAsMm: atAsMm,
+	atAsMm: atAsMm, phoneAsMm: phoneAsMm, phoneBattery: phoneBattery, phoneLine: phoneLine,
 	protoOf: protoOf,
 	LEVELS: LEVELS,
 	LEVEL_HINT: LEVEL_HINT,
@@ -1867,6 +1950,6 @@ return baseclass.extend({
 	cacheGet: cacheGet,
 	cacheSet: cacheSet,
 	secRemember: secRemember,
-	contactId: contactId, chanHistDur: chanHistDur, chanHistName: chanHistName, chanHistRow: chanHistRow, chanHistSummary: chanHistSummary,
+	backStop: backStop, backWords: backWords, contactId: contactId, chanHistDur: chanHistDur, chanHistName: chanHistName, chanHistRow: chanHistRow, chanHistSummary: chanHistSummary,
 	dismissible: dismissible, bannerShow: bannerShow, dismissedFor: dismissedFor, undismiss: undismiss
 });

@@ -33,6 +33,8 @@
           "aim",
           "check",
           "connect",
+          "priority",
+          "phone_report",
           "recover",
           "reregister",
           "radio_set",

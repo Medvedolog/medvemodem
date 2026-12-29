@@ -720,6 +720,24 @@
           "risk": "read_only"
         }
       ]
+    },
+    {
+      "id": "foxconn-t77w676",
+      "title": "HP lt4220 (Foxconn T77W676)",
+      "source": "a field report (HP lt4220: tsens_tz_sensor0:41)",
+      "match": [
+        {
+          "profile": "foxconn-t77w676-hp"
+        }
+      ],
+      "presets": [
+        {
+          "group": "hardware",
+          "title": "Temperature",
+          "command": "AT+TEMP",
+          "risk": "read_only"
+        }
+      ]
     }
   ]
 }

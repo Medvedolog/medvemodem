@@ -262,6 +262,20 @@ function channelName(s, p) {
 
 // a temperature the service reads for its alerts, «🔥» over the threshold (the owner, 2026-12-22)
 function tempWords(t) { return t ? (t.hot ? '🔥 ' : '') + t.c + ' °C' : null; }
+// a tethering phone's battery, from the app on it
+function phoneWords(p) {
+    if (!p || p.pct == null && p.c == null) return null;
+    let bad = p.heat || p.c != null && p.c >= 43 || p.pct != null && p.pct < 20 && !p.charging;
+    return (bad ? '🪫 ' : '🔋 ') + joined([p.pct != null ? p.pct + ' %' + (p.charging ? ' ⚡' : '') : null, p.c != null ? p.c + ' °C' : null]);
+}
+function phoneNotice(what, name, p) {
+    let who = '«' + esc(name) + '»';
+    if (what == 'low') return '🪫 ' + sprintf(T('The phone %s is running down: %d %%, not charging. Connect it to power, or its internet will go.',
+        'Телефон %s разрядился до %d %%, зарядка не идёт. Проверьте питание, иначе интернет через него пропадёт.'), who, p.pct);
+    let c = p.c != null ? ': ' + p.c + ' °C' : '';
+    return what == 'hot' ? '🔥 ' + sprintf(T('The phone %s is overheating', 'Телефон %s перегрелся'), who) + c :
+           '🌡 ' + sprintf(T('The phone %s cooled down', 'Телефон %s остыл'), who) + c;
+}
 // the modem of a channel: by its id, else by the network device its session runs on
 function pathModem(s, p) {
     if (p.id && s.devices?.[p.id]) return p.id;
@@ -636,7 +650,7 @@ function channelBlocks(s, temps) {
     let facts = (d, id, p) => {
         let q = d && d.present ? sigPct(d) : null, t = id ? temps?.[id] : null;
         return joined([q != null ? '📶 ' + q + ' %' : null, p?.ms != null ? int(p.ms) + T(' ms', ' мс') : null,
-                       tempWords(t), p?.today ? '↕ ' + bytes(p.today) : null, p ? rateWords(s.rates?.[p.device]) : null,
+                       tempWords(t), phoneWords(d?.phone || (p ? s.phones?.[p.device] : null)), p?.today ? '↕ ' + bytes(p.today) : null, p ? rateWords(s.rates?.[p.device]) : null,
                        d?.quota?.limit_bytes && d.quota.percent != null ? T('limit ', 'лимит ') + int(d.quota.percent) + ' %' : null]);
     };
     for (let p in list) {
@@ -761,7 +775,7 @@ function modemList(s, page) {
     for (let i = page * PER_PAGE; i < n && i < (page + 1) * PER_PAGE; i++) {
         let id = s.ids[i], d = s.devices[id];
         push(lines, (i + 1) + '. ' + dot(d) + ' ' + B(d.name) + (id == mid ? ' ➡️' : '') +
-             (d.present ? sep(joined([opName(d), sigPct(d) != null ? sigPct(d) + ' %' : null, tempWords(s.temps?.[id]), usbWords(d)])) :
+             (d.present ? sep(joined([opName(d), sigPct(d) != null ? sigPct(d) + ' %' : null, tempWords(s.temps?.[id]), phoneWords(d.phone), usbWords(d)])) :
                           T(' · unplugged from USB ', ' · отключён от USB ') + duration(time() - d.gone_at) + T(' ago', ' назад')));
         if (simWords(d)) push(lines, '└ SIM ' + simWords(d));
         // 64 bytes, not 40: about 30 Cyrillic letters before the cut (audit r29dev BOT-09)
@@ -864,6 +878,7 @@ function card(d, ctx) {
             push(lines, B(T('Internet:', 'Интернет:')) + ' ' + T('not responding', 'не отвечает'));
         if (d.up_s != null && d.session?.state == 'connected') push(lines, B(T('Connected:', 'Подключён:')) + ' ' + duration(d.up_s));
         if (ctx.temp && !ctx.stale) push(lines, B(T('Temperature:', 'Температура:')) + ' ' + tempWords(ctx.temp));
+        if (phoneWords(d.phone) && !ctx.stale) push(lines, B(T('Phone battery:', 'Батарея телефона:')) + ' ' + phoneWords(d.phone));
         let dt = downtimeWords(d.downtime);
         if (dt) push(lines, B(T('Today:', 'Сегодня:')) + ' ' + dt);
         if (ctx.today || rateWords(ctx.rate)) push(lines, B(T('Traffic:', 'Трафик:')) + ' ' + joined([ctx.today ? T('today ', 'сегодня ') + bytes(ctx.today) : null, rateWords(ctx.rate)]));
@@ -1151,12 +1166,22 @@ function wlmodeText(w) {
     let by = w.manager ? ' (' + label(w.manager) + ')' : '', moved = w.was && w.server && w.was != w.server;
     // on already, its server known now (the owner's words, 2026-12-23)
     let named = w.named && w.server && !moved;
-    return '🛡 ' + (moved ? T('Whitelist mode: another server' + by + ', "', 'Режим белых списков: сменился сервер' + by + ', «') + label(w.was) + '» → «' + label(w.server) + '»' :
+    let answered = w.answered && w.server && !moved;
+    if (w.lost)
+        return '🛡 ' + T('Whitelist mode' + by + ': no server answers. The tunnel is off for the whole network for now; it comes back by itself once one does.',
+                         'Режим белых списков' + by + ': ни один сервер не отвечает. Туннель для всей сети временно отключён и включится сам, как только откликнется хотя бы один сервер.');
+    return '🛡 ' + (answered ? T('Whitelist mode' + by + ': server "', 'Режим белых списков' + by + ': сервер «') + label(w.server) + T('" answers', '» отвечает') :
+                    moved ? T('Whitelist mode: another server' + by + ', "', 'Режим белых списков: сменился сервер' + by + ', «') + label(w.was) + '» → «' + label(w.server) + '»' :
                     named ? T('The server chosen for the whitelist mode' + by + ': ', 'Выбранный для режима белых списков сервер' + by + ': ') + label(w.server) :
                             T('Whitelist mode enabled' + by, 'Режим белых списков включён' + by) + (w.server ? T(': server "', ': сервер «') + label(w.server) + '»' : '')) +
            (type(w.delay_ms) == 'int' ? ' (' + w.delay_ms + T(' ms)', ' мс)') : '') +
-           (length(what) ? T(', through it: ', ', через него: ') + join(T(' and ', ' и '), what) : '') +
+           (length(what) ? (answered ? (length(what) == 1 && w.lan ? T(' · through it goes ', ' · через него идёт ') : T(' · through it: ', ' · через него — ')) :
+                                       T(', through it: ', ', через него: ')) + join(T(' and ', ' и '), what) : '') +
            (w.manual ? T(' · turned on by hand', ' · включён вручную') : '') +
+           (w.whole_refused == 'no_server' ? '\n' + T('No server answers yet: the whole LAN goes into the tunnel once one does.',
+                                                       'Пока ни один сервер не отвечает — вся сеть пойдёт через туннель, как только хотя бы один откликнется.') : '') +
+           (w.gone ? '\n' + T('The chosen servers are no longer in the section: ' + app + ' chooses by itself. Choose others in LuCI → Whitelists.',
+                              'Указанных серверов больше нет в секции — пока сервер подбирает сам ' + app + '. Выберите другие: LuCI → Белые списки.') : '') +
            (GUARD[w.whole_refused] ? '\n' + T('The whole LAN is not routed: ', 'Весь LAN не направляется через туннель: ') + GUARD[w.whole_refused] +
             T(' (LuCI → Whitelists).', ' (LuCI → Белые списки).') : '');
 }
@@ -1445,7 +1470,7 @@ function wlPage(info) {
 }
 
 // ucode as pinned by OpenWrt 24.10 and 25.12 does not parse `export function` declarations
-export { startWhy, startText, usbWhat, opName, channelName, channelWords, internetLine, NET_DOT, sigPct, visibleIds, backupWlText, svcPick, kernelNotice, healthNotice, dayLine, journalKeys, historyKeys, rateWords, freshWords, menuKeyboard, buttonCommand, commandList, parseCallback, shortKey, plural, bytes, techWords, stamp, stampFresh,
+export { phoneWords, phoneNotice, startWhy, startText, usbWhat, opName, channelName, channelWords, internetLine, NET_DOT, sigPct, visibleIds, backupWlText, svcPick, kernelNotice, healthNotice, dayLine, journalKeys, historyKeys, rateWords, freshWords, menuKeyboard, buttonCommand, commandList, parseCallback, shortKey, plural, bytes, techWords, stamp, stampFresh,
          header, status, menu, back, uplinkKeys, modemList, card, confirm, asks, uplinks, help, duration, incidentText,
          failoverText, wlmodeText, journal, mainId, smsPage, smsNew, smsCode, serviceNotice, memLine, excludePage, stampWords, notice, restartText, netPage, wlPage, blocksConfirm, blockVerdict,
          B, C, I, esc, joined, shortName, quotaWords, pathModem };

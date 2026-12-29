@@ -129,7 +129,7 @@ const char *rec_owner(json_object *rec, json_object *srv)
 
 json_object *recovery_view_of(const char *id, json_object *profile, const char *owner)
 {
-	json_object *s = rec_states ? json_object_object_get(rec_states, id) : NULL, *v, *levels;
+	json_object *s = rec_states ? json_object_object_get(rec_states, id) : NULL, *v, *levels, *c;
 	size_t i;
 
 	v = mm_recovery_view(s, profile, owner, rec_busy(id) ? rj.level : -1, rec_busy(id) ? rj.reason : NULL,
@@ -152,6 +152,8 @@ json_object *recovery_view_of(const char *id, json_object *profile, const char *
 	}
 	if (s && json_object_object_get(s, "last_steps"))
 		json_object_object_add(v, "last_steps", json_object_get(json_object_object_get(s, "last_steps")));
+	if ((c = recstage_view(id)))
+		json_object_object_add(v, "check", c);
 	return v;
 }
 
@@ -243,6 +245,7 @@ static void rec_finish(const char *result, const char *detail)
 		kill(-rj.proc.pid, SIGKILL);
 		uloop_process_delete(&rj.proc);
 	}
+	recstage_finished(rj.device_id);
 	rec_log(result, detail);
 	mm_recovery_record(state, rj.level, rj.reason, result, detail, now_mono_ms(), (long long)time(NULL), &rec_cfg);
 	snprintf(line, sizeof(line), "%s %s", mm_recovery_level_name(rj.level), result);
@@ -768,6 +771,12 @@ static int rec_refuse(struct ubus_context *ctx, struct ubus_request_data *req, c
 	return rc;
 }
 
+/* the findings of a modem ModemManager gets nothing from: its AT may still answer, and its resets leave the bus */
+static bool silent_to_mm(const char *reason)
+{
+	return reason && (!strcmp(reason, "control_hung") || !strcmp(reason, "mm_not_holding"));
+}
+
 /*
  * Start a recovery of a present modem (operator or watch). REC_STARTED: it
  * runs; REC_DONE: it finished at once (failed, recorded); REC_NOT: it did not
@@ -842,7 +851,7 @@ enum rec_outcome rec_start(json_object *rec, int level, const char *reason, bool
 		 * own reset by the symptom, whatever its profile declares, as another modem manager does (the owner,
 		 * 2026-12-09: «это не косметика а важный момент»); not where the reset is no cure (a profile's at_reset
 		 * false: an FM350's radio stays dead, a Huawei leaves its composition). Loop protection still applies */
-		else if (level == MM_REC_SOFT_RESET && !strcmp(reason, "control_hung")) {
+		else if (level == MM_REC_SOFT_RESET && silent_to_mm(reason)) {
 			json_object *pr = json_object_object_get(profile, "recovery"), *ar = pr ? json_object_object_get(pr, "at_reset") : NULL;
 
 			if (!ar || json_object_get_boolean(ar)) {
@@ -883,10 +892,11 @@ enum rec_outcome rec_start(json_object *rec, int level, const char *reason, bool
 		 !strncmp(rec_owner(rec, srv) ? rec_owner(rec, srv) : "", "web", 3);
 	/* a modem ModemManager does not hold (its control channel hung, the owner's DW5821e 2026-12-09) is reset by
 	 * itself over AT when the engine knows its AT port */
-	/* by itself only for that hang: a stuck session or registration of a modem the engine drives is not reset over AT
+	/* by itself only for that hang, or for a modem ModemManager never takes (its USB reset did not help, r71):
+	 * a stuck session or registration of a modem the engine drives is not reset over AT
 	 * by the watch (the audit of r49), the operator's button may */
 	if (level == MM_REC_SOFT_RESET && !rj.mm_owned && !rj.web &&
-	    (!automatic || (reason && !strcmp(reason, "control_hung")))) {
+	    (!automatic || silent_to_mm(reason))) {
 		const char *aw = NULL, *node = engine_at_port(srv, &aw), *base = node ? strrchr(node, '/') : NULL;
 
 		if (node)
@@ -1003,6 +1013,7 @@ enum rec_outcome rec_start(json_object *rec, int level, const char *reason, bool
 	history_dirty = true;
 	rec_log("started", line);
 	rec_event("recovery_started", NULL);
+	recstage_started(id, level, srv);
 	ULOG_WARN("recovery %s of %s requested (%s, %s)\n", mm_recovery_level_name(level), id, reason,
 		    automatic ? "automatic" : *rec_source ? rec_source : "operator");
 
@@ -1429,10 +1440,10 @@ static void watch_run(struct uloop_timeout *t)
 
 			/* a modem reset over AT for a hung control channel leaves the bus: the levels tried outlive its absence,
 			 * so a channel the reset did not cure ends in «unplug it», not in the reset again (the audit of r49) */
-			if (r && !strcmp(r, "control_hung") && json_object_object_get(w, "tried")) {
+			if (silent_to_mm(r) && json_object_object_get(w, "tried")) {
 				json_object *k = json_object_new_object();
 
-				json_object_object_add(k, "memo_reason", json_object_new_string("control_hung"));
+				json_object_object_add(k, "memo_reason", json_object_new_string(r));
 				json_object_object_add(k, "memo_tried", json_object_get(json_object_object_get(w, "tried")));
 				json_object_object_add(k, "memo_at", json_object_new_int64(now));
 				/* what tells its return after the reset from a replug by hand */
@@ -1441,7 +1452,7 @@ static void watch_run(struct uloop_timeout *t)
 				if (json_object_object_get(w, "last_start"))
 					json_object_object_add(k, "last_start", json_object_get(json_object_object_get(w, "last_start")));
 				json_object_object_add(watches, id, k);
-			} else if (w && !(m && !strcmp(m, "control_hung") && !r)) {
+			} else if (w && !(silent_to_mm(m) && !r)) {
 				json_object_object_del(watches, id);
 			}
 			continue;
@@ -1527,6 +1538,7 @@ static void watch_run(struct uloop_timeout *t)
 				ULOG_INFO("automatic recovery of %s: %s for %s (%s)\n", id, mm_recovery_level_name(level), reason,
 					  jstr(f, "evidence") ? jstr(f, "evidence") : "");
 				mm_watch_tried(st, level, now);
+				gaveup_ran(id, level);
 				if (out == REC_DONE)
 					mm_watch_finished(st, now);
 				break;
@@ -1559,6 +1571,7 @@ static void watch_run(struct uloop_timeout *t)
 		watch_timer.cb = watch_run;
 		uloop_timeout_set(&watch_timer, next > now ? (int)(next - now) : 0);
 	}
+	gaveup_pass();
 }
 
 /* something changed: look once the current event is handled (several in one loop pass coalesce) */
@@ -1566,7 +1579,21 @@ json_object *watch_view_of(const char *id)
 {
 	json_object *st = watches ? json_object_object_get(watches, id) : NULL;
 
-	return mm_watch_view(st, now_mono_ms());
+	json_object *o = mm_watch_view(st, now_mono_ms()), *g = gaveup_view(id);
+
+	if (g) {
+		/* where the last step stopped (mgr_recstage.c): the owner's message names it */
+		json_object *c = recstage_view(id);
+
+		if (c && !strcmp(jstr(c, "state"), "stopped")) {
+			json_object_object_add(g, "at", json_object_get(json_object_object_get(c, "at")));
+			if (json_object_object_get(c, "note"))
+				json_object_object_add(g, "note", json_object_get(json_object_object_get(c, "note")));
+		}
+		json_object_put(c);
+		json_object_object_add(o, "gave_up", g);
+	}
+	return o;
 }
 
 void watch_sync(void)
@@ -1621,6 +1648,8 @@ void core_recovery_stop(void)
 {
 	uloop_timeout_cancel(&rj.timer);
 	uloop_timeout_cancel(&watch_timer);
+	gaveup_stop();
+	recstage_stop();
 	json_object_put(rec_states);
 	rec_states = NULL;
 	json_object_put(watches);

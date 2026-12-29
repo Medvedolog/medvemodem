@@ -224,6 +224,18 @@ static const char *ussd_no_answer(const char *id, const char *err)
 	return err;
 }
 
+/* how a USSD ended, in the router's log: the way, the seconds and the reason; never the code nor the network's text (a field
+ * report, 2026-12-26: «start over AT failed» alone told nothing) */
+static void ussd_log(const char *id, const char *what, const char *via, json_object *st)
+{
+	const char *err = jstr(st, "error");
+	long long t0 = json_object_get_int64(json_object_object_get(st, "started_at"));
+	long long s = t0 ? (long long)time(NULL) - t0 : 0;
+
+	ULOG_INFO("ussd %s: %s over %s %s after %lld s%s%s\n", id, what, via, jstr(st, "state"), s > 0 ? s : 0,
+		  err ? ": " : "", err ? err : "");
+}
+
 /* the window's end is a moment of its own: nothing else may wake the watch then (the r36 audit's case, a USSD that
  * changed nothing) */
 static void ussd_window_end(struct uloop_timeout *t)
@@ -2243,7 +2255,7 @@ void sms_at_exited(struct at_job *j, json_object *r, const char *error)
 		if (st) {
 			json_object_object_add(st, "via", json_object_new_string("at"));
 			json_object_object_add(st, "finished_at", json_object_new_int64((long long)time(NULL)));
-			ULOG_INFO("ussd %s: %s over AT %s\n", j->device_id, verb, jstr(st, "state"));
+			ussd_log(j->device_id, verb, "AT", st);
 		}
 	}
 	if (!reply)
@@ -2494,7 +2506,7 @@ static void sms_exited(struct uloop_process *p, int ret)
 		if (j->kind != USSD_CANCEL)
 			ussd_menu_arm(st);
 		/* the code is the operator's (a balance query), the reply may be personal: neither is logged */
-		ULOG_INFO("ussd %s: %s %s\n", j->device_id, sms_kind_names[j->kind], jstr(st, "state"));
+		ussd_log(j->device_id, sms_kind_names[j->kind], "ModemManager", st);
 		json_object_put(sj);
 	}
 	}
@@ -2829,9 +2841,13 @@ void sms_web_done(const char *id, const char *op, int index, json_object *r, str
 		json_object_object_add(reply, "ok", json_object_new_boolean(ok));
 		if (!ok)
 			json_object_object_add(reply, "error", json_object_new_string(why[0] ? why : "the modem's web refused it"));
+		if (json_object_get_boolean(json_object_object_get(r, "unconfirmed")))
+			json_object_object_add(reply, "unconfirmed", json_object_new_boolean(true));
 		if (!strcmp(op, "send")) {
-			ULOG_INFO("sms %s: send through the web %s\n", id, ok ? "ok" : "failed");
-			mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "sms-sent", ok ? "ok" : "failed");
+			const char *how = ok ? "ok" : json_object_object_get(reply, "unconfirmed") ? "unconfirmed" : "failed";
+
+			ULOG_INFO("sms %s: send through the web %s\n", id, how);
+			mm_history_add(&history, id, (long long)time(NULL), now_mono_ms(), "sms-sent", how);
 			history_dirty = true;
 		} else if (ok && sms_cache) {
 			json_object *list = json_object_object_get(json_object_object_get(sms_cache, id), "messages"), *keep;

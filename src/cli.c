@@ -25,6 +25,7 @@
 #include <json-c/json.h>
 
 #include "diag.h"
+#include "overview.h"
 #include "identity.h"
 #include "discovery.h"
 #include "mm_paths.h"
@@ -306,6 +307,9 @@ static void human_list(json_object *arr)
 
 		if (!own || !strcmp(own, "unresolved"))
 			own = human_str(d, "owner.control");
+		/* frozen by the operator, not a fault (the owner's R3S, 2026-12-24: «unresolved» read as one) */
+		if (json_object_object_get(d, "frozen"))
+			own = "frozen";
 		/* a modem present by its USB port, which the commands take too, when its id would be masked */
 		snprintf(cell[i][0], 96, "%s", json_object_get_boolean(json_object_object_get(d, "present")) &&
 			 human_str(d, "attachment_id") && human_str(d, "device_id") && !strncmp(human_str(d, "device_id"), "usb-serial:", 11) ?
@@ -863,7 +867,103 @@ static json_object *report_at(const char *id, const char *vidpid)
 	return o;
 }
 
-static int cmd_diag_profile(const char *id, const char *label, bool to_stdout, bool with_at)
+#ifndef MM_PKG_STATUS		/* the tests' own; never from the environment: LuCI runs this as root */
+#define MM_PKG_STATUS "/usr/libexec/medvemodem/pkg-install status 2>/dev/null"
+#endif
+
+/* what MedveModem can install and what it needs, there or not, with the versions: the installer's own answer, without
+ * its last run */
+static json_object *component_facts(void)
+{
+	static const char *const keep[] = { "pm", "components", "needs" };
+	static char buf[32768];
+	FILE *f = popen(MM_PKG_STATUS, "r");
+	json_object *r, *o;
+
+	if (!f)
+		return NULL;
+	buf[fread(buf, 1, sizeof(buf) - 1, f)] = '\0';
+	pclose(f);
+	r = json_tokener_parse(buf);
+	if (!json_object_is_type(r, json_type_object)) {
+		json_object_put(r);
+		return NULL;
+	}
+	o = json_object_new_object();
+	for (size_t i = 0; i < sizeof(keep) / sizeof(keep[0]); i++)
+		if (json_object_object_get(r, keep[i]))
+			json_object_object_add(o, keep[i], json_object_get(json_object_object_get(r, keep[i])));
+	json_object_put(r);
+	return o;
+}
+
+/* the report's common part, once per report (r71): the engine's last readings, the channel history, the router's own files */
+static json_object *overview_of(bool ru)
+{
+	static const char *const period[] = { "day", "week", "month" };
+	json_object *f = json_object_new_object(), *r = NULL, *hist = json_object_new_object(), *out;
+
+	json_object_object_add(f, "now", json_object_new_int64((long long)time(NULL)));
+	json_object_object_add(f, "version", json_object_new_string(MEDVEMODEM_VERSION));
+	json_object_object_add(f, "system", system_facts());
+	json_object_object_add(f, "router", mm_overview_router());
+	json_object_object_add(f, "components", component_facts());
+	if (ask_daemon("status", NULL, NULL, &r) == CALL_OK) {
+		json_object_object_add(f, "running", json_object_new_boolean(true));
+		json_object_object_add(f, "uptime_s", json_object_get(json_object_object_get(r, "uptime")));
+		json_object_object_add(f, "health", json_object_get(json_object_object_get(json_object_object_get(r, "kernel"), "health")));
+		json_object_put(r);
+		r = NULL;
+		if (ask_daemon("devices", NULL, NULL, &r) == CALL_OK) {
+			json_object_object_add(f, "devices", json_object_get(json_object_object_get(r, "devices")));
+			json_object_put(r);
+		}
+		r = NULL;
+		if (ask_daemon("uplink", NULL, NULL, &r) == CALL_OK)
+			json_object_object_add(f, "uplink", r);
+		for (size_t i = 0; i < 3; i++) {
+			json_object *a = json_object_new_object();
+
+			r = NULL;
+			json_object_object_add(a, "period", json_object_new_string(period[i]));
+			json_object_object_add(a, "limit", json_object_new_int(1));
+			if (daemon_call_args("channel_history", a, &r, 4000) == CALL_OK)
+				json_object_object_add(hist, period[i], r);
+			json_object_put(a);
+		}
+	}
+	json_object_object_add(f, "history", hist);
+	out = mm_overview_build(f, ru);
+	json_object_put(f);
+	return out;
+}
+
+/* `diag overview`: the common part alone, for the bot's report of several modems */
+static int cmd_diag_overview(bool ru)
+{
+	char salt[64];
+	json_object *o = json_object_new_object(), *v = overview_of(ru);
+
+	json_object_object_add(o, "summary", json_object_get(json_object_object_get(v, "summary")));
+	json_object_object_add(o, "schema", json_object_new_int(1));
+	json_object_object_add(o, "kind", json_object_new_string("medvemodem-diag-overview"));
+	json_object_object_foreach(v, k, x)
+		if (strcmp(k, "summary"))
+			json_object_object_add(o, k, json_object_get(x));
+	json_object_put(v);
+	if (!read_salt(salt, sizeof(salt))) {
+		json_object_put(o);
+		fprintf(stderr, "medvemodem: no randomness for the diagnostic salt; refusing to write an unsalted bundle\n");
+		return 1;
+	}
+	mm_diag_sanitize(o, salt);
+	print(o);
+	json_object_put(o);
+	return 0;
+}
+
+/* overview: NULL, or the language of the common part put into this modem's report, the summary first */
+static int cmd_diag_profile(const char *id, const char *label, bool to_stdout, bool with_at, const char *overview)
 {
 	json_object *res = NULL, *rec = NULL, *events = NULL, *engine = json_object_new_object(), *bundle, *klog, *sys;
 	struct mm_registry reg = { 0 };
@@ -1010,6 +1110,18 @@ static int cmd_diag_profile(const char *id, const char *label, bool to_stdout, b
 		fprintf(stderr, "medvemodem: no randomness for the diagnostic salt; refusing to write an unsalted bundle\n");
 		rc = 1;
 		goto out;
+	}
+	if (overview) {
+		json_object *v = overview_of(!strcmp(overview, "ru")), *o = json_object_new_object();
+
+		json_object_object_foreach(v, k, x)
+			if (!strcmp(k, "summary") || !strcmp(k, "router") || !strcmp(k, "stability"))
+				json_object_object_add(o, k, json_object_get(x));
+		json_object_put(v);
+		json_object_object_foreach(bundle, k2, x2)
+			json_object_object_add(o, k2, json_object_get(x2));
+		json_object_put(bundle);
+		bundle = o;
 	}
 	mm_diag_sanitize(bundle, salt);
 	if (to_stdout) {
@@ -1388,12 +1500,14 @@ static int cmd_diag_quick(void)
 
 static int cmd_diag(int argc, char **argv)
 {
-	const char *label = "profile";
+	const char *label = "profile", *overview = NULL;
 	bool to_stdout = false, with_at = false;
 	int i;
 
 	if (argc == 3 && !strcmp(argv[2], "quick"))
 		return cmd_diag_quick();
+	if (argc >= 3 && !strcmp(argv[2], "overview") && (argc == 3 || (argc == 5 && !strcmp(argv[3], "--lang"))))
+		return cmd_diag_overview(argc == 5 && !strcmp(argv[4], "ru"));
 	if (argc == 5 && !strcmp(argv[2], "diff"))
 		return cmd_diag_diff(argv[3], argv[4]);
 	if (argc >= 4 && !strcmp(argv[2], "profile")) {
@@ -1406,12 +1520,14 @@ static int cmd_diag(int argc, char **argv)
 				to_stdout = true;
 			else if (!strcmp(argv[i], "--at"))
 				with_at = true;
+			else if (!strcmp(argv[i], "--overview") && i + 1 < argc && (!strcmp(argv[i + 1], "en") || !strcmp(argv[i + 1], "ru")))
+				overview = argv[++i];
 			else if (!strcmp(argv[i], "--label") && i + 1 < argc && strspn(argv[i + 1], "abcdefghijklmnopqrstuvwxyz0123456789-_") == strlen(argv[i + 1]) && *argv[i + 1])
 				label = argv[++i];
 			else
 				return -1;
 		}
-		return cmd_diag_profile(argv[3], label, to_stdout, with_at);
+		return cmd_diag_profile(argv[3], label, to_stdout, with_at, overview);
 	}
 	return -1;
 }
@@ -1454,7 +1570,8 @@ static void usage(FILE *f)
 		"       medvemodem uplink\n"
 		"       medvemodem events <device-id|attachment-id> [--text|--json]\n"
 		"       medvemodem diag quick\n"
-		"       medvemodem diag profile <device-id|attachment-id> [--before|--after|--label NAME] [--stdout] [--at]\n"
+		"       medvemodem diag profile <device-id|attachment-id> [--before|--after|--label NAME] [--stdout] [--at] [--overview en|ru]\n"
+		"       medvemodem diag overview [--lang en|ru]\n"
 		"       medvemodem diag diff <bundle-a.json> <bundle-b.json>\n"
 		"       medvemodem dns-check <netdev> [<operator-dns>] [--path-ms=N]\n"
 		"       medvemodem web-signal <host> <netdev|-> <huawei|zte|mark|auto> <state-file> [fresh]   (the web password on stdin)\n"
@@ -1895,6 +2012,7 @@ int main(int argc, char **argv)
 			if (fgets(line, sizeof(line), stdin))
 				req = json_tokener_parse(line);
 		}
+		a.no_send = json_object_get_string(json_object_object_get(req, "no_send"));
 		r = mm_web_sms(&a, argv[6], json_object_get_string(json_object_object_get(req, "number")),
 			       json_object_get_string(json_object_object_get(req, "text")), index);
 		explicit_bzero(pw, sizeof(pw));

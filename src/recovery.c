@@ -12,6 +12,7 @@
 #define MM_REC_KEEP 20
 #define MM_5M_MS 300000LL
 #define MM_1H_MS 3600000LL
+#define MM_24H_MS 86400000LL
 
 static const char *const names[MM_REC_LEVELS] = {
 	"observe", "session", "control", "radio", "soft-reset", "rebind", "usb-reset", "power"
@@ -218,9 +219,17 @@ const char *mm_recovery_gate(json_object *state, json_object *profile, const cha
 	if (level < MM_REC_DISRUPTIVE)
 		return NULL;
 	if (automatic && json_object_get_boolean(get(state, "manual_required"))) {
-		snprintf(buf, size, "manual recovery required after %lld failed attempts",
-			 num(state, "consecutive_failures"));
-		return buf;
+		/* a modem hung in its driver was left alone for six hours after two resets that did not help (a tester's
+		 * DW5821e, 2026-12-23): once an hour it is tried again, a few times a day */
+		if (now_ms - num(get(state, "last_failure"), "m") < cfg->manual_s * 1000LL) {
+			snprintf(buf, size, "manual recovery required after %lld failed attempts",
+				 num(state, "consecutive_failures"));
+			return buf;
+		}
+		if ((n = count_since(state, MM_REC_SOFT_RESET, MM_REC_LEVELS, now_ms - MM_24H_MS)) >= cfg->cap_day) {
+			snprintf(buf, size, "%d modem resets in the last 24 hours did not help", n);
+			return buf;
+		}
 	}
 	if (cool > now_ms) {
 		snprintf(buf, size, "cooling down for %lld s after a failed attempt", (cool - now_ms + 999) / 1000);

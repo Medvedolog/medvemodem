@@ -53,7 +53,8 @@ function movable(order, at, to) {
 function line(s, p, n) {
     let id = ui.pathModem(s, p), d = id ? s.devices[id] : null, q = d ? ui.sigPct(d) : null, k = d?.quota;
     let facts = ui.joined([q != null ? '📶 ' + q + ' %' : null, p.ms != null ? int(p.ms) + T(' ms', ' мс') : null,
-                           p.today != null ? T('today ', 'сегодня ') + ui.bytes(p.today) : null]), now = ui.rateWords(s.rates?.[p.device]);
+                           p.today != null ? T('today ', 'сегодня ') + ui.bytes(p.today) : null,
+                           ui.phoneWords(d?.phone || s.phones?.[p.device])]), now = ui.rateWords(s.rates?.[p.device]);
     let limit = k?.state && k.state != 'none' ? T('limit: ', 'лимит: ') + ui.quotaWords(k) : null;
     let main = p.role == 'carrying' && p.reach == 'available', plain = main || p.role == 'backup_ready';
     return n + '. ' + (ui.NET_DOT[p.reach] || '⚪') + ' ' + ui.B(ui.channelName(s, p)) + (d && ui.opName(d) ? ' · ' + ui.opName(d) : '') +

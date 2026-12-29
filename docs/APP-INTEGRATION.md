@@ -93,7 +93,7 @@ curl -s http://192.168.1.1/ubus -d '{"jsonrpc":"2.0","id":1,"method":"call","par
 
 | Группа | Методы `medvemodem` |
 |---|---|
-| `medvemodem-app` (всегда) | чтение: `status`, `devices`, `device`, `uplink`, `events`, `radio`, `cells`, `sim_slots`, `sim_watch`, `signal_history`, `traffic_history`, `metrics`, `sms_list`, `ussd_status`; действия: `aim`, `check`, `connect`, `recover`, `reregister`, `radio_set`, `radio_confirm`, `sms_send`, `sms_delete`, `ussd_start`, `ussd_respond`, `ussd_cancel`; `file exec` только `bg speedtest`. Настройки (`uci`) не выдаются: там пароли веб-модемов, PIN SIM и пароли прокси; имя модема приходит в записи `device` (`name`) |
+| `medvemodem-app` (всегда) | чтение: `status`, `devices`, `device`, `uplink`, `events`, `radio`, `cells`, `sim_slots`, `sim_watch`, `signal_history`, `traffic_history`, `metrics`, `sms_list`, `ussd_status`; действия: `aim`, `check`, `connect`, `recover`, `reregister`, `radio_set`, `radio_confirm`, `sms_send`, `sms_delete`, `ussd_start`, `ussd_respond`, `ussd_cancel`, с r71 `priority` и `phone_report`; `file exec` только `bg speedtest`. Настройки (`uci`) не выдаются: там пароли веб-модемов, PIN SIM и пароли прокси; имя модема приходит в записи `device` (`name`) |
 | `medvemodem-app-at` (по галочке) | `at_command`, `at_history` |
 
 Код 6 на методе — его нет в выданных группах (например, AT без галочки): скройте функцию.
@@ -102,6 +102,9 @@ curl -s http://192.168.1.1/ubus -d '{"jsonrpc":"2.0","id":1,"method":"call","par
 
 1. `medvemodem status` → `version` (версия движка, например `0.16.0_alpha1-r58`), `devices` (сколько модемов),
    `modemmanager.backend`. Код 4 — MedveModem не установлен или не запущен.
+   С r71 в ответе есть `app` {`level`, `can`}: что умеет эта сборка, угадывать по номеру версии не нужно. `can` — список слов
+   (`aim`, `priority`, `priority_who`, `radio_confirm`, `sim_watch`, `channel_history`, `phone_report`), новые только добавляются.
+   `level` (сейчас 1) растёт, когда что-то переименовано или убрано. Нет `app` — движок старше r71.
 2. `medvemodem devices` → `{devices: [запись, …]}`. С `{"absent": true}` — и отключённые модемы (их карточки серые).
 3. Ключ модема — `device_id` (например `usb-serial:790cac97` или `usb-port:platform/soc/5200000.usb@1.2`). Он стабилен
    между перезагрузками; используйте его как `id` во всех вызовах. Имя для экрана: `name` (имя, данное владельцем), иначе
@@ -240,7 +243,22 @@ aim {id, action:"stop"}                 → в конце
 `signal_history {id, range:"5m"|"1h"|"24h"}` → `points` [{t, lte_rsrp, lte_sinr, nr_rsrp, …}] для графиков;
 `traffic_history {id, range}`; `events {id, limit:50}` → журнал модема, новые сверху.
 
-### 7.10. AT-консоль (только с галочкой)
+### 7.10. Основной канал и порядок резервов (с r71)
+
+`priority {order:["<device_id основного>", "<второго>", …], who:"<имя приложения>"}` → `{result, reason, routes, items}`.
+Сеть не перезагружается, модемы не переподключаются; ответ приходит не позже чем через ~10 с. Имя из `who` видно в журнале
+модема.
+
+- Передавайте все модемы в нужном порядке. Проводной канал — `"iface:<имя интерфейса>"`; не указан — останется на своём месте.
+- `done` — готово; `busy` — повторить через пару секунд; `refused` — модем заморожен владельцем; `failed` — показать `reason`.
+- Нынешний порядок — `connection.metric` записей, кто несёт трафик — `uplink` → `carrier`.
+- Код 6 — движок старше r71: написать «нужна новая версия MedveModem», не заменять это перезагрузкой сети.
+
+### 7.11. Телеметрия телефона, который раздаёт интернет (с r71)
+
+`phone_report` раз в 10 с: сигнал, сота, заряд и температура самого телефона. Формат и правила — `PHONE-TELEMETRY-TZ.md`.
+
+### 7.12. AT-консоль (только с галочкой)
 
 `at_command {id, command:"AT+CSQ", timeout_ms:5000}` → `{ok, final, lines, elapsed_ms}` или `{refused, reason}`
 (опасные команды и AT рядом с ModemManager движок отклоняет). `at_history {id}` — команды за сутки. Код 6 — галочка

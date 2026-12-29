@@ -16,6 +16,7 @@ const TOGGLES = {
     s:['events', 'services', ['Service restarts', 'Перезапуски служб'], '1'],	/* ModemManager, QModem */
     k:['events', 'kernel', ['Router hardware', 'Сбои роутера'], '1'],	/* the kernel's words: dead USB controller, voltage, hangs */
     // the owner, 2026-12-21: the router's and the modems' heat, the memory running out, a stuck processor
+    g:['events', 'recovery', ['Modem did not recover', 'Модем не восстановился сам'], '1'],	/* the engine's health.gave_up */
     t:['events', 'health', ['Heat, memory and processor', 'Перегрев, память и процессор'], '1'],
     q:['events', 'quota', ['Data caps', 'Лимиты трафика'], '1'],
     r:['events', 'restart', ['Startup summary', 'Сводка при запуске'], '1'],	/* «MedveModem restarted» */
@@ -138,6 +139,7 @@ function notifyPage(n, note) {
                 // «Сбои роутера» was in TOGGLES, rpcd and LuCI but never a button here (audit r29dev BOT-02)
                 [{text:dotted(n, 'w'), callback_data:'gt:w'}, {text:dotted(n, 'k'), callback_data:'gt:k'}],
                 // on a row of its own, it is long; never drawn before r70 (the owner's render of the screens, 2026-12-22)
+                [{text:dotted(n, 'g'), callback_data:'gt:g'}],
                 [{text:dotted(n, 't'), callback_data:'gt:t'}]];
     if (n.sms_allowed) push(rows, [{text:dotted(n, 'f'), callback_data:'gt:f'}]);
     push(rows, [{text:dotted(n, 'h'), callback_data:'gt:h'}, {text:'⏰ ' + quietSpan(n.events), callback_data:'gq'}]);

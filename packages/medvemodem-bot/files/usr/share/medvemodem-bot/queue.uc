@@ -34,6 +34,8 @@ const METHODS = {sendMessage:true, editMessageText:true, answerCallbackQuery:tru
 // the calls that make a new message: cut off without an answer, they may have arrived, so they are not sent again
 // (second audit 2026-10-21: a document was retried as harmless and could come twice)
 const CREATES = {sendMessage:true, sendDocument:true};
+// an hour, then a notice is stale; a modem that needs hands is told whenever a way out appears (r71: a router at the dacha)
+function expired(item, now) { return now - item.created > (item.keep ? 3 * 86400 : 3600); }
 function validMarkup(markup) {
     return markup == null || type(markup) == 'object' && length(sprintf('%J', markup)) <= 4096;
 }
@@ -64,7 +66,7 @@ function restoreQueue() {
             let method = x.method || 'sendMessage';
             if (!METHODS[method] || method == 'answerCallbackQuery' || !validMarkup(x.markup)) continue;
             if (method == 'editMessageText' && (type(x.edit) != 'int' || x.edit < 1)) continue;
-            if (type(x.created) != 'int' || time() - x.created > 3600 || x.created > time()) continue;
+            if (type(x.created) != 'int' || expired(x, time()) || x.created > time()) continue;
             if (x.status != 'pending' && x.status != 'uncertain' && x.status != 'inflight') continue;
             if (state.queueBytes + length(x.text) > 262144) break;
             // a document: its file, the bot's own log-*.txt, back with it; without it the item cannot be sent
@@ -74,6 +76,7 @@ function restoreQueue() {
                         status:x.status, created:x.created};
             if (x.reply === true) item.reply = true;
             if (x.silent === true) item.silent = true;
+            if (x.keep === true) item.keep = true;
             if (x.resent === true) item.resent = true;
             if (item.status == 'inflight') {
                 if (CREATES[method]) markUnsure(item);
@@ -104,7 +107,7 @@ function prune() {
     let now = time();
     let valid = [], total = 0, changed = false;
     for (let item in state.queue) {
-        if (now - item.created > 3600) {
+        if (expired(item, now)) {
             if (item.status == 'uncertain' && state.uncertain > 0) state.uncertain--;
             forget(item);
             state.dropped++; changed = true; continue;
@@ -175,6 +178,7 @@ function enqueue(text, priority, extra) {
     if (extra.raw) item.secret = true;
     if (extra.reply) item.reply = true;
     if (extra.silent) item.silent = true;
+    if (extra.keep) item.keep = true;
     // a notification, not an answer to the admin
     if (method == 'sendMessage' && !extra.reply && quietHours(time()) && !(extra.critical && live.notices.quiet_urgent != '0')) item.silent = true;
     if (type(extra.file) == 'string') { item.file = extra.file; item.filename = extra.filename; }

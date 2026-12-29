@@ -218,6 +218,9 @@ json_object *mm_registry_apply(struct mm_registry *r, json_object *scan, long lo
 			json_object *nrec = make_record(seen, gen, first, change);
 
 			json_object_object_add(nrec, "born", json_object_new_int64(old ? int_of(old, "born") : gen));
+			/* the port it came from, while it stays in this one: a pass must not wipe it before the bot has read it */
+			if (old && bool_of(old, "present") && str_of(old, "moved_from"))
+				json_object_object_add(nrec, "moved_from", json_object_new_string(str_of(old, "moved_from")));
 			json_object_object_add(r->devices, id, nrec);
 		}
 		if (what) {

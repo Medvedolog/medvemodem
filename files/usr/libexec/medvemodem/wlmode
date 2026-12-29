@@ -13,6 +13,8 @@
 #        lan the LAN prefix and with router «@system» (forkop) go into the section's fully_routed_ips, the manager
 #        reloads; podkop-exp has no «@system»: apk/opkg/curl go through the section's mixed proxy (profile.d).
 #        What was added is kept in the ledger first, so off and a crash give back exactly that.
+#        No server answers, asked twice: the first is pinned, the LAN and the router stay out ("whole":"no_server", "wait"
+#        in the ledger) until a check finds one alive (the owner, 2026-12-25)
 #   wlmode guard <mgr> <section> [<direct>] {"why":""} or {"why":"none|missing|off|not_direct|below"}: whether the «direct»
 #        section keeps the manager's direct traffic out of <section> once the whole LAN goes into it (the owner,
 #        2026-12-06: «не пускать КиноПоиск, Яндекс, Госуслуги, MAX ни без, ни под БС через прокси»); <direct> defaults to
@@ -24,7 +26,10 @@
 #        podkop-exp names no connections on ubus: its running configuration (RAM) gives the Clash API and its key
 #   wlmode check                          the pinned server still answers, else the next one of the ledger's list; with the
 #        LAN or the router routed whole, a site of the probe list that went through the tunnel takes them out of it until
-#        the mode turns off ("leak" in the ledger; "whole":"leak" and "leak" in every answer, "dropped" true the once)
+#        the mode turns off ("leak" in the ledger; "whole":"leak" and "leak" in every answer, "dropped" true the once);
+#        no server alive three checks in a row, the LAN and the router go out of the tunnel and wait for one; none of the
+#        chosen in the section any more («gone»), the manager's own choice carries it while it answers;
+#        the LAN or the router waiting for a server ("wait") goes in, by «on» and all its guards, once one answers
 #   wlmode off                            the ledger undone: automatic choice back, our values out of the list
 #   wlmode status                         the ledger, or {}
 #   wlmode hints <mgr>                    {"hints":{"<server>":true|false}}: the server's address in the community's
@@ -53,6 +58,8 @@ CIDR=${MEDVEMODEM_WLMODE_CIDR:-/tmp/medvemodem/wl-cidr.txt}
 RUNCONF=${MEDVEMODEM_PODKOP_RUNCONF:-/var/run/podkop/config.json}
 CURL=${MEDVEMODEM_CURL:-curl}
 UCI_SAVED=${MEDVEMODEM_UCI_SAVEDIR:-/tmp/.uci}	# uci's own staging directory (raise)
+DEAD_CHECKS=3	# checks in a row with no server alive before the LAN goes out of the tunnel (the owner, 2026-12-26)
+AGAIN_S=${MEDVEMODEM_WLMODE_AGAIN_S:-5}	# before the silent servers are asked once more
 TMPD=${MEDVEMODEM_WLMODE_TMP:-/tmp/medvemodem}
 
 esc() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
@@ -118,6 +125,11 @@ delay() {	# <mgr> <server>: ms or nothing
 	case "$_n" in ''|*[!0-9]*|0) return 1 ;; esac
 	echo "$_n"
 }
+
+# the servers a group has now, one a line: a subscription drops some, and forkop's controller call does not say that it
+# refused one that is gone (a tester, 2026-12-26: a server gone for two days shown as the mode's). Nothing read: not known
+members() { jsonfilter -s "$(proxies "$1")" -e "@.proxies[\"$(esc "$2")\"].all[*]" 2>/dev/null; }
+there() { [ -z "$all" ] || printf '%s\n' "$all" | grep -Fqx -e "$1"; }
 
 pin() {	# <mgr> <group> <server or empty for the automatic choice>
 	case "$1" in
@@ -187,15 +199,15 @@ pretty() {	# <mgr> <tag>
 }
 
 # the ledger, written whole and atomically: false when it could not be (then nothing of the manager is touched)
-ledger_write() {	# <mgr> <section> <group> <server> <servers, one a line> <added words> <profile 0|1> <since> <reload 0|1> [<leak>]
+ledger_write() {	# <mgr> <section> <group> <server> <servers, one a line> <added words> <profile 0|1> <since> <reload 0|1> [<leak>] [<wait>]
 	_sv=''
 	while read -r _t; do [ -n "$_t" ] && _sv="$_sv${_sv:+,}\"$(esc "$_t")\""; done <<EOF
 $5
 EOF
 	_ad=''; for _v in $6; do _ad="$_ad${_ad:+,}\"$(esc "$_v")\""; done
 	mkdir -p "$(dirname "$LEDGER")" || return 1
-	printf '{"manager":"%s","section":"%s","group":"%s","server":"%s","label":"%s","servers":[%s],"added":[%s],"profile":%s,"since":%s,"reload":%s,"leak":"%s"}\n' \
-		"$1" "$2" "$(esc "$3")" "$(esc "$4")" "$(esc "$(pretty "$1" "$4")")" "$_sv" "$_ad" "$7" "${8:-0}" "${9:-0}" "$(esc "${10:-}")" >"$LEDGER.tmp" &&
+	printf '{"manager":"%s","section":"%s","group":"%s","server":"%s","label":"%s","servers":[%s],"added":[%s],"profile":%s,"since":%s,"reload":%s,"leak":"%s","wait":"%s"}\n' \
+		"$1" "$2" "$(esc "$3")" "$(esc "$4")" "$(esc "$(pretty "$1" "$4")")" "$_sv" "$_ad" "$7" "${8:-0}" "${9:-0}" "$(esc "${10:-}")" "${11:-}" >"$LEDGER.tmp" &&
 		mv "$LEDGER.tmp" "$LEDGER" || { rm -f "$LEDGER.tmp"; return 1; }
 }
 lf() { jsonfilter -i "$LEDGER" -e "$1" 2>/dev/null; }
@@ -337,19 +349,40 @@ probe_hosts() {	# <mgr> <hosts, one a line>
 	rm -f "$_f" "$_f.raw"
 }
 
-# the LAN and the router out of the section, kept out until off: a site of the probe list went through the tunnel
-drop_whole() {	# <the site>
+# the LAN and the router out of the section: a site of the probe list went through the tunnel (kept out until off), or no
+# server answers any more (in again by the check that finds one alive)
+drop_whole() {	# <the site> [<wait>]
 	_m=$(lf '@.manager'); _s=$(lf '@.section'); _ch=0
+	if [ "$(lf '@.reload')" = 1 ]; then
+		# one begun before and not finished (the manager did not reload, the helper was killed): what is staged in this
+		# option is that run's own, the settings were clean when it began
+		_ch=1; uci -q revert "$_m.$_s.fully_routed_ips"
+	fi
 	! staged "$_m" || return 1
+	# the intent first: whatever breaks below, the next check goes on from here (the r71 audit: a reload that failed was
+	# never asked again, the LAN stayed in the dead tunnel and the page said it was out)
+	ledger_write "$_m" "$_s" "$(lf '@.group')" "$(lf '@.server')" "$(lf '@.servers[*]')" "$(lf '@.added[*]' | tr '\n' ' ')" "$(lf '@.profile')" "$(lf '@.since')" 1 "$1" "${2:-}" || return 1
 	for _v in $(lf '@.added[*]'); do
 		has "$_m" "$_s" "$_v" || continue
-		uci del_list "$_m.$_s.fully_routed_ips=$_v" && _ch=1 || return 1
+		uci del_list "$_m.$_s.fully_routed_ips=$_v" && _ch=1 || { uci -q revert "$_m.$_s.fully_routed_ips"; return 1; }
 	done
 	[ "$(lf '@.profile')" != 1 ] || rm -f "$PROFILE"
-	[ "$_ch" = 0 ] || uci commit "$_m" || return 1
-	ledger_write "$_m" "$_s" "$(lf '@.group')" "$(lf '@.server')" "$(lf '@.servers[*]')" '' 0 "$(lf '@.since')" "$_ch" "$1" || return 1
+	[ "$_ch" = 0 ] || uci commit "$_m" || { uci -q revert "$_m.$_s.fully_routed_ips"; return 1; }
+	ledger_write "$_m" "$_s" "$(lf '@.group')" "$(lf '@.server')" "$(lf '@.servers[*]')" '' 0 "$(lf '@.since')" "$_ch" "$1" "${2:-}" || return 1
 	[ "$_ch" = 0 ] || reload_manager "$_m" || return 1
-	ledger_write "$_m" "$_s" "$(lf '@.group')" "$(lf '@.server')" "$(lf '@.servers[*]')" '' 0 "$(lf '@.since')" 0 "$1"
+	ledger_write "$_m" "$_s" "$(lf '@.group')" "$(lf '@.server')" "$(lf '@.servers[*]')" '' 0 "$(lf '@.since')" 0 "$1" "${2:-}"
+}
+
+# a server answers again: the LAN and the router that waited for it go in by «on» with the ledger's own words, so every
+# guard is asked anew. Its answer is the check's; one it could not finish leaves the wait for the next check
+waited() {
+	set --
+	while read -r _t; do [ -z "$_t" ] || set -- "$@" "$_t"; done <<EOF
+$(lf '@.servers[*]')
+EOF
+	_o=$("$0" on "$m" "$(lf '@.section')" "${wt%?}" "${wt#?}" "$@") && { printf '%s\n' "$_o"; exit 0; }
+	_e=$(jf "$_o" '@.error')
+	printf '{"ok":false,"server":"%s","error":"%s"%s}\n' "$(esc "$cur")" "$(esc "${_e:-the helper failed}")" "$wj"; exit 1
 }
 
 undo() {
@@ -385,8 +418,8 @@ undo() {
 			_rl=1; UNDO_ERR=${UNDO_ERR:-"the manager did not reload"}
 		fi
 	fi
-	if [ -z "$UNDO_ERR" ]; then rm -f "$LEDGER"; return 0; fi
-	ledger_write "$_m" "$_s" "$_g" "$(lf '@.server')" "$(lf '@.servers[*]')" "$_left" "$_prof" "$(lf '@.since')" "$_rl" "$(lf '@.leak')"
+	if [ -z "$UNDO_ERR" ]; then rm -f "$LEDGER" "$LEDGER.dead"; return 0; fi
+	ledger_write "$_m" "$_s" "$_g" "$(lf '@.server')" "$(lf '@.servers[*]')" "$_left" "$_prof" "$(lf '@.since')" "$_rl" "$(lf '@.leak')" "$(lf '@.wait')"
 	return 1
 }
 
@@ -482,14 +515,27 @@ on)
 		undo || fail "the whitelist mode in $(lf '@.manager') $(lf '@.section') could not be given back first: $UNDO_ERR"
 	fi
 	g=$(group_of "$m" "$s")
-	pick='' ms=null list=''
+	pick='' ms=null list='' first='' gone=0
+	[ "$nat" = 1 ] && all='' || all=$(members "$m" "$g")
 	for t in "$@"; do
 		list="$list$t
 "
 		[ -n "$pick" ] || [ "$nat" = 1 ] && continue
+		there "$t" || continue
+		first=${first:-$t}
 		d=$(delay "$m" "$t") && { pick=$t; ms=$d; }
 	done
-	[ -n "$pick" ] || [ "$nat" = 1 ] || pick=$1	# the fallback rows choose: no server of ours (an empty one in the ledger)
+	# none of the chosen is in the section any more: the manager's own choice carries it, told by its group's delay
+	if [ -z "$first" ] && [ "$nat" = 0 ]; then gone=1; d=$(delay "$m" "$g") && ms=$d; fi
+	# the whole LAN is not sent into a dead tunnel (the owner, 2026-12-25), and one failed round is not a dead tunnel
+	silent=0
+	if [ -z "$pick" ] && [ "$ms" = null ] && [ "$nat" = 0 ] && { [ "$lan" = 1 ] || [ "$router" = 1 ]; }; then
+		sleep "$AGAIN_S"
+		if [ "$gone" = 1 ]; then d=$(delay "$m" "$g") && ms=$d
+		else for t in "$@"; do there "$t" && d=$(delay "$m" "$t") && { pick=$t; ms=$d; break; }; done; fi
+		[ "$ms" != null ] || silent=1
+	fi
+	[ -n "$pick" ] || [ "$nat" = 1 ] || pick=$first	# the fallback rows choose: no server of ours (an empty one in the ledger)
 	added='' oprof=0 since=$(date +%s)
 	if [ -f "$LEDGER" ]; then
 		added=$(lf '@.added[*]' | tr '\n' ' '); oprof=$(lf '@.profile'); since=$(lf '@.since')
@@ -497,7 +543,7 @@ on)
 	fi
 	# the whole LAN and the router only behind the direct section (FR-1.0b/c of docs/WL-ROUTING-AND-SERVER-CHECKS-TZ.md):
 	# refused, said why, the server pinned all the same (the owner, 2026-12-06: «отказаться и подсказать»)
-	whole=''
+	whole='' wait=''
 	if [ "$lan" = 1 ] || [ "$router" = 1 ]; then
 		dsec=$(uci -q get medvemodem.wlmode.direct)
 		if [ -n "$dsec" ] || [ "$(uci -q get medvemodem.wlmode.unguarded)" != 1 ]; then
@@ -505,6 +551,8 @@ on)
 		fi
 		# a site of the probe list went through the tunnel since the mode turned on: the LAN stays out until off
 		lk=''; [ -n "$whole" ] || [ ! -f "$LEDGER" ] || { lk=$(lf '@.leak'); [ -z "$lk" ] || whole=leak; }
+		# routed whole already (a save applied while the mode is on): left as it is
+		[ -n "$whole" ] || [ "$silent" = 0 ] || [ -n "${added# }" ] || [ "$oprof" = 1 ] || { whole=no_server; wait=$lan$router; }
 		[ -z "$whole" ] || { lan=0; router=0; }
 	fi
 	want=''
@@ -521,7 +569,7 @@ on)
 	[ "$oprof" = 1 ] || [ "$wprof" = 1 ] && lp=1 || lp=0
 	# a pin refused changed nothing: the ledger as it was (none when the mode was off), or a restart reads the mode on
 	had=0; [ -f "$LEDGER" ] && cp -p "$LEDGER" "$LEDGER.prev" 2>/dev/null && had=1
-	ledger_write "$m" "$s" "$g" "$pick" "$list" "$added $new" "$lp" "$since" 0 "${lk:-}" || { rm -f "$LEDGER.prev"; fail "the ledger could not be written: nothing changed"; }
+	ledger_write "$m" "$s" "$g" "$pick" "$list" "$added $new" "$lp" "$since" 0 "${lk:-}" "$wait" || { rm -f "$LEDGER.prev"; fail "the ledger could not be written: nothing changed"; }
 	if [ -n "$pick" ] && ! pin "$m" "$g" "$pick"; then
 		if [ "$had" = 1 ]; then mv "$LEDGER.prev" "$LEDGER"; else rm -f "$LEDGER"; fi
 		fail "the manager did not take the server"
@@ -547,14 +595,15 @@ on)
 	if [ "$changed" = 1 ]; then
 		uci commit "$m" || fail "uci commit $m failed"
 	fi
-	ledger_write "$m" "$s" "$g" "$pick" "$list" "$keep" "$wprof" "$since" "$changed" "${lk:-}" || fail "the ledger could not be written"
+	ledger_write "$m" "$s" "$g" "$pick" "$list" "$keep" "$wprof" "$since" "$changed" "${lk:-}" "$wait" || fail "the ledger could not be written"
 	if [ "$changed" = 1 ]; then
 		reload_manager "$m" || fail "the manager did not reload"
-		ledger_write "$m" "$s" "$g" "$pick" "$list" "$keep" "$wprof" "$since" 0 "${lk:-}" || fail "the ledger could not be written"
+		ledger_write "$m" "$s" "$g" "$pick" "$list" "$keep" "$wprof" "$since" 0 "${lk:-}" "$wait" || fail "the ledger could not be written"
 	fi
 	a=''; for v in $keep; do a="$a${a:+,}\"$(esc "$v")\""; done
-	printf '{"ok":true,"server":"%s","label":"%s","delay_ms":%s,"added":[%s],"profile":%s,"native":%s,"whole":"%s","leak":"%s"}\n' "$(esc "$pick")" "$(esc "$(pretty "$m" "$pick")")" "$ms" "$a" "$wprof" \
-		"$([ "$nat" = 1 ] && echo true || echo false)" "$whole" "$(esc "${lk:-}")" ;;
+	printf '{"ok":true,"server":"%s","label":"%s","delay_ms":%s,"added":[%s],"profile":%s,"native":%s,"whole":"%s","leak":"%s","gone":%s}\n' "$(esc "$pick")" "$(esc "$(pretty "$m" "$pick")")" "$ms" "$a" "$wprof" \
+		"$([ "$nat" = 1 ] && echo true || echo false)" "$whole" "$(esc "${lk:-}")" "$([ "$gone" = 1 ] && echo true || echo false)"
+	rm -f "$LEDGER.dead" ;;
 guard)
 	case "$2" in podkop|forkop) ;; *) fail "no such manager" 2 ;; esac
 	plain "$3" || fail "bad section" 2
@@ -582,7 +631,9 @@ check)
 	m=$(jsonfilter -i "$LEDGER" -e '@.manager'); g=$(jsonfilter -i "$LEDGER" -e '@.group'); cur=$(jsonfilter -i "$LEDGER" -e '@.server')
 	# FR-1.0d: the LAN or the router routed whole and a site of the probe list leaving through the tunnel: taken out of it
 	# (the owner, 2026-12-06: «не пускать … Госуслуги … ни без, ни под БС через прокси, чтобы не спалить его»)
-	wj=''; lk=$(lf '@.leak'); dropped=false
+	wj=''; lk=$(lf '@.leak'); dropped=false; pend=0
+	# a way out begun and not finished: the first thing to do
+	if [ "$(lf '@.reload')" = 1 ] && [ -n "$lk$(lf '@.wait')" ]; then drop_whole "$lk" "$(lf '@.wait')" || pend=1; fi
 	if [ -z "$lk" ] && [ -n "$(lf '@.added[*]')" ] && hs=$(probe_list) && [ -n "$hs" ]; then
 		bad=$(probe_hosts "$m" "$hs" | sed -n 's/^\([^# ][^ ]*\) tunnel$/\1/p' | head -n 1)
 		if [ -n "$bad" ]; then
@@ -591,20 +642,55 @@ check)
 		fi
 	fi
 	[ -z "$lk" ] || wj=",\"whole\":\"leak\",\"leak\":\"$(esc "$lk")\",\"dropped\":$dropped"
+	wt=$(lf '@.wait')
+	case "$wt" in 01|10|11) wj=',"whole":"no_server"' ;; *) wt='' ;; esac
+	[ "$pend" = 0 ] || wj=',"kept":true'
 	# no server of ours: the manager's fallback rows choose
-	[ -n "$cur" ] || { echo "{\"ok\":true,\"native\":true$wj}"; exit 0; }
-	d=$(delay "$m" "$cur") && { echo "{\"ok\":true,\"server\":\"$(esc "$cur")\",\"label\":\"$(esc "$(pretty "$m" "$cur")")\",\"delay_ms\":$d$wj}"; exit 0; }
+	[ -n "$cur" ] || [ -n "$(lf '@.servers[*]')" ] || { echo "{\"ok\":true,\"native\":true$wj}"; exit 0; }
+	all=$(members "$m" "$g") gone=1
+	[ -z "$cur" ] || ! there "$cur" || gone=0
+	if [ "$gone" = 0 ] && d=$(delay "$m" "$cur"); then
+		rm -f "$LEDGER.dead"
+		[ -z "$wt" ] || waited
+		echo "{\"ok\":true,\"server\":\"$(esc "$cur")\",\"label\":\"$(esc "$(pretty "$m" "$cur")")\",\"delay_ms\":$d$wj}"; exit 0
+	fi
 	pick='' ms=null
 	# names of a subscription carry spaces and flags: one a line
 	while read -r t; do
 		[ -n "$t" ] && [ "$t" != "$cur" ] && [ -z "$pick" ] || continue
+		there "$t" || continue
+		gone=0
 		d=$(delay "$m" "$t") && { pick=$t; ms=$d; }
 	done <<EOF
 $(jsonfilter -i "$LEDGER" -e '@.servers[*]' 2>/dev/null)
 EOF
-	[ -n "$pick" ] || { echo "{\"ok\":false,\"server\":\"$(esc "$cur")\",\"error\":\"no server of the list answers\"$wj}"; exit 1; }
+	if [ -z "$pick" ]; then
+		[ "$gone" = 0 ] || { cur=''; wj="$wj,\"gone\":true"; }
+		# none of the chosen is in the section any more: the manager's own choice carries it while that answers
+		if [ "$gone" = 1 ] && d=$(delay "$m" "$g"); then
+			rm -f "$LEDGER.dead"
+			[ -z "$wt" ] || waited
+			echo "{\"ok\":true,\"server\":\"\",\"delay_ms\":$d$wj}"; exit 0
+		fi
+		# the LAN and the router out of a dead tunnel, after DEAD_CHECKS in a row: one failed round is not one
+		out=$(lf '@.added[*]'); w=0; r=0
+		case "$out" in *.*|*:*) w=1 ;; esac
+		case "$out" in *@system*) r=1 ;; esac
+		[ "$(lf '@.profile')" != 1 ] || r=1
+		if [ "$w$r" != 00 ] && [ "$pend" = 0 ]; then
+			n=$(cat "$LEDGER.dead" 2>/dev/null); case "$n" in ''|*[!0-9]*) n=0 ;; esac
+			n=$((n + 1)); echo "$n" >"$LEDGER.dead"
+			if [ "$n" -ge "$DEAD_CHECKS" ]; then
+				if drop_whole '' "$w$r"; then rm -f "$LEDGER.dead"; wj="$wj,\"whole\":\"no_server\""
+				else wj="$wj,\"kept\":true"; fi
+			fi
+		fi
+		echo "{\"ok\":false,\"server\":\"$(esc "$cur")\",\"error\":\"no server of the list answers\"$wj}"; exit 1
+	fi
+	rm -f "$LEDGER.dead"
+	[ -z "$wt" ] || waited
 	pin "$m" "$g" "$pick" || fail "the manager did not take the server"
-	ledger_write "$m" "$(lf '@.section')" "$g" "$pick" "$(lf '@.servers[*]')" "$(lf '@.added[*]' | tr '\n' ' ')" "$(lf '@.profile')" "$(lf '@.since')" "$(lf '@.reload')" "$lk" ||
+	ledger_write "$m" "$(lf '@.section')" "$g" "$pick" "$(lf '@.servers[*]')" "$(lf '@.added[*]' | tr '\n' ' ')" "$(lf '@.profile')" "$(lf '@.since')" "$(lf '@.reload')" "$lk" "$wt" ||
 		fail "the ledger could not be written"
 	echo "{\"ok\":true,\"server\":\"$(esc "$pick")\",\"label\":\"$(esc "$(pretty "$m" "$pick")")\",\"delay_ms\":$ms,\"moved\":true$wj}" ;;
 probe)

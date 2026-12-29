@@ -27,6 +27,10 @@
  */
 json_object *mm_mmgr_parse(const char *buf, size_t len);
 
+/* takes «5gnr» out of a normalized modem that is on LTE and is only offered 5G (sets "nr_offered") */
+bool mm_mmgr_nr_seen(json_object *rec);	/* a serving NR cell or a level of the 5G is there */
+void mm_mmgr_nr_offered(json_object *rec);
+
 /*
  * Map modems onto present registry devices. Returns a new object:
  *   "devices":   device_id -> modem + "mapping" (exact | path-only | ports-only)

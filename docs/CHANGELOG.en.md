@@ -2,8 +2,87 @@
 
 Newest changes first. For acceptance checks specific to a build, see its release description in [GitHub Releases](https://github.com/Medvedolog/medvemodem/releases). This English history follows the [Russian changelog](CHANGELOG.md); earlier pre-release and source-only notes below are retained as historical snapshots.
 
+## 0.16.0-alpha1-r71 — 29.12.2026
+Release: `v0.16.0-alpha1-r71`
+
+- A hub or a modem moved to another USB port: the bot no longer says “unplugged for 2 min” of a modem that already works in its new place, and when it has told of the loss it tells of the return too. The notice used to stay with the old port, with no modem name and no end (modems with no serial number: FM350, DW5821e).
+- **5G on modems in MBIM mode:** «5G» is shown only while the modem really has a 5G carrier. When the cell merely offers it, the page says
+  LTE and notes the offer on its own line. Needs the `qmi-utils` package.
+- **Olax F90:** its web interface takes an SMS and never sends it. MedveModem now says so instead of «sent».
+- **HP lt4220:** the modem's page can now show its temperature.
+- **ZTE web modems:** an SMS counts as sent when the modem confirmed it, not when it was only queued. After an unclear answer an SMS or
+  a USSD code is not sent twice. With the SIM out, the last operator and signal level are no longer shown.
+- **Quectel EC200A: USSD answers and incoming SMS should no longer get lost.** Two of its ports take AT commands, but the network's
+  answers come to the main one only. That one is chosen now, not the data port. A port chosen by hand stays. Not checked on a real modem.
+- **A modem that did not recover by itself is reported.** When every automatic step is used up, or the modem did not come back
+  after a reset, the bot sends one message: the modem, its operator and interface, the reason, what was done, what to do and
+  which way the internet goes now. Without internet it waits up to 3 days for a working channel. A short SMS too, when SMS alerts
+  are on. One more message when the modem works again. It can be turned off in the notifications and in the bot's settings.
+- **The whitelist mode no longer sends the whole network into a dead tunnel.** With none of the chosen servers answering, the
+  LAN used to go into the tunnel all the same and lost the internet altogether. It now waits outside and moves in by itself
+  once a server answers. The reason is shown on the main page, in the settings and by the bot.
+- **A tunnel that dies in the middle of a whitelist no longer keeps the network with it.** With no server alive three checks in
+  a row the tunnel is turned off for the whole network and the bot says so; it comes back by itself once a server answers.
+- **The whitelist mode no longer shows a server the subscription has dropped.** It says that the chosen servers are gone from
+  the section and asks to choose others.
+- **A whitelist is no longer taken for "no internet".** Sometimes 1.1.1.1 accepts a connection and nothing opens. The modem
+  used to be reconnected and the owner told to check the balance. ya.ru and vk.com are now asked as well: when they open, the
+  link is marked as whitelisted and the modem is left alone.
+- **A modem ModemManager never takes now gets its USB reset.** After three reminders and a restart of ModemManager the service
+  used to give up. One USB reset follows now, then the modem's own reset if that did not help.
+- **Modems MedveModem dials itself (the FM350, for one) take the packet size (MTU) the operator names,** when it names one. A
+  wrong MTU can keep some sites from opening. Your own value is left alone.
+- **An FM350 after a power sag is said by name:** what happened and what to do, instead of a vague "service mode".
+- The "Settings" tab of the modem page has a gear instead of the blue, which read as the open one; the row of tabs lost a stray vertical
+  scrollbar.
+- **The version at the bottom of the main page links to its release.**
+- `medvemodem list` says `frozen` for a frozen modem instead of `unresolved`, which read as a fault.
+- A hung modem port reported by ModemManager shows on the card at once, not after the next event.
+- **A phone app can change the main channel through MedveModem,** with no network reload and no root password. The modem's
+  journal says who did it.
+- **A "Compact view" for a wide screen,** in the "Basic / Detailed" menu: less empty space, pages about 13% shorter. It is off
+  until you turn it on, the browser remembers it, and a phone looks as before.
+- **A phone that shares its internet is shown like a modem when an app that supports `phone_report` runs on it:** operator, 4G/5G,
+  signal, battery charge and temperature on the card, the modem page, the channel table and in the bot. The bot warns when the
+  phone is running down or overheats. If the app goes silent, the data disappears after 45 seconds.
+  The IMEI and the number are not sent.
+- **An SMS is neither sent twice nor counted as sent for nothing.** If a modem took the message but did not answer, the page says
+  the sending is not confirmed: it is not repeated, and the next recipient gets theirs through another modem.
+- **The «recovery did not help» notice survives a restart of the service and of the bot:** neither repeated nor lost. Freeze the
+  modem or turn these notices off, and the waiting SMS is cancelled.
+- **The whitelist mode carries the tunnel's switch-off through,** even if podkop or Forkop did not reload the first time.
+- **After a reset you can see how the modem comes back.** The service notes the steps (USB, SIM, network, address, internet) and the
+  time of each. Where it stopped is on the modem's Diagnostics tab, its card, in the connection history and in the bot's message. The modem gets no extra commands.
+- **Another reset when the modem stayed dead.** Once its steps had failed the service tried nothing more. Now it resets the modem
+  again after an hour without a connection, at most six resets a day. A frozen modem is left alone; there is no reset for an
+  operator's refusal or a missing SIM card.
+- **The diagnostics report opens with a summary in words:** whether there is internet, the state of each modem, the router's
+  temperature, memory and load, the drops of the day. The page shows it with a copy button; the bot sends it with the report file.
+- **The report lists the services' memory and the components:** what MedveModem, the bot and ModemManager take; which optional packages
+  and drivers are installed, with versions, and which are not. A required package that is missing, `jq` for the bot, say, is named at the top.
+- **Fast read on modems read over AT (the FM350, for one):** the levels now refresh every 3 seconds. They used to change every 30 seconds
+  even with the fast read on. Not checked on a real modem.
+- **A modem's temperature with its page closed.** The SMS check could cut every temperature read short, so no warning of
+  overheating came. An interrupted read is now done again in 15 seconds, not in 5 minutes.
+- **A network mode change through ModemManager is no longer done twice.** The service could compare it with the old reading, take
+  it for not applied and write it again. It now waits for a new reading.
+- **USSD: the router's log says why a request failed** and how long it waited; it used to say only «failed».
+- **A SIM card is not called missing** when the modem answers with error codes from 100 up.
+- **A modem pulled out while it was being connected no longer disturbs another.** A late answer of QModem about the modem that is gone
+  could throw the next modem's connection off.
+- **A hung AT port is not held against another modem.** With another modem put in the same place, its AT commands were refused until
+  the hung operation of the former one ended.
+- **IPv6: a channel good only for its own addresses is no longer taken for the main one.** The wrong channel could be shown.
+- **A modem moved to another USB port or bus takes its interface along.** A modem without a serial number used to get a new one,
+  and the order of the channels was lost; the FM350 stayed offline for about two minutes.
+  A pinned channel stays pinned.
+- **Two "main" channels after modems dropped off USB:** another modem could get the network name of the one that was gone, and its
+  traffic was taken for the lost modem's connection. Such a modem is now reconnected.
+- **Telegram bot:** with an unplugged modem's card taken off the list and the modem plugged in again, the bot no longer says it has been
+  unplugged for 10 minutes.
+
 ## 0.16.0-alpha1-r70 — 22.12.2026
-Release: `v0.16.0-alpha1-r70`
+Bench build: `bench-v0.16.0_alpha1-r70-0920913`
 
 Since r60, the last public release: `docs/releases/RELEASE-HIGHLIGHTS-ALPHA1-R70.md`. Since r69:
 

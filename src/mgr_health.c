@@ -533,6 +533,7 @@ void health_modem_heat(const char *id, const char *name, double c)
 	st_set(st, "warm_ms", w.up_ms[LV_WARM]);
 	st_set(st, "hot_ms", w.up_ms[LV_HOT]);
 	json_object_object_add(st, "c", json_object_new_int((int)c));
+	st_set(st, "read_ms", now);
 	/* a level waiting for its second sample is read again within a minute, not in five */
 	st_set(st, "next_ms", now + (w.seen ? read_ms() / 5 : read_ms()));
 	st_set(st, "miss", 0);
@@ -547,6 +548,14 @@ void health_modem_no_heat(const char *id)
 	st_set(st, "miss", miss);
 	if (miss >= 3)		/* no such sensor, or a silent port: asked seldom */
 		st_set(st, "next_ms", now_mono_ms() + HEALTH_NONE_MS);
+}
+
+/* The read was cut short for a job that matters more: soon again, not in five minutes. A job of
+ * every minute (the SMS pass) that met it once meets it at every read (the owner's stand, 2026-12-27: 263 in the log, five
+ * minutes apart; the log names neither the modem nor the other job). */
+void health_modem_cut(const char *id)
+{
+	st_set(modem_state(id), "next_ms", now_mono_ms() + read_ms() / 20);
 }
 
 /* the modems no page has read for a while: their heat alone, one job each (core_at.c) */
@@ -672,6 +681,8 @@ json_object *health_status(void)
 			e = json_object_new_object();
 			json_object_object_add(e, "c", json_object_get(json_object_object_get(st, "c")));
 			json_object_object_add(e, "level", json_object_new_string(lv[l < 0 || l > 2 ? 0 : l]));
+			if (json_object_object_get(st, "read_ms"))
+				json_object_object_add(e, "age_s", json_object_new_int64((now_mono_ms() - json_object_get_int64(json_object_object_get(st, "read_ms"))) / 1000));
 			json_object_object_add(m, id, e);
 		}
 	}

@@ -60,6 +60,7 @@ static struct uloop_timeout netifd_timer;
 enum job_phase { JOB_RELOAD, JOB_RELEASE_MM, JOB_ADOPT, JOB_QSECTION, JOB_IFUP, JOB_WAIT, JOB_QRELEASE };
 static struct {
 	bool active, deferred, inhibit, qmodem, adopted, aliased;
+	bool helper;	/* a QModem helper this job started has not answered yet */
 	char qsection[64];
 	char device_id[160], iface[32], proto[24], txn[24];
 	long long generation, started, deadline;
@@ -369,6 +370,7 @@ static void job_step(void)
 			qmodem_scan_script(script, sizeof(script));
 			argv[0] = script;
 			if (hook_run(argv, job_adopted)) {
+				job.helper = true;
 				job_log("qmodem-add", att ? att + 4 : NULL);
 			} else if (now >= job.deadline) {
 				/* bounded (audit 2026-10-20): a helper that never frees up ends the bring-up */
@@ -395,6 +397,7 @@ static void job_step(void)
 				const char *argv[] = { reload_hook, "qmodem-alias", qsec, job.iface, NULL };
 
 				if (!strcmp(reload_hook, "none") || hook_run(argv, job_aliased)) {
+					job.helper = true;
 					job_log("qmodem-alias", job.iface);
 					if (!strcmp(reload_hook, "none"))
 						job_aliased(0);
@@ -496,10 +499,26 @@ static void job_prepare_backend(void)
 	uloop_timeout_set(&job_timer, 0);
 }
 
+/*
+ * Is a helper's answer this job's? The modem it was started for may be gone and its job ended while QModem was still at
+ * it; the job running now is then another modem's (r4: its bring-up was moved to QModem's steps and stood there 90 s).
+ */
+static bool job_helper_answered(void)
+{
+	bool mine = job.active && job.helper;
+
+	job.helper = false;
+	if (!mine)
+		ULOG_INFO("QModem's helper answered after the bring-up it was started for had ended\n");
+	return mine;
+}
+
 static void job_aliased(int status)
 {
 	char d[32];
 
+	if (!job_helper_answered())
+		return;
 	snprintf(d, sizeof(d), "exit %d", status);
 	job_log("qmodem-alias-done", d);
 	job.aliased = true;	/* the alias is set: the next look at the section only watches */
@@ -510,7 +529,7 @@ static void job_adopted(int status)
 {
 	char d[32];
 
-	if (!job.active)
+	if (!job_helper_answered())
 		return;
 	snprintf(d, sizeof(d), "exit %d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 	job_log("qmodem-add-done", d);
@@ -651,7 +670,7 @@ static void bringup_after_qmodem(int status)
 	bool auto_mm;
 	char d[32];
 
-	if (!job.active || job.phase != JOB_QRELEASE)
+	if (!job_helper_answered())
 		return;
 	snprintf(d, sizeof(d), "exit %d", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 	job_log(job.qsection[0] ? "qmodem-remove-done" : "qmodem-release-no-section", d);
@@ -717,6 +736,7 @@ bool bringup_go(json_object *rec, json_object *o)
 		job.started = now_mono_ms();
 		job.steps = json_object_new_array();
 		job.phase = JOB_QRELEASE;
+		job.helper = true;
 		snprintf(job.device_id, sizeof(job.device_id), "%s", jstr(rec, "device_id"));
 		snprintf(job.qsection, sizeof(job.qsection), "%s", sec);
 		json_object_object_get_ex(rec, "generation", &g);
@@ -1132,6 +1152,8 @@ void gone_down_event(const char *id, const char *event)
 {
 	char iface[64];
 
+	if (!strcmp(event, "reattached"))
+		recstage_returned(id);
 	if (strcmp(event, "removed") || frozen(id) || !netdev_iface_of(id, iface, sizeof(iface)))
 		return;
 	gone_down_load();
@@ -1140,6 +1162,114 @@ void gone_down_event(const char *id, const char *event)
 		json_object_object_add(gone_down, id, json_object_new_string(iface));
 		gone_down_save();
 	}
+}
+
+/*
+ * A modem only its port named is in another port now: its interface goes along, as its name and settings do (the owner's
+ * OPIZ3, 2026-12-29: a hub moved to another USB bus; the FM350 and the DW5821e kept their names and got new interfaces, so
+ * the order of the channels was lost and the FM350 was 2.5 min without a session). mm_netcfg_repair names the new port in it.
+ */
+void iface_moved(const char *from, const char *to)
+{
+	json_object *off = deactivated ? json_object_object_get(deactivated, from) : NULL;
+	const char *pin = core_uci() ? jstr(core_uci(), "pin") : NULL;
+	int rc = mm_cfgtxn_move(&cfg, from, to);
+	json_object *rec = registry.devices ? json_object_object_get(registry.devices, to) : NULL;
+
+	/* the bot's open notices of the old port go on under the new one (the owner, 2026-12-29) */
+	if (rec)
+		json_object_object_add(rec, "moved_from", json_object_new_string(from));
+	if (pin && !strcmp(pin, from)) {	/* the pinned channel is the modem, not the port it was in */
+		json_object *ops = json_object_new_array(), *op = json_object_new_object();
+		char err[160];
+
+		json_object_object_add(op, "op", json_object_new_string("set"));
+		json_object_object_add(op, "package", json_object_new_string("medvemodem"));
+		json_object_object_add(op, "section", json_object_new_string("core"));
+		json_object_object_add(op, "option", json_object_new_string("pin"));
+		json_object_object_add(op, "value", json_object_new_string(to));
+		json_object_array_add(ops, op);
+		if (mm_uci_apply(conf_dir, cfg.savedir, ops, err, sizeof(err)))
+			ULOG_ERR("the pin of %s could not follow its modem: %s\n", from, err);
+		else
+			ULOG_INFO("the pin followed its modem to %s\n", to);
+		json_object_put(ops);
+	}
+	if (rc < 0)
+		ULOG_ERR("the interface of %s could not follow its modem to %s\n", from, to);
+	if (rc <= 0)
+		return;
+	ULOG_INFO("the interface of %s followed its modem to %s\n", from, to);
+	if (off) {	/* taken down by the operator: it stays down in the new port */
+		json_object_object_add(deactivated, to, json_object_get(off));
+		json_object_object_del(deactivated, from);
+		if (!deactivated_save())
+			ULOG_WARN("the operator's interface downs are not saved yet\n");
+	}
+}
+
+static bool net_of(json_object *rec, const char *dev)
+{
+	json_object *nets = json_object_object_get(json_object_object_get(rec, "ports"), "net");
+
+	for (size_t i = 0; json_object_is_type(nets, json_type_array) && i < json_object_array_length(nets); i++)
+		if (!strcmp(json_object_get_string(json_object_array_get_idx(nets, i)), dev))
+			return true;
+	return false;
+}
+
+/*
+ * An interface netifd left up on a network device that is not its modem's any more. The kernel gives a name to the next
+ * modem that comes up: the owner's X55 dropped off USB, its mm9 stayed up on wwan0, the DW5821e came up as wwan0 and the
+ * X55 as wwan1. The engine took the DW5821e's traffic for the X55's, showed two main channels and never dialled the X55
+ * (OPIZ3, 2026-12-29). Such a session is lost; its own interface alone is started again, at most once in 30 s.
+ */
+static void netdev_taken_sync(void)
+{
+	static json_object *tried;	/* device id -> the monotonic ms of the last restart */
+	json_object *lost = json_object_new_array();
+	long long now = now_mono_ms();
+	size_t i;
+
+	if (sessions && registry.devices) {
+		json_object_object_foreach(sessions, sid, s) {
+			const char *dev = jstr(json_object_object_get(s, "netifd"), "l3_device"), *holder = NULL;
+			json_object *rec = json_object_object_get(registry.devices, sid);
+
+			if (!dev || !jstr(s, "state") || strcmp(jstr(s, "state"), "connected") || frozen(sid) || rec_busy(sid) ||
+			    /* the engine's own dial watches its netdev itself (native_netdev_*) */
+			    (jstr(s, "proto") && !strcmp(jstr(s, "proto"), "medvemodem")) ||
+			    (job.active && !strcmp(job.device_id, sid)) || net_of(rec, dev))
+				continue;
+			json_object_object_foreach(registry.devices, oid, other)
+				if (strcmp(oid, sid) && json_object_get_boolean(json_object_object_get(other, "present")) && net_of(other, dev))
+					holder = oid;
+			/* nobody's: a device the kernel has (a VLAN, a QMAP link) may be the modem's all the same */
+			if (!holder && (!json_object_get_boolean(json_object_object_get(rec, "present")) || if_nametoindex(dev) ||
+					!json_object_array_length(json_object_object_get(json_object_object_get(rec, "ports"), "net"))))
+				continue;
+			json_object_array_add(lost, json_object_new_string(sid));
+			ULOG_WARN("session %s: its interface is up on %s, which is %s%s now\n", sid, dev, holder ? "the device of " : "gone",
+				  holder ? holder : "");
+		}
+	}
+	for (i = 0; i < json_object_array_length(lost); i++) {
+		const char *id = json_object_get_string(json_object_array_get_idx(lost, i));
+		json_object *led = mm_cfgtxn_ledger(&cfg, id), *at = tried ? json_object_object_get(tried, id) : NULL;
+		const char *iface = jstr(led, "interface");
+
+		session_set(id, "disconnected", iface, mm_netcfg_ledger_proto(led), "its network device is not this modem's any more", NULL);
+		if (iface && !(deactivated && json_object_object_get(deactivated, id)) &&
+		    (!at || now - json_object_get_int64(at) > 30000)) {
+			if (!tried)
+				tried = json_object_new_object();
+			json_object_object_add(tried, id, json_object_new_int64(now));
+			if (netifd_do(iface, "down") && netifd_do(iface, "up"))
+				ULOG_INFO("interface %s of %s started again on its own device\n", iface, id);
+		}
+		json_object_put(led);
+	}
+	json_object_put(lost);
 }
 
 /*
@@ -1152,6 +1282,7 @@ void gone_down_sync(void)
 	json_object *drop, *devs = json_object_object_get(cfg.ledger, "devices");
 	size_t i;
 
+	netdev_taken_sync();
 	gone_down_load();
 	if (!json_object_object_length(gone_down))
 		return;
@@ -1642,12 +1773,13 @@ reply:
  */
 /* «Сделать основным»'s move of the live routes: the route helper watched by uloop, the ubus reply deferred until it
  * ends or its time is up (the r55 audit: a blocking waitpid held every ubus call and timer of the engine while `ip` ran) */
-enum { PR_ORDER, PR_SET, __PR_MAX };
-const struct blobmsg_policy priority_policy[2] = {
+enum { PR_ORDER, PR_SET, PR_WHO, __PR_MAX };
+const struct blobmsg_policy priority_policy[3] = {
 	[PR_ORDER] = { .name = "order", .type = BLOBMSG_TYPE_ARRAY },
 	/* {"<device_id>" or "iface:<name>": metric}: the metric typed in the channels table (the owner, 2026-10-30:
 	 * «разреши метрику прямо в нашей дашборд таблице править у всех») instead of the order's place */
 	[PR_SET] = { .name = "set", .type = BLOBMSG_TYPE_TABLE },
+	[PR_WHO] = { .name = "who", .type = BLOBMSG_TYPE_STRING },	/* an app names itself for the journal */
 };
 
 
@@ -1700,6 +1832,8 @@ int m_priority(struct ubus_context *ctx, struct ubus_object *obj,
 
 	(void)obj; (void)method;
 	blobmsg_parse(priority_policy, __PR_MAX, tb, blob_data(msg), blob_len(msg));
+	if (tb[PR_WHO] && !*blobmsg_get_string(tb[PR_WHO]))
+		tb[PR_WHO] = NULL;	/* an empty name is none */
 	if (!tb[PR_ORDER])
 		return UBUS_STATUS_INVALID_ARGUMENT;
 	o = json_object_new_object();
@@ -1840,8 +1974,9 @@ int m_priority(struct ubus_context *ctx, struct ubus_object *obj,
 
 		if (!jstr(it, "device_id"))
 			continue;	/* a wired uplink: no modem's history */
-		snprintf(detail, sizeof(detail), "priority %d%s%.20s", json_object_get_int(json_object_object_get(it, "priority")),
-			 jstr(it, "interface") ? ", metric of " : "", jstr(it, "interface") ? jstr(it, "interface") : "");
+		snprintf(detail, sizeof(detail), "priority %d%s%.20s%s%.24s%s", json_object_get_int(json_object_object_get(it, "priority")),
+			 jstr(it, "interface") ? ", metric of " : "", jstr(it, "interface") ? jstr(it, "interface") : "",
+			 tb[PR_WHO] ? " (" : "", tb[PR_WHO] ? blobmsg_get_string(tb[PR_WHO]) : "", tb[PR_WHO] ? ")" : "");
 		mm_history_add(&history, jstr(it, "device_id"), (long long)time(NULL), now_mono_ms(), "priority", detail);
 	}
 	history_dirty = true;

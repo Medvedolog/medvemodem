@@ -52,6 +52,9 @@ struct web {
 	char status;		/* 0 none yet */
 	int zte_kind;		/* r96: which of zte_paths the ZTE web answers on */
 	bool zte_known;
+	bool unclear;		/* a send the web answered without a result: it may have gone */
+	bool whole;		/* the last request went out to its end: no answer to it is no «not taken» */
+	long long start;	/* the worker's budget counts from here */
 	int code;		/* the last HTTP status */
 	char vhost[64];		/* the name the web answers to (an MF150-4 redirects its address to status.megafon.ru) */
 	char why[96];		/* the login's step that failed, said without a secret (a ZTE MF79U, 2026-12-06) */
@@ -181,6 +184,7 @@ static int http_once(struct web *w, const char *method, const char *path, const 
 	struct pollfd pfd;
 
 	w->code = 0;
+	w->whole = false;
 	w->body[0] = '\0';
 	snprintf(host, sizeof(host), "%s", w->a->host);
 	if ((colon = strchr(host, ':'))) {
@@ -257,6 +261,7 @@ static int http_once(struct web *w, const char *method, const char *path, const 
 			off += s;
 		}
 	}
+	w->whole = true;
 	while (got < sizeof(w->body) - 1) {
 		long long left = deadline - mono_ms();
 		ssize_t r;
@@ -1058,10 +1063,38 @@ static int hw_count(struct web *w, const char *tag)
 
 /* ---- ZTE goform ---- */
 
+#ifndef ZTE_SENT_MS
+#define ZTE_SENT_MS 12000	/* the network's word on a message */
+#endif
+#define ZTE_SENT_BY_MS 17000	/* and all of it within the worker's 25 s (MM_WEB_MS): a last answer may take TOTAL_MS */
+#define ZTE_UNCLEAR MM_WEB_SMS_UNCLEAR
+
+/* the message goes now: an empty line to the parent, which reads JSON after it. A worker killed later may have sent it,
+ * one killed before (a login that hangs) has not (the r71 audits) */
+static void send_begins(void)
+{
+	if (write(STDOUT_FILENO, "\n", 1) != 1)
+		return;
+}
+
+/* the last request was a send with no answer that tells: silence after the whole of it, or the web's own failure */
+static bool send_unclear(struct web *w)
+{
+	return (w->code == 0 && w->whole) || w->code >= 500;
+}
+
+static void send_said(json_object *o, const char *err)
+{
+	json_object_object_add(o, "ok", json_object_new_boolean(!err));
+	if (err)
+		json_object_object_add(o, "error", json_object_new_string(err));
+	if (err && !strcmp(err, MM_WEB_SMS_UNCLEAR))
+		json_object_object_add(o, "unconfirmed", json_object_new_boolean(true));
+}
 #define ZTE_FIELDS "network_type,network_provider,rmcc,rmnc,rssi,lte_rssi,lte_rsrp,lte_rsrq,lte_snr,lte_pci,cell_id,lac_code," \
 		   "wan_active_band,wan_active_channel,lte_ca_pcell_band,lte_ca_pcell_arfcn,lte_ca_pcell_bandwidth,lte_ca_scell_band," \
 		   "Z5g_rsrp,Z5g_rsrq,Z5g_SINR,Z5g_snr,nr5g_pci,nr5g_action_band,Z5g_dlEarfcn,nr5g_action_channel," \
-		   "model_name,wa_inner_version,cr_version,loginfo,sim_imsi,imei"
+		   "model_name,wa_inner_version,cr_version,loginfo,sim_imsi,imei,modem_main_state"
 
 /*
  * The two paths of a ZTE web: goform/goform_get_cmd_process + goform_set_cmd_process on most, reqproc/proc_get +
@@ -1613,6 +1646,7 @@ json_object *mm_web_signal(const struct mm_web_args *a)
 			hw_ext_params(m, w.body);
 	} else {
 		json_object *z = zte_get(&w, ZTE_FIELDS, true);
+		const char *v;
 
 		if (!z) {
 			/* a web that answers HTTP but neither HiLink nor ZTE (a UFI stick's own, bench 2026-10-19) is said apart */
@@ -1653,7 +1687,13 @@ json_object *mm_web_signal(const struct mm_web_args *a)
 				json_object_put(x);
 			}
 		}
-		m = mm_web_zte_metrics(z);
+		/* the SIM is out: the web keeps the last operator, network and levels (field reports of ZTE and Olax sticks): none is told */
+		if ((v = zs(z, "modem_main_state")) && (!strcmp(v, "modem_sim_undetected") || !strcmp(v, "modem_sim_destroy"))) {
+			json_object_object_add(o, "sim", json_object_new_string("absent"));
+			json_object_object_add(o, "error", json_object_new_string("the modem has no SIM card"));
+		} else {
+			m = mm_web_zte_metrics(z);
+		}
 		/* the stick's IMEI for the engine alone, as a HiLink's (a tester's MF833V, 2026-11-08: a ZTE in router mode has
 		 * no serial of its own; on another USB port after a reboot its settings, adopt among them, stayed behind) */
 		if (zs(z, "imei") && strlen(zs(z, "imei")) == 15 && strspn(zs(z, "imei"), "0123456789") == 15)
@@ -1796,6 +1836,56 @@ static bool zte_post(struct web *w, const char *form)
 	return ok;
 }
 
+/* the last write was refused in so many words: «pending» or a word not known is no refusal */
+static bool zte_refused(struct web *w)
+{
+	json_object *r = json_tokener_parse(w->body);
+	const char *v = zs(r, "result");
+	bool said = v && (!strcasecmp(v, "failure") || !strcasecmp(v, "fail") || !strcasecmp(v, "error"));
+
+	json_object_put(r);
+	return said;
+}
+
+/*
+ * What became of a message the web took («success» means queued only; the web's own page asks the same): 3 sent, 2 the
+ * network refused it, 1 still going. A firmware that has no such status is taken at its word, as before.
+ */
+static const char *zte_sms_sent(struct web *w)
+{
+	const struct timespec second = { 1, 0 };
+	long long until = mono_ms() + ZTE_SENT_MS;
+	bool going = false;
+
+	if (until > w->start + ZTE_SENT_BY_MS)
+		until = w->start + ZTE_SENT_BY_MS;
+
+	do {
+		json_object *z;
+		const char *v;
+		bool answered, none;
+
+		nanosleep(&second, NULL);
+		z = zte_get(w, "sms_cmd_status_info&sms_cmd=4", false);
+		v = zs(z, "sms_cmd_status_result");
+		answered = z != NULL;	/* an error page or no JSON says nothing of the message */
+		none = !v || !*v;
+		if (v && !strcmp(v, "3")) {
+			json_object_put(z);
+			return NULL;
+		}
+		if (v && !strcmp(v, "2")) {
+			json_object_put(z);
+			return "the network did not take the message";
+		}
+		json_object_put(z);
+		if (answered && none && !going)
+			return NULL;
+		going = true;
+	} while (mono_ms() < until);
+	return ZTE_UNCLEAR;
+}
+
 /*
  * A set command; one the web refuses goes again with AD, the token newer MF79U/MF833-class firmwares ask of every
  * write but the login: md5(md5(wa_inner_version + cr_version) + RD), RD a fresh nonce from the web (the ZTE web's own
@@ -1806,12 +1896,19 @@ static bool zte_set(struct web *w, const char *form)
 	json_object *z;
 	char h1[33], h2[33], *mix = NULL, *more = NULL;
 	const char *wa, *cr, *rd;
-	bool ok;
+	bool ok, once = strstr(form, "=SEND_SMS&") || strstr(form, "=ussd_send&");
 
 	if (zte_post(w, form))
 		return true;
-	if (w->code != 200)	/* no answer, or not a goform one: nothing to sign */
+	if (w->code != 200) {	/* no answer, or not a goform one: nothing to sign */
+		w->unclear = once && send_unclear(w);
 		return false;
+	}
+	/* a message or a USSD code goes twice only after a plain refusal: a 200 without one may have been taken already */
+	if (once && !zte_refused(w)) {
+		w->unclear = true;
+		return false;
+	}
 	if (!(z = zte_get(w, "wa_inner_version,cr_version,RD", true)))
 		return false;
 	wa = zs(z, "wa_inner_version");
@@ -1834,6 +1931,8 @@ static bool zte_set(struct web *w, const char *form)
 	if (asprintf(&more, "%s&AD=%s", form, h2) < 0)
 		return false;
 	ok = zte_post(w, more);
+	if (!ok && once)
+		w->unclear = w->code == 200 ? !zte_refused(w) : send_unclear(w);
 	explicit_bzero(more, strlen(more));
 	free(more);
 	return ok;
@@ -1927,13 +2026,31 @@ static void zte_sms_list(struct web *w, json_object *msgs)
 	}
 }
 
+/* 1 the firmware of the mark, 0 another one, -1 the web did not say */
+static int zte_firmware_is(struct web *w, const char *mark)
+{
+	json_object *z = zte_get(w, "wa_inner_version,cr_version", true);
+	const char *wa = zs(z, "wa_inner_version"), *cr = zs(z, "cr_version");
+	int is = !z ? -1 : (wa && strstr(wa, mark)) || (cr && strstr(cr, mark));
+
+	json_object_put(z);
+	return is;
+}
+
 static void zte_sms(struct web *w, const char *op, const char *number, const char *text, int index, json_object *o)
 {
+	int deaf = !strcmp(op, "send") && number && text && w->a->no_send ? zte_firmware_is(w, w->a->no_send) : 0;
+
 	if (!strcmp(op, "list")) {
 		json_object *msgs = json_object_new_array();
 
 		zte_sms_list(w, msgs);
 		json_object_object_add(o, "messages", msgs);
+	} else if (deaf < 0) {
+		send_said(o, "the modem's web did not answer");
+	} else if (deaf) {
+		json_object_object_add(o, "ok", json_object_new_boolean(false));
+		json_object_object_add(o, "error", json_object_new_string("this modem's web takes messages and does not send them"));
 	} else if (!strcmp(op, "send") && number && text) {
 		/* the time as the firmware writes it: "yy;mm;dd;hh;mm;ss;+<quarter hours>" */
 		size_t need = strlen(text) * 4 + 8, n;
@@ -1953,10 +2070,12 @@ static void zte_sms(struct web *w, const char *op, const char *number, const cha
 		} else {
 			snprintf(form, need + 300, "isTest=false&goformId=SEND_SMS&notCallback=true&Number=%s&sms_time=%s&MessageBody=%s"
 				 "&ID=-1&encode_type=UNICODE", num, when, hex);
-			json_object_object_add(o, "ok", json_object_new_boolean(zte_set(w, form)));
-			if (!json_object_get_boolean(json_object_object_get(o, "ok")))
-				json_object_object_add(o, "error", json_object_new_string(w->code ? "the modem's web refused it" :
-											  "the modem's web did not answer"));
+			send_begins();
+			bool took = zte_set(w, form);
+			const char *err = took ? zte_sms_sent(w) : w->unclear ? ZTE_UNCLEAR : w->code ? "the modem's web refused it" :
+				"the modem's web did not answer";
+
+			send_said(o, err);
 		}
 		if (hex) {
 			explicit_bzero(hex, need);
@@ -1996,6 +2115,7 @@ json_object *mm_web_sms(const struct mm_web_args *a, const char *op, const char 
 
 	memset(&w, 0, sizeof(w));
 	w.a = a;
+	w.start = mono_ms();
 	state_read(a->state, &st);
 	snprintf(w.cookie, sizeof(w.cookie), "%s", st.cookie);
 	if (a->kind && !strcmp(a->kind, "mark")) {
@@ -2096,14 +2216,13 @@ json_object *mm_web_sms(const struct mm_web_args *a, const char *op, const char 
 			snprintf(body, need + 512, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Index>-1</Index><Phones><Phone>%s</Phone>"
 				 "</Phones><Sca></Sca><Content>%s</Content><Length>%zu</Length><Reserved>1</Reserved><Date>%s</Date></request>",
 				 num, esc, utf8_chars(text), date);
-			code = hw_post(&w, "/api/sms/send-sms", body);
-			json_object_object_add(o, "ok", json_object_new_boolean(code == 0 && strstr(w.body, "<response>OK</response>")));
-			if (code) {
-				char e[80];
+			char e[80];
 
-				snprintf(e, sizeof(e), code < 0 ? "the modem's web did not answer" : "the modem's web refused it (%d)", code);
-				json_object_object_add(o, "error", json_object_new_string(e));
-			}
+			send_begins();
+			code = hw_post(&w, "/api/sms/send-sms", body);
+			snprintf(e, sizeof(e), "the modem's web refused it (%d)", code);
+			send_said(o, code > 0 ? e : code == 0 ? (strstr(w.body, "<response>OK</response>") ? NULL : MM_WEB_SMS_UNCLEAR) :
+				  send_unclear(&w) || w.code == 200 ? MM_WEB_SMS_UNCLEAR : "the modem's web did not answer");
 		}
 		if (esc) {
 			explicit_bzero(esc, need);
@@ -2801,6 +2920,7 @@ static void mark_sms(struct web *w, const char *op, const char *number, const ch
 		time_t now = time(NULL);
 		struct tm tm;
 		bool ok;
+		int said;
 
 		if (!form) {
 			json_object_object_add(o, "error", json_object_new_string("out of memory"));
@@ -2808,16 +2928,17 @@ static void mark_sms(struct web *w, const char *op, const char *number, const ch
 		}
 		localtime_r(&now, &tm);
 		strftime(when, sizeof(when), "%y%m%d%H%M%S", &tm);
+		send_begins();
+		w->code = 0;
+		w->whole = false;
 		ok = form_add(form, need, "d_number", number) && form_add(form, need, "d_content", text) &&
 		     form_add(form, need, "d_time", when) && http(w, "POST", "/wxml/sms_send.xml", FORM, form) == 200;
 		explicit_bzero(form, need);
 		free(form);
 		/* <submit>1</submit>: sent; -1 the web could not (the owner's test to a short number) */
-		ok = ok && mm_web_xml_tag(w->body, "submit", v, sizeof(v)) > 0 && atoi(v) == 1;
-		json_object_object_add(o, "ok", json_object_new_boolean(ok));
-		if (!ok)
-			json_object_object_add(o, "error", json_object_new_string(w->code ? "the modem's web could not send it" :
-										    "the modem's web does not answer"));
+		said = ok && mm_web_xml_tag(w->body, "submit", v, sizeof(v)) > 0 ? atoi(v) : 0;
+		send_said(o, said == 1 ? NULL : send_unclear(w) || (ok && !said) ? MM_WEB_SMS_UNCLEAR :
+			  w->code ? "the modem's web could not send it" : "the modem's web does not answer");
 	} else if (!strcmp(op, "delete") && index >= 0) {
 		char form[48];
 
@@ -2941,7 +3062,8 @@ static void zte_ussd(struct web *w, const char *code, json_object *o)
 		snprintf(num + strlen(num), sizeof(num) - strlen(num), *p == '#' ? "%%23" : *p == '+' ? "%%2B" : *p == '*' ? "%%2A" : "%c", *p);
 	snprintf(form, sizeof(form), "isTest=false&goformId=USSD_PROCESS&USSD_operator=ussd_send&USSD_send_number=%s&notCallback=true", num);
 	if (!zte_set(w, form)) {
-		json_object_object_add(o, "error", json_object_new_string(w->code ? "the modem's web refused the code" :
+		json_object_object_add(o, "error", json_object_new_string(w->unclear ? "the modem's web gave no clear answer: the code may have been sent" :
+									    w->code ? "the modem's web refused the code" :
 									    "the modem's web does not answer"));
 		return;
 	}

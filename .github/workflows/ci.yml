@@ -21,6 +21,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+      # test-qmodem-operator.sh compiles the engine's part against json-c; the runner's image has none (r70's red CI, 2026-12-25)
+      - name: Install json-c
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libjson-c-dev pkg-config
       - name: LuCI, EP06, QModem handover and installer contracts
         run: |
           python3 tests/test-luci-frontend.py

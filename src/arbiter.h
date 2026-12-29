@@ -22,6 +22,12 @@ const char *mm_arbiter_verdict(const char *lines, char *why, size_t why_size, ch
 int mm_arbiter_silent_on(const char *lines, const char *plain);
 
 /*
+ * 1 when a site of the operators' whitelist answered with a verified certificate («list» lines); its name in host. With
+ * a silence as above, the link is alive and whitelisted (a tester's MTS, 2026-12-26: it was called «no internet»).
+ */
+int mm_arbiter_listed(const char *lines, char *host, size_t host_size);
+
+/*
  * 1 when the page a link answers with is the modem's own: a router-mode stick without a data connection sends every
  * request to its web page (the owner's E3372, 2026-12-23: 192.168.8.1 was called «the operator restricted access»).
  * Its address is in the interface's own network (addr, mask: host byte order, of the device asked), or its known name.

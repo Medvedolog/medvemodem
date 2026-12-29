@@ -151,7 +151,7 @@ async function run() {
       view.conn = {
         apn: {value: ''}, auto: {checked: true}, ip: {value: ''},
         backend: {value: 'native'}, ttl: {checked: false}, ttlIn: {checked: false},
-        autoc: {checked: true}, dns: {value: ''},
+        autoc: {checked: true}, autor: {checked: true}, dns: {value: ''},
         dnsMode: {value: 'add'}, save: {disabled: false},
         ownerStatus
       };
@@ -220,7 +220,7 @@ async function run() {
         apn: field(), ip: field(), nativeOpt: field(), backend: field(), dirty: false,
         ttl: field(), ttlIn: field(), ttlInSay: document.createElement('p'), dns: field(), dnsMode: field(), dnsBypassed: field(), dnsField: field(),
         ownNote: field(), qmNote: field(), adoptNote: field(), save: field(), toggle: field(),
-        suggest: field(), use: field(), auto: field(), autoc: field()
+        suggest: field(), use: field(), auto: field(), autoc: field(), autor: field()
       };
       c.backend.value = 'modemmanager';
       view.level = 'normal';

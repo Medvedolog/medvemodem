@@ -1005,8 +1005,12 @@ json_object *mm_netcfg_netdev_check(json_object *current, json_object *ledgers, 
 	if (!want)
 		want = net;
 	net = want;
-	json_object_object_add(o, "stale", s && want && ((planned ? netdev_named(s) : eq(str(s, "proto"), "dhcp") && str(s, "device") != NULL) ?
-					   !eq(str(s, "device"), want) : planned && mm_path_moved(s, want)) ? json_object_new_string(mine) : NULL);
+	/* the engine's own dial asks for the modem by the id in its section: the port it left has nobody to dial (the owner's
+	 * FM350, 2026-12-29: another USB bus, the same eth1) */
+	bool renamed = planned && s && eq(str(s, "proto"), "medvemodem") && str(s, "device_id") && !eq(str(s, "device_id"), device_id);
+
+	json_object_object_add(o, "stale", renamed || (s && want && ((planned ? netdev_named(s) : eq(str(s, "proto"), "dhcp") && str(s, "device") != NULL) ?
+					   !eq(str(s, "device"), want) : planned && mm_path_moved(s, want))) ? json_object_new_string(mine) : NULL);
 	if (net && ledgers && json_object_is_type(ledgers, json_type_object)) {
 		json_object_object_foreach(ledgers, id, led) {
 			const char *name = str(led, "interface");

@@ -59,6 +59,36 @@ medvemodem_backoff() {
 	sleep "${MEDVEMODEM_PROTO_BACKOFF:-$s}"
 }
 
+# The MTU the network named for the session (AT+CGCONTRDP), put on the modem's device. The owner's own MTU, on the
+# interface or on its device section, stays. The mark says what was put where («device before now»): named no more
+# (another SIM), the device gets back what it had, if it is that device and still has ours
+medvemodem_mtu() {
+	local interface="$1" dev="$2" mtu="$3" s cur mdev was now mark="${MEDVEMODEM_PROTO_STATE:-/var/run/medvemodem}/proto-$1.mtu"
+
+	[ -n "$(uci -q get "network.$interface.mtu")" ] && return 0
+	for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='$dev'\$/\1/p"); do
+		[ -n "$(uci -q get "network.$s.mtu")" ] && return 0
+	done
+	cur=$(cat "${MEDVEMODEM_NET_SYSFS:-/sys/class/net}/$dev/mtu" 2>/dev/null)
+	mdev='' was='' now=''
+	[ ! -f "$mark" ] || read -r mdev was now < "$mark"
+	# not ours any more: another device, or somebody set another value since
+	[ "$mdev" = "$dev" ] && [ "$now" = "$cur" ] || { was=''; rm -f "$mark"; }
+	case "$mtu" in
+	''|*[!0-9]*)
+		[ -n "$was" ] || return 0
+		mtu=$was ;;
+	*)
+		was=${was:-${cur:-1500}} ;;
+	esac
+	[ "$mtu" != "$cur" ] || return 0
+	ip link set dev "$dev" mtu "$mtu" || return 0
+	echo "medvemodem: $interface: MTU $mtu on $dev"
+	if [ "$mtu" = "$was" ]; then rm -f "$mark"; return 0; fi
+	mkdir -p "${mark%/*}" 2>/dev/null
+	echo "$dev $was $mtu" > "$mark"
+}
+
 proto_medvemodem_setup() {
 	local interface="$1"
 	local device device_id apn pdptype reply result ipv4 plen gw why dns pdp zone
@@ -117,6 +147,8 @@ proto_medvemodem_setup() {
 
 	# a link that answers no ARP (Intel XMM over NCM): with ARP on, the address carries nothing
 	[ "$(printf '%s' "$reply" | jsonfilter -e '@.arp' 2>/dev/null)" = false ] && ip link set dev "$device" arp off
+
+	medvemodem_mtu "$interface" "$device" "$(printf '%s' "$reply" | jsonfilter -e '@.mtu' 2>/dev/null)"
 
 	# an IPv6-only context has no IPv4 address: none is added, no IPv4 default route (audit r108, R108-04)
 	case "$ipv4" in

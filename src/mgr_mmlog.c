@@ -66,6 +66,7 @@ static void note(const char *line)
 	json_object *list, *e = NULL;
 	char port[32] = "";
 	size_t i;
+	bool fresh;
 
 	if (!kind || !(id = device_of(line)))
 		return;
@@ -84,6 +85,7 @@ static void note(const char *line)
 			break;
 		}
 	}
+	fresh = !e;
 	if (!e) {
 		if (json_object_array_length(list) >= MMLOG_MAX)
 			json_object_array_del_idx(list, 0, 1);
@@ -96,6 +98,9 @@ static void note(const char *line)
 	}
 	json_object_object_add(e, "at", json_object_new_int64((long long)time(NULL)));
 	json_object_object_add(e, "count", json_object_new_int64(json_object_get_int64(json_object_object_get(e, "count")) + 1));
+	/* a finding may rest on it, and one whose steps ran out has no timer of its own left (r70's build, 2026-12-24) */
+	if (fresh)
+		watch_poke();
 }
 
 static void readable(struct uloop_fd *f, unsigned int events)

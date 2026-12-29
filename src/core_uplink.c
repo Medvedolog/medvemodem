@@ -556,7 +556,7 @@ static bool arbiter_due(json_object *st, const char *dev, const char *was, long 
 		return true;
 	if (age < ARBITER_MIN_MS)
 		return false;
-	if (v && (!strcmp(v, "intercepted") || !strcmp(v, "silent")))
+	if (v && strcmp(v, "internet") && strcmp(v, "unknown"))
 		return age >= ARBITER_AGAIN_MS;
 	/* back from no internet: what came back is asked at once, not after ten minutes */
 	return age >= ARBITER_EVERY_MS || (was && strcmp(was, "ok"));
@@ -564,11 +564,24 @@ static bool arbiter_due(json_object *st, const char *dev, const char *was, long 
 
 static void chanhist_dev_label(const char *dev, char *id_out, size_t id_sz, char *name_out, size_t name_sz);
 
+/* whitelists are told apart at all (core.reach_restricted 'none' says they are not) */
+bool reach_whitelist_known(void)
+{
+	return json_object_array_length(reach_restricted()) > 0;
+}
+
+/* a verdict that holds back the plain check's «ok»: no internet, or only the operator's whitelist */
+static bool arbiter_holds(const char *v)
+{
+	return v && (!strcmp(v, "intercepted") || !strcmp(v, "limited"));
+}
+
 void reach_arbiter_done(const char *key, const char *dev, const char *verdict, const char *why, const char *host)
 {
 	json_object *st = uplinks ? json_object_object_get(uplinks, key) : NULL, *a, *prev, *reach;
 	char was_buf[16], why_buf[512] = "", host_buf[64] = "";
 	const char *was = NULL;
+	bool quiet = false;
 	long long now = now_mono_ms(), evidence = now;
 
 	if (!st || !jstr(st, "dev") || strcmp(jstr(st, "dev"), dev) || !arbiter_on())
@@ -586,7 +599,16 @@ void reach_arbiter_done(const char *key, const char *dev, const char *verdict, c
 	/* silence on the plain check's own address (the owner, 2026-12-09: «после двух подряд»): the first is asked again
 	 * in three minutes, the second in a row takes the link; while it is taken, silence keeps it so (only proof of the
 	 * internet brings it back) and the evidence it was taken on stays */
-	if (!strcmp(verdict, "silent") && was && (!strcmp(was, "silent") || !strcmp(was, "intercepted"))) {
+	if (!strcmp(verdict, "silent") && was && !strcmp(was, "limited") &&
+	    !json_object_get_boolean(json_object_object_get(prev, "quiet"))) {
+		/* a whitelisted link's first silence is asked again too */
+		snprintf(why_buf, sizeof(why_buf), "%s", jstr(prev, "why") ? jstr(prev, "why") : "");
+		snprintf(host_buf, sizeof(host_buf), "%s", jstr(prev, "host") ? jstr(prev, "host") : "");
+		verdict = was;
+		why = why_buf;
+		host = host_buf;
+		quiet = true;
+	} else if (!strcmp(verdict, "silent") && was && (!strcmp(was, "silent") || arbiter_holds(was))) {
 		if (!strcmp(was, "intercepted")) {
 			snprintf(why_buf, sizeof(why_buf), "%s", jstr(prev, "why") ? jstr(prev, "why") : "");
 			snprintf(host_buf, sizeof(host_buf), "%s", jstr(prev, "host") ? jstr(prev, "host") : "");
@@ -598,16 +620,16 @@ void reach_arbiter_done(const char *key, const char *dev, const char *verdict, c
 		why = why_buf;
 		host = host_buf;
 		evidence = now;
-	} else if (!strcmp(verdict, "unknown") && was && !strcmp(was, "intercepted") && now - evidence < 3 * ARBITER_EVERY_MS) {
+	} else if (!strcmp(verdict, "unknown") && arbiter_holds(was) && now - evidence < 3 * ARBITER_EVERY_MS) {
 		/* a taken link comes back on proof of the internet only (r48 audit: a killed helper, a tunnel's FakeIP or
 		 * silence on another address said «unknown» and gave it back, to be taken a minute later, and again); with no
 		 * evidence either way for half an hour it is given back, so that a broken helper cannot hold it for ever */
 		snprintf(why_buf, sizeof(why_buf), "%s", jstr(prev, "why") ? jstr(prev, "why") : "");
 		snprintf(host_buf, sizeof(host_buf), "%s", jstr(prev, "host") ? jstr(prev, "host") : "");
-		verdict = "intercepted";
+		verdict = was;
 		why = why_buf;
 		host = host_buf;
-	} else if (strcmp(verdict, "unknown") || !was || strcmp(was, "intercepted")) {
+	} else if (strcmp(verdict, "unknown") || !arbiter_holds(was)) {
 		evidence = now;
 	}
 	a = json_object_new_object();
@@ -620,13 +642,16 @@ void reach_arbiter_done(const char *key, const char *dev, const char *verdict, c
 		json_object_object_add(a, "why", json_object_new_string(why));
 	if (host && *host)
 		json_object_object_add(a, "host", json_object_new_string(host));
+	if (quiet)
+		json_object_object_add(a, "quiet", json_object_new_boolean(true));
 	json_object_object_add(st, "arbiter", a);
 	reach = json_object_object_get(st, "reach");
 	if (!strcmp(verdict, "intercepted")) {
 		if (!(was && !strcmp(was, "intercepted")))
 			ULOG_WARN("reachability through %s: the plain check passes, but %s\n", dev, why);
-		if (reach && json_object_get_boolean(json_object_object_get(reach, "ok"))) {
+		if (reach && (json_object_get_boolean(json_object_object_get(reach, "ok")) || (was && !strcmp(was, "limited")))) {
 			json_object_object_add(reach, "ok", json_object_new_boolean(false));
+			json_object_object_del(reach, "limited");
 			json_object_object_add(reach, "level", json_object_new_string("down"));
 			json_object_object_add(reach, "error", json_object_new_string(why));
 			json_object_object_add(reach, "arbiter", json_object_new_string("intercepted"));
@@ -644,7 +669,27 @@ void reach_arbiter_done(const char *key, const char *dev, const char *verdict, c
 				chanhist_channel(dev, ch_id[0] ? ch_id : NULL, ch_name, "down", "intercepted", why);
 			}
 		}
-	} else if (was && !strcmp(was, "intercepted")) {
+	} else if (!strcmp(verdict, "limited")) {
+		if (!(was && !strcmp(was, "limited")))
+			ULOG_WARN("reachability through %s: limited (White Lists), the plain check passes, but %s\n", dev, why);
+		if (reach && !json_object_get_boolean(json_object_object_get(reach, "limited"))) {
+			char ch_id[128], ch_name[128];
+
+			json_object_object_add(reach, "ok", json_object_new_boolean(false));
+			json_object_object_add(reach, "limited", json_object_new_boolean(true));
+			json_object_object_add(reach, "level", json_object_new_string("limited"));
+			json_object_object_add(reach, "error", json_object_new_string(why));
+			json_object_object_del(reach, "arbiter");
+			json_object_object_del(reach, "latency_ms");
+			json_object_object_del(reach, "pending");
+			if (strncmp(key, "dev:", 4)) {
+				mm_history_add(&history, key, (long long)time(NULL), now, "internet", "limited");
+				history_dirty = true;
+			}
+			chanhist_dev_label(dev, ch_id, sizeof(ch_id), ch_name, sizeof(ch_name));
+			chanhist_channel(dev, ch_id[0] ? ch_id : NULL, ch_name, "limited", "whitelist", why);
+		}
+	} else if (arbiter_holds(was)) {
 		ULOG_INFO("reachability through %s: %s\n", dev, !strcmp(verdict, "internet") ?
 			  "the arbitration finds the internet again" : "the arbitration finds no interception any more");
 		json_object_object_add(st, "next", json_object_new_int64(now));
@@ -706,7 +751,12 @@ static void reach_done(struct reach_job *j, bool ok, const char *error)
 		json_object *prev, *v;
 
 		/* the arbitration found something else answering in the internet's place: the plain «ok» is its answer */
-		if (ok && !limited && arb && jstr(arb, "verdict") && !strcmp(jstr(arb, "verdict"), "intercepted")) {
+		if (ok && !limited && arb && jstr(arb, "verdict") && !strcmp(jstr(arb, "verdict"), "limited")) {
+			json_object_object_add(r, "ok", json_object_new_boolean(false));
+			json_object_object_add(r, "limited", json_object_new_boolean(true));
+			json_object_object_add(r, "error", json_object_new_string(jstr(arb, "why") ? jstr(arb, "why") : "not the internet"));
+			json_object_object_del(r, "latency_ms");
+		} else if (ok && !limited && arb && jstr(arb, "verdict") && !strcmp(jstr(arb, "verdict"), "intercepted")) {
 			json_object_object_add(r, "ok", json_object_new_boolean(false));
 			json_object_object_add(r, "error", json_object_new_string(jstr(arb, "why") ? jstr(arb, "why") : "not the internet"));
 			json_object_object_add(r, "arbiter", json_object_new_string("intercepted"));
@@ -3069,6 +3119,7 @@ static void uplink_tick(struct uloop_timeout *t)
 			bool restart;
 
 			if (!json_object_get_boolean(json_object_object_get(rec, "present"))) {
+				arbiter_forget(id);
 				if (uplinks && (st = json_object_object_get(uplinks, id))) {
 					json_object_object_del(st, "dev");
 					json_object_object_del(st, "reach");
@@ -3081,6 +3132,7 @@ static void uplink_tick(struct uloop_timeout *t)
 			dev = session_dev(sess);
 			st = uplink_state(id);
 			if (!dev || !jstr(sess, "state") || strcmp(jstr(sess, "state"), "connected")) {
+				arbiter_forget(id);
 				json_object_object_del(st, "dev");
 				json_object_object_del(st, "reach");
 				/* no session: an outage only for a modem with an interface that should have one (not a frozen one) */
@@ -3092,6 +3144,7 @@ static void uplink_tick(struct uloop_timeout *t)
 			restart = !jstr(st, "dev") || strcmp(jstr(st, "dev"), dev) ||
 				  strcmp(since ? since : "", jstr(st, "since") ? jstr(st, "since") : "");
 			if (restart) {
+				arbiter_forget(id);
 				json_object_object_add(st, "dev", json_object_new_string(dev));
 				json_object_object_add(st, "since", json_object_new_string(since ? since : ""));
 				json_object_object_del(st, "reach");
@@ -4011,6 +4064,8 @@ int m_uplink(struct ubus_context *ctx, struct ubus_object *obj,
 			json_object_object_add(p, "device", json_object_get(json_object_object_get(u, "device")));
 			json_object_object_add(p, "role", json_object_get(json_object_object_get(u, "role")));
 			json_object_object_add(p, "reach", json_object_get(json_object_object_get(u, "reach")));
+			if (json_object_object_get(srv, "phone"))
+				json_object_object_add(p, "phone", json_object_get(json_object_object_get(srv, "phone")));
 			if (json_object_object_get(u, "dns"))
 				json_object_object_add(p, "dns", json_object_get(json_object_object_get(u, "dns")));
 			json_object_object_add(p, "rx_rate", json_object_get(json_object_object_get(json_object_object_get(u, "traffic"), "rx_rate")));
@@ -4033,7 +4088,7 @@ int m_uplink(struct ubus_context *ctx, struct ubus_object *obj,
 	}
 	if (uplinks) {
 		json_object_object_foreach(uplinks, key, st) {
-			json_object *p;
+			json_object *p, *ph;
 
 			bool modem = false;
 			size_t i;
@@ -4048,6 +4103,8 @@ int m_uplink(struct ubus_context *ctx, struct ubus_object *obj,
 				continue;
 			p = json_object_new_object();
 			json_object_object_add(p, "device", json_object_new_string(key + 4));
+			if ((ph = phone_of(key)))	/* a phone sharing over Wi-Fi (mgr_phonetel.c) */
+				json_object_object_add(p, "phone", ph);
 			json_object_object_add(p, "role", json_object_new_string(
 				mm_uplink_role("connected", key + 4, default_dev, json_object_object_get(st, "reach"))));
 			json_object_object_add(p, "reach", reach_view(json_object_object_get(st, "reach")));

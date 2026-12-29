@@ -8,6 +8,8 @@
 #   tls: HTTPS to 1.1.1.1 and 8.8.8.8, the certificate verified (both carry their address in it, no DNS needed)
 #   http: a captive-portal probe, as phones do: http://cp.cloudflare.com/generate_204 and
 #         http://connectivitycheck.gstatic.com/generate_204 must answer 204 and nothing else
+#   list: HTTPS to ya.ru and vk.com, the certificate verified, at the addresses the plain check knows (no DNS): with
+#         nothing of the above answered, the operator's whitelist and not a dead link (a tester's MTS, 2026-12-26)
 # One line per probe:  <kind> <target> <curl exit> <http code> <remote ip|-> <redirect host|->
 # The engine judges them (src/arbiter.c). Exit: 0 done; 2 bad device; 3 no curl.
 
@@ -26,15 +28,17 @@ command -v curl >/dev/null 2>&1 || { echo 'error no-curl'; exit 3; }
 
 TLS=${MEDVEMODEM_ARBITER_TLS:-https://1.1.1.1/ https://8.8.8.8/}
 HTTP=${MEDVEMODEM_ARBITER_HTTP:-http://cp.cloudflare.com/generate_204 http://connectivitycheck.gstatic.com/generate_204}
+LIST=${MEDVEMODEM_ARBITER_LIST-https://ya.ru/=77.88.55.242 https://vk.com/=87.240.132.72}
 CA=${MEDVEMODEM_ARBITER_CA:-}
 
 trap 'kill $(jobs -p) 2>/dev/null; exit 1' INT TERM HUP
 
 probe() {
-	kind=$1 url=$2
+	kind=$1 url=$2 at=${3:-}
+	name=${url#*://}; name=${name%%/*}
 	# the device in curl's strict form (if!), no proxy from the environment, no redirect followed
 	w=$(curl -s -o /dev/null --noproxy '*' --interface "if!$dev" --connect-timeout 3 --max-time 5 \
-		${CA:+--cacert "$CA"} -A 'Mozilla/5.0 (X11; Linux x86_64) MedveModem-arbiter' \
+		${CA:+--cacert "$CA"} ${at:+--resolve "$name:443:$at"} -A 'Mozilla/5.0 (X11; Linux x86_64) MedveModem-arbiter' \
 		-w '%{http_code} %{remote_ip} %{redirect_url}' "$url" 2>/dev/null)
 	rc=$?
 	# split without pathname expansion: the redirect is the portal's Location, and a * in it is no file list (r48 audit)
@@ -58,5 +62,6 @@ probe() {
 
 for u in $TLS; do probe tls "$u" & done
 for u in $HTTP; do probe http "$u" & done
+for u in $LIST; do probe list "${u%=*}" "${u##*=}" & done
 wait
 exit 0

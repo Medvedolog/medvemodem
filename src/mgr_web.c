@@ -16,6 +16,7 @@
 #include <libubox/ulog.h>
 
 #include "daemon.h"
+#include "websig.h"
 #include "subnet.h"
 #include "watch.h"
 
@@ -208,11 +209,13 @@ static void web_exited(struct uloop_process *p, int ret)
 {
 	struct web_job *j = container_of(p, struct web_job, proc);
 	json_object *r, *o, *entry;
+	bool went;
 
 	(void)ret;
 	uloop_timeout_cancel(&j->kill);
 	web_drain(j);
 	web_close_out(j);
+	went = !j->act && !strcmp(j->op, "send") && j->len > 0;	/* the worker's empty line before the message */
 	r = j->killed || !j->buf ? NULL : json_tokener_parse(j->buf);
 	if (j->buf) {
 		explicit_bzero(j->buf, j->len);	/* SMS texts: nowhere but in the answer */
@@ -222,8 +225,11 @@ static void web_exited(struct uloop_process *p, int ret)
 	if (!r || !json_object_is_type(r, json_type_object)) {
 		json_object_put(r);
 		r = json_object_new_object();
-		json_object_object_add(r, "error", json_object_new_string(j->killed ? "the modem's web did not answer in time" :
-										    "the web reader failed"));
+		json_object_object_add(r, "error", json_object_new_string(went ? MM_WEB_SMS_UNCLEAR :
+									  j->killed ? "the modem's web did not answer in time" :
+										      "the web reader failed"));
+		if (went)
+			json_object_object_add(r, "unconfirmed", json_object_new_boolean(true));
 	}
 	if (j->act) {
 		/* r117: the USSD answer goes to the USSD state the page asks; info and reboot answer their caller */
@@ -568,6 +574,9 @@ bool web_sms(json_object *rec, json_object *srv, const char *op, const char *num
 
 		json_object_object_add(p, "number", json_object_new_string(number));
 		json_object_object_add(p, "text", json_object_new_string(text));
+		/* the Olax F90 (a field report): one USB ID for many sticks, so its firmware decides */
+		if (jstr(rec, "vidpid") && !strcmp(jstr(rec, "vidpid"), "19d2:0536"))
+			json_object_object_add(p, "no_send", json_object_new_string("OLAX_F90_"));
 		payload = strdup(json_object_to_json_string_ext(p, JSON_C_TO_STRING_PLAIN));
 		json_object_put(p);
 	}

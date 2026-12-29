@@ -108,18 +108,27 @@ function report() {
     let ids = filter(state.deviceIds, (id) => state.deviceSafe[id]?.present && match(id, /^[A-Za-z0-9:._@\/+-]{1,200}$/));
     let rnd = fs.readfile('/dev/urandom', 6), file = DIR + '/log-' + (rnd ? hexenc(rnd) : time()) + '.txt';
     if (!length(ids)) return 'none';
-    return job.run('report', min(length(ids), 8) * (ONE_REPORT_S + 2) + 15, () => {
-        let parts = [];
+    return job.run('report', min(length(ids), 8) * (ONE_REPORT_S + 2) + ONE_REPORT_S + 15, () => {
+        let parts = [], common = fs.popen('timeout ' + ONE_REPORT_S + ' ' + CLI + ' diag overview --lang ' + T('en', 'ru') + ' 2>/dev/null', 'r'), brief = [];
+        // the router, the stability and the summary once, before the modems; an engine without it leaves the modems alone (r71)
+        let first = common ? common.read('all') : '', o = null;
+        if (common) common.close();
+        try { o = json(first); } catch (e) {}
+        if (type(o?.summary) == 'array') {
+            push(parts, trim(first));
+            brief = filter(slice(type(o.brief) == 'array' ? o.brief : [], 0, 8), (l) => type(l) == 'string');
+        }
+        let lead = length(parts);
         for (let id in slice(ids, 0, 8)) {
             let p = fs.popen("timeout " + ONE_REPORT_S + " " + CLI + " diag profile '" + id + "' --stdout 2>/dev/null", 'r'), out = p ? p.read('all') : '';
             if (p) p.close();
             if (substr(trim(out || ''), 0, 1) == '{') push(parts, trim(out));
         }
-        return length(parts) && fs.writefile(file, '[' + join(',\n', parts) + ']\n') ? length(parts) : 0;
-    }, (n) => {
-        let t = localtime(time()), sent = false;
+        return length(parts) > lead && fs.writefile(file, '[' + join(',\n', parts) + ']\n') ? {n:length(parts) - lead, brief:map(brief, (l) => substr(l, 0, 300))} : null;
+    }, (r) => {
+        let t = localtime(time()), sent = false, n = r?.n;
         if (n) sent = enqueue(sprintf(T('🩺 Diagnostics report · modems: %d. SIM and phone numbers, IMEI and passwords are removed; look it through before you pass it on.',
-                                        '🩺 Отчёт диагностики · модемов: %d. Номера SIM и телефонов, IMEI и пароли удалены. Перед отправкой просмотрите файл.'), n), 'info',
+                                        '🩺 Отчёт диагностики · модемов: %d. Номера SIM и телефонов, IMEI и пароли удалены. Перед отправкой просмотрите файл.'), n) + (length(r.brief) ? '\n\n' + join('\n', r.brief) : ''), 'info',
                                 {method:'sendDocument', file, filename:sprintf('medvemodem-report-%04d%02d%02d-%02d%02d.json', t.year, t.mon, t.mday, t.hour, t.min)});
         log.syslog(log.LOG_INFO, 'control_report_%s', sent ? 'queued' : 'failed');
         if (sent) return;

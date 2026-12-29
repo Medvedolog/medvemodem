@@ -23,7 +23,8 @@
  *   switch      the traffic left the link that carried it (the home: the first carrier held for switch_ms) and the
  *               new one held switch_ms; a further move is told again; back on the home for clear_ms is its end.
  *
- * notice: {"kind": "whitelist" | "whitelist-end" | "down" | "down-end" | "switch" | "switch-back", "link"?, "from"?,
+ * notice: {"kind": "whitelist" | "whitelist-end" | "down" | "down-end" | "switch" | "switch-back" |
+ *          "stuck-replug" | "stuck-operator" | "stuck-gone" | "stuck-back" (mgr_gaveup.c), "via"?, "offline"?, "link"?, "from"?,
  *          "to"?, "for_ms"}: for_ms is how long the episode lasted (an end) or has lasted (a start).
  */
 enum { MM_ALERT_WHITELIST, MM_ALERT_DOWN, MM_ALERT_SWITCH, MM_ALERT_RESTORE, MM_ALERT_KINDS };

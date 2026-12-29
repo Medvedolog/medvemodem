@@ -36,7 +36,6 @@ bool sysfs_put(const char *path, const char *value, char *err, size_t err_size);
 void port_off_restore(void);
 bool netifd_set_available(const char *iface);
 bool iface_rebuild_if_unusable(json_object *rec, const char *id, const char *iface, long long now);
-json_object *watch_view_of(const char *id);
 
 extern const struct blobmsg_policy recover_policy[5];
 int m_recover(struct ubus_context *ctx, struct ubus_object *obj,

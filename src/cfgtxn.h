@@ -59,5 +59,8 @@ json_object *mm_cfgtxn_vid_guard(struct mm_cfgtxn *t, json_object *vids, json_ob
  * freeze do (the owner's r19 bench, 2026-11-23: mm9 of a stick was parked 20 s after the start, "not its key"). 1 when the
  * ledger changed, 0 when nothing named the old key, -1 when the lock or the write failed. */
 int mm_cfgtxn_vid_rekey(struct mm_cfgtxn *t, const char *id, const char *from, const char *to);
+/* The interface of a modem proved to have left port `from` for `to`: its ledger, record and transactions go to `to`, unless
+ * that one has an interface already. 1 moved, 0 nothing to move, -1 when the lock or the write failed. */
+int mm_cfgtxn_move(struct mm_cfgtxn *t, const char *from, const char *to);
 
 #endif

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RES = ROOT / 'packages/luci-app-medvemodem/htdocs/luci-static/resources'
 HERE = ROOT / 'tools/luci_mockup'
 OUT = ROOT / 'docs/mockups/luci-app-medvemodem-live.html'
+REPO = 'https://github.com/Medvedolog/medvemodem'
 PO = ROOT / 'packages/luci-app-medvemodem/po/ru/medvemodem.po'
 sys.path.insert(0, str(ROOT / 'tools'))
 import i18n  # noqa: E402  the package's own catalog reader
@@ -63,6 +64,12 @@ var MOCK_LANG = /[?&]lang=en\b/.test(location.search) ? 'en' : 'ru';
 '''
 
 
+def link(href, text, cls='', i18n_key=''):
+    """out of the demo: a tab of its own, the page the visitor plays with stays"""
+    return (f'<a href="{href}" target="_blank" rel="noopener"' + (f' class="{cls}"' if cls else '') +
+            (f' data-demo-i18n="{i18n_key}"' if i18n_key else '') + f'>{text}</a>')
+
+
 def script_json(value):
     return json.dumps(value, ensure_ascii=False).replace('</', '<\\/')
 
@@ -84,6 +91,7 @@ def main():
     for name in ('dashboard', 'modem', 'settings'):
         sources[name] = (RES / f'view/medvemodem/{name}.js').read_text()
     version = re.search(r"var VERSION = '([^']+)'", sources['common']).group(1)
+    release = f'{REPO}/releases/tag/v{version}'   # the version is written as the public tag is
     css = (RES / 'medvemodem/dashboard.css').read_text()
     # Theme tokens are vendored once from the original visual mockup; the public generator needs no private fixture.
     tr, plural = catalog()
@@ -110,7 +118,11 @@ def main():
 {theme}
 .fx-theme {{ margin-left: auto; }}
 .fx-sub-in span[data-p] {{ cursor: pointer; }}
-.fx-ver {{ font: 500 11px var(--mm-font-mono); color: var(--text-color-low); }}
+.fx-ver {{ font: 500 11px var(--mm-font-mono); }}
+.fx-ver, .fx-git, .demo-ver, .fx-links a {{ color: var(--primary-color-high); text-underline-offset: 2px; }}
+.fx-git {{ font-size: 12px; padding-left: 8px; }}
+.demo-ver {{ font: 500 11px var(--mm-font-mono); }}
+.fx-links {{ padding-bottom: 6px; font-size: 13px; }}
 .fx-lang {{ margin-left: 8px; }}
 @media (max-width: 600px) {{ .fx-ver {{ display: none; }} .fx-theme, .fx-lang {{ font-size: 12px; padding: 4px 8px; min-height: 0; }} }}
 </style>
@@ -125,14 +137,15 @@ def main():
 <header class="fx-bar"><div class="fx-bar-in">
   <span class="fx-brand"><span class="fx-logo">◉</span><span class="fx-brand-text">OpenWrt<small class="fx-host">medve-ax3000</small></span></span>
   <nav class="fx-nav" data-demo-i18n-aria="nav.aria" aria-label="Разделы LuCI"><span data-demo-i18n="nav.status">Статус</span><span data-demo-i18n="nav.system">Система</span><span data-demo-i18n="nav.network">Сеть</span><span data-demo-i18n="nav.modem" class="on">Модем</span><span data-demo-i18n="nav.logout">Выйти</span></nav>
-  <span class="fx-ver">luci-app-medvemodem {version}</span>
+  {link(release, 'luci-app-medvemodem ' + version, 'fx-ver')}
+  {link(REPO, 'GitHub', 'fx-git')}
   <button type="button" class="fx-theme" aria-label="Переключить тему" aria-pressed="false">Тема</button>
   <button type="button" class="fx-lang" data-demo-i18n-aria="lang.aria" onclick="location.search = MOCK_LANG === 'en' ? '' : '?lang=en'">RU / EN</button>
 </div></header>
 <nav class="fx-sub"><div class="fx-sub-in"><span data-p="dashboard" data-demo-i18n="tab.dashboard" class="on">Модемы</span><span data-p="settings" data-demo-i18n="tab.settings">Настройки</span><span data-p="whitelist" data-demo-i18n="tab.whitelist">Белые списки</span><span data-demo-i18n="tab.telegram">Telegram-бот</span></div></nav>
 <section class="demo-shell" id="mm-demo" data-demo-i18n-aria="stand.aria" aria-label="Сценарии демонстрации">
  <div class="demo-card">
-  <div class="demo-top"><div class="demo-heading"><strong data-demo-i18n="stand.title">Испытательный стенд MedveModem</strong><span class="demo-label" data-demo-i18n="stand.badge">Только эмуляция</span></div>
+  <div class="demo-top"><div class="demo-heading"><strong data-demo-i18n="stand.title">Испытательный стенд MedveModem</strong><span class="demo-label" data-demo-i18n="stand.badge">Только эмуляция</span>{link(release, version, "demo-ver")}</div>
    <div class="demo-actions"><label for="demo-scenario" data-demo-i18n="stand.scenario">Сценарий:</label><select id="demo-scenario" data-demo-i18n-aria="stand.choose" aria-label="Выбрать сценарий"></select>
     <button id="demo-next" data-demo-i18n="stand.next" type="button">Следующий</button><button id="demo-reset" data-demo-i18n="stand.reset" type="button">Сбросить</button></div></div>
   <div class="demo-main"><strong id="demo-state" class="demo-status">Интернет доступен</strong><span>·</span><span><span data-demo-i18n="stand.active">Активный канал:</span> <b id="demo-active">Ethernet WAN</b></span></div>
@@ -166,6 +179,7 @@ def main():
 </section>
 <noscript><p class="fx-note"><strong>Скрипты здесь отключены: откройте файл в браузере. Scripts are off here: open the file in a browser.</strong></p></noscript>
 <main class="fx-main" id="view"></main>
+<p class="fx-note fx-links">{link(REPO, 'GitHub')} · {link(release, 'Релиз ' + version, '', 'stand.release').replace(' data-demo-i18n', f' data-demo-arg="{version}" data-demo-i18n')} · {link(REPO + '#быстрая-установка-ssh', 'Установка', '', 'stand.install')}</p>
 <p class="fx-note"><span data-demo-i18n="stand.footnote" data-demo-arg="{version}">Макет с оформлением Footstrap (основная палитра GitHub Primer) из настоящих файлов LuCI версии {version}. Роутер и модемы выдуманы, кнопки меняют только эту страницу.</span>
 <span data-demo-i18n="stand.rebuild">Пересобрать:</span> <code>python3 tools/luci_mockup.py</code>.</p>
 <script>

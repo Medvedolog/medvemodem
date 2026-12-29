@@ -172,7 +172,7 @@ function parse(r) { try { return JSON.parse((r && r.stdout) || '{}'); } catch (e
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r70';
+var VIEW_VERSION = '0.16.0-alpha1-r71';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -1441,7 +1441,8 @@ return view.extend({
 			(a.wlRows = [box('whitelist', _('Only the operator\'s whitelist answers')), minutes('whitelist_min', _('Whitelist for, min'))])[0], a.wlRows[1],
 			box('down', _('No internet through any channel')), minutes('down_min', _('No internet for, min')),
 			box('switch', _('The traffic moved to another modem, tunnel or adapter')), minutes('switch_min', _('On the other channel for, min')),
-			box('restore', _('When it is over: the whitelist lifted, the internet back, the traffic back')),
+			box('recovery', _('A modem did not recover by itself and needs hands')),
+			box('restore', _('When it is over: the whitelist lifted, the internet back, the traffic back, the modem works again')),
 			minutes('clear_min', _('Works again for, min')),
 			this.group(_('Sending')),
 			E('label', { 'class': 'mm-field', 'for': 'mm-al-modem' }, [E('span', { 'class': 'mm-dim' }, _('Send through')), a.modem]),
@@ -1553,20 +1554,20 @@ return view.extend({
 		/* after a number was added or deleted the boxes and fields not saved yet stay as they are (the owner, r50
 		 * 2026-12-10: the ticks went back after adding a contact) */
 		var form = keepForm && a.on ? { on: a.on.checked, whitelist: a.whitelist.checked, down: a.down.checked, 'switch': a['switch'].checked,
-			restore: a.restore.checked, whitelist_min: a.whitelist_min.value, down_min: a.down_min.value, switch_min: a.switch_min.value,
+			recovery: a.recovery.checked, restore: a.restore.checked, whitelist_min: a.whitelist_min.value, down_min: a.down_min.value, switch_min: a.switch_min.value,
 			clear_min: a.clear_min.value, rate: a.rate.value, modem: a.modem.value } : null;
 		return Promise.all([uciGet('medvemodem', 'alerts'), uciGet('medvemodem', 'contact'), getAlerts().catch(function() { return {}; })]).then(function(rr) {
 			var v = ((rr[0] && rr[0].values) || {}).alerts || {}, book = (rr[1] && rr[1].values) || {}, st = rr[2] || {};
 			var chosen = list(v.contact).concat(typeof v.contact === 'string' ? [v.contact] : []);
 			a.exists = !!v['.name'];
 			a.on.checked = v.enabled === '1';
-			['whitelist', 'down', 'switch', 'restore'].forEach(function(k) { a[k].checked = v[k] !== '0'; });
+			['whitelist', 'down', 'switch', 'recovery', 'restore'].forEach(function(k) { a[k].checked = v[k] !== '0'; });
 			a.whitelist_min.value = v.whitelist_min || '15';
 			a.down_min.value = v.down_min || '5';
 			a.switch_min.value = v.switch_min || '2';
 			a.clear_min.value = v.clear_min || '3';
 			a.rate.value = v.max_per_hour || '6';
-			if (form) ['on', 'whitelist', 'down', 'switch', 'restore'].forEach(function(k) { a[k].checked = form[k]; });
+			if (form) ['on', 'whitelist', 'down', 'switch', 'recovery', 'restore'].forEach(function(k) { a[k].checked = form[k]; });
 			if (form) ['whitelist_min', 'down_min', 'switch_min', 'clear_min', 'rate'].forEach(function(k) { a[k].value = form[k]; });
 			/* a reload after adding or deleting a number keeps the ticks not saved yet */
 			var kept = a.picks ? Object.keys(a.picks).filter(function(k) { return a.picks[k].checked; }) : null;
@@ -1596,7 +1597,7 @@ return view.extend({
 			var who = list(st.senders).map(function(s) { return words(s.name) || words(s.device_id); }).filter(Boolean);
 			var last = list(st.recent).slice(-1)[0];
 			text(a.state, !st.enabled ? '' : (who.length ? _('Sends through: %s.').format(who.join(', ')) : _('No modem can send SMS now: the alerts wait for one.')) +
-				(last ? ' ' + _('Last: %s, %s.').format(new Date(last.at * 1000).toLocaleString(mm.LANG), last.ok ? _('sent') : _('not sent')) : ''));
+				(last ? ' ' + _('Last: %s, %s.').format(new Date(last.at * 1000).toLocaleString(mm.LANG), last.ok ? _('sent') : last.unconfirmed ? _('sending not confirmed') : _('not sent')) : ''));
 			var nr = chosen.filter(function(k) { return a.picks[k]; }).length;
 			if (self.alGist) text(self.alGist, a.on.checked ? N_(nr, 'active · %d recipient', 'active · %d recipients').format(nr) : _('alerts are off'));
 		}, function() {});
@@ -1608,7 +1609,7 @@ return view.extend({
 		if (a.on.checked && !picks.length) { text(a.out, _('Choose at least one recipient.')); return Promise.resolve(); }
 		/* the SMS are worded in the language of the page that set them up */
 		var values = { enabled: a.on.checked ? '1' : '0', whitelist: a.whitelist.checked ? '1' : '0', down: a.down.checked ? '1' : '0',
-			'switch': a['switch'].checked ? '1' : '0', restore: a.restore.checked ? '1' : '0',
+			'switch': a['switch'].checked ? '1' : '0', recovery: a.recovery.checked ? '1' : '0', restore: a.restore.checked ? '1' : '0',
 			whitelist_min: n(a.whitelist_min, 1, 1440, 15), down_min: n(a.down_min, 1, 1440, 5), switch_min: n(a.switch_min, 1, 1440, 2),
 			clear_min: n(a.clear_min, 1, 1440, 3), max_per_hour: n(a.rate, 1, 60, 6), lang: mm.langCode() };
 		var ops = (a.exists ? uciSet('medvemodem', 'alerts', values) : uciAdd('medvemodem', 'alerts', 'alerts', values)).then(function() {
@@ -2021,10 +2022,13 @@ return view.extend({
 				({ 'the carrier is whole again': ' ' + _('Turned off by itself: the whitelist ended.'),
 				   'asked by the operator': ' ' + _('Turned off by hand.'),
 				   'the mode was switched off in the settings': '' }[st.off_why] || '') : '');
+		if (st.on && st.gone)
+			w.state.appendChild(E('span', { 'class': 'mm-wl-whole' }, ' ' + _('The chosen servers are no longer in the section: the manager chooses by itself. Choose others in the list.')));
 		if (st.on && st.whole_refused)
-			w.state.appendChild(E('span', { 'class': 'mm-wl-whole' }, ' ' + _('The LAN and the router are not routed whole: %s').format(st.whole_refused === 'leak' ?
+			w.state.appendChild(E('span', { 'class': 'mm-wl-whole' }, ' ' + (st.whole_refused === 'no_server' ?
+				_('The LAN and the router stay out of the tunnel for now: no server of the list answers. They go in by themselves once one does.') : _('The LAN and the router are not routed whole: %s').format(st.whole_refused === 'leak' ?
 				_('%s went through the tunnel; until the mode turns off, only the sites of the section\'s lists go through it.').format(st.leak || '—') :
-				this.wlGuardWords(st.whole_refused, st.manager))));
+				this.wlGuardWords(st.whole_refused, st.manager)))));
 		if (st.error) text(w.out, _('The last attempt failed: %s.').format(wlErr(st.error)));
 		w.offBtn.hidden = !st.on;
 		w.onBtn.hidden = !!st.on || !st.enabled;

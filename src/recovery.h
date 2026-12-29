@@ -38,8 +38,10 @@ struct mm_recovery_cfg {
 	int base_cooldown_s;	/* after a failed disruptive attempt, doubled per failure */
 	int max_cooldown_s;
 	int manual_after;	/* consecutive failures that stop automatic recovery */
+	int manual_s;		/* ... for this long after the last one, */
+	int cap_day;		/* ... and for good at this many modem resets (L4 and up) in 24 h */
 };
-#define MM_RECOVERY_DEFAULTS { 3, 6, 6, 60, 1800, 3 }
+#define MM_RECOVERY_DEFAULTS { 3, 6, 6, 60, 1800, 3, 3540, 6 }
 
 /* "observe", "session", "control", "radio", "soft-reset", "rebind", "usb-reset", "power" */
 const char *mm_recovery_level_name(int level);

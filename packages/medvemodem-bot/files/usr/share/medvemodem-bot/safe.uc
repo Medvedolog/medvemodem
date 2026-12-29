@@ -268,7 +268,7 @@ function uplink(raw) {
                     held_off: raw.wlmode.held_off === true, limited: raw.wlmode.limited === true, auto: raw.wlmode.auto !== false,
                     server: type(raw.wlmode.label) == 'string' && raw.wlmode.label ? label(raw.wlmode.label) : type(raw.wlmode.server) == 'string' ? label(raw.wlmode.server) : null,
                     delay_ms: type(raw.wlmode.delay_ms) == 'int' && raw.wlmode.delay_ms >= 0 && raw.wlmode.delay_ms < 100000 ? raw.wlmode.delay_ms : null,
-                    lan: raw.wlmode.lan === true, router: raw.wlmode.router === true, whole_refused: index(['none', 'missing', 'off', 'not_direct', 'below', 'leak'], raw.wlmode.whole_refused) >= 0 ? raw.wlmode.whole_refused : null, leak: type(raw.wlmode.leak) == 'string' && match(raw.wlmode.leak, /^[a-z0-9.:-]{1,253}$/) ? raw.wlmode.leak : null};
+                    gone: raw.wlmode.gone === true, lan: raw.wlmode.lan === true, router: raw.wlmode.router === true, whole_refused: index(['none', 'missing', 'off', 'not_direct', 'below', 'leak', 'no_server'], raw.wlmode.whole_refused) >= 0 ? raw.wlmode.whole_refused : null, leak: type(raw.wlmode.leak) == 'string' && match(raw.wlmode.leak, /^[a-z0-9.:-]{1,253}$/) ? raw.wlmode.leak : null};
     r.manual = [];
     for (let d in (type(raw.failover?.manual) == 'array' ? raw.failover.manual : []))
         if (type(d) == 'string' && match(d, /^[A-Za-z0-9._@-]{1,15}$/) && length(r.manual) < 16) push(r.manual, d);

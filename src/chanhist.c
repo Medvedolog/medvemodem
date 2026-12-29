@@ -338,7 +338,7 @@ bool mm_chanhist_forget(json_object *book, const char *id)
 		/* a drop noted as the modem went has no id: the channel's own says whose it was */
 		if (!eid)
 			eid = jstr(c, "id");
-		if (k && !strcmp(k, "channel") && eid && !strcmp(eid, id)) {
+		if (k && (!strcmp(k, "channel") || !strcmp(k, "recovery")) && eid && !strcmp(eid, id)) {
 			json_object_array_del_idx(events, i, 1);
 			changed = true;
 		} else {
@@ -547,6 +547,60 @@ bool mm_chanhist_switch(json_object *book, long long now_s,
 	set_str(st, "primary_dev", to_dev);
 	set_str(st, "primary_name", (to_name && *to_name) ? to_name : to_dev);
 	return true;
+}
+
+bool mm_chanhist_recovery(json_object *book, long long now_s, const char *id, const char *name, const char *level,
+			  const char *state, const char *at, int internet_s)
+{
+	json_object *e;
+
+	if (!book || !id || !*id || !level || !state || now_s <= 0)
+		return false;
+	e = json_object_new_object();
+	json_object_object_add(e, "kind", json_object_new_string("recovery"));
+	json_object_object_add(e, "t", json_object_new_int64(now_s));
+	json_object_object_add(e, "id", json_object_new_string(id));
+	/* the pages put it under its channel */
+	json_object_object_foreach(ensure_obj(book, "channels"), dev, c) {
+		if (jstr(c, "id") && !strcmp(jstr(c, "id"), id)) {
+			json_object_object_add(e, "dev", json_object_new_string(dev));
+			break;
+		}
+	}
+	set_str(e, "name", name);
+	json_object_object_add(e, "level", json_object_new_string(level));
+	json_object_object_add(e, "state", json_object_new_string(state));
+	if (strcmp(state, "ok"))
+		set_str(e, "at", at);
+	if (internet_s >= 0)
+		json_object_object_add(e, "internet_s", json_object_new_int(internet_s));
+	event_add(book, ensure_arr(book, "events"), e);
+	return true;
+}
+
+/* {level, runs, ok, internet_s: the mean of those that helped} of one more step */
+static void recovery_count(json_object *rows, json_object *e)
+{
+	const char *level = jstr(e, "level"), *state = jstr(e, "state");
+	json_object *row = NULL;
+	bool ok = state && !strcmp(state, "ok");
+	long long good;
+
+	if (!level || !state || !strcmp(state, "unused"))	/* a modem nobody connects is no failure and no success */
+		return;
+	for (size_t i = 0; i < json_object_array_length(rows) && !row; i++)
+		if (!strcmp(jstr(json_object_array_get_idx(rows, i), "level"), level))
+			row = json_object_array_get_idx(rows, i);
+	if (!row) {
+		row = json_object_new_object();
+		json_object_object_add(row, "level", json_object_new_string(level));
+		json_object_array_add(rows, row);
+	}
+	json_object_object_add(row, "runs", json_object_new_int64(jll(row, "runs") + 1));
+	good = jll(row, "ok");
+	if (ok)
+		json_object_object_add(row, "internet_s", json_object_new_int64((jll(row, "internet_s") * good + jll(e, "internet_s") + (good + 1) / 2) / (good + 1)));
+	json_object_object_add(row, "ok", json_object_new_int64(good + ok));
 }
 
 bool mm_chanhist_backup(json_object *book, long long now_s, bool on_backup)
@@ -781,7 +835,8 @@ json_object *mm_chanhist_view(json_object *book, const char *period, const char 
 	json_object *chans = book ? json_object_object_get(book, "channels") : NULL;
 	long long started_at = book ? jll(book, "started_at") : 0;
 	long long no_net_s = 0, no_net_cnt = 0, wl_s = 0, wl_cnt = 0, backup_s = 0, svc_down_s = 0;
-	long long obs_start, observed_s;
+	long long obs_start, observed_s, no_net_max = 0, svc_cnt = 0, sw_cnt = 0;
+	json_object *recs = json_object_new_array();
 	int total_matched = 0;
 
 	if (limit <= 0)
@@ -804,11 +859,21 @@ json_object *mm_chanhist_view(json_object *book, const char *period, const char 
 			if (!strcmp(k, "service")) {
 				long long ov = overlap_s(t, end > 0 ? end : now_s, win_start, now_s);
 				svc_down_s += ov;
+				svc_cnt += ov > 0;
+			} else if (!strcmp(k, "switch") || !strcmp(k, "recovery")) {
+				if (t < win_start || t > now_s)
+					continue;
+				if (*k == 's')
+					sw_cnt++;
+				else
+					recovery_count(recs, e);
 			} else if (!strcmp(k, "outage")) {
 				long long e1 = end > 0 ? end : now_s;
 				long long ov = overlap_s(t, e1, win_start, now_s);
 				if (ov > 0 || (t >= win_start && t <= now_s)) {
 					no_net_s += ov;
+					if (ov > no_net_max)
+						no_net_max = ov;
 					no_net_cnt++;
 				}
 			} else if (!strcmp(k, "wlmode")) {
@@ -853,7 +918,7 @@ json_object *mm_chanhist_view(json_object *book, const char *period, const char 
 			long long ch_seen = jll(c, "last_seen");
 			/* a channel no longer checked counts up to where it was last seen */
 			long long ch_end = ch_seen <= 0 || (jstr(c, "state") && now_s - ch_seen <= MM_CHANHIST_GONE_S) ? now_s : ch_seen;
-			long long ch_svc = 0, ch_down = 0, ch_drops = 0, ch_obs, ch_up;
+			long long ch_svc = 0, ch_down = 0, ch_max = 0, ch_drops = 0, ch_obs, ch_up;
 			double pct = 100.0;
 
 			if (ch_end < win_start)
@@ -881,6 +946,8 @@ json_object *mm_chanhist_view(json_object *book, const char *period, const char 
 							long long ov = overlap_s(t, e1, ch_start, ch_end);
 							if (ov > 0 || (t >= ch_start && t <= ch_end)) {
 								ch_down += ov;
+								if (ov > ch_max)
+									ch_max = ov;
 								ch_drops++;
 							}
 						}
@@ -905,6 +972,8 @@ json_object *mm_chanhist_view(json_object *book, const char *period, const char 
 			json_object_object_add(row, "observed_s", json_object_new_int64(ch_obs));
 			json_object_object_add(row, "up_pct", json_object_new_double(pct));
 			json_object_object_add(row, "drops", json_object_new_int64(ch_drops));
+			json_object_object_add(row, "down_s", json_object_new_int64(ch_down));
+			json_object_object_add(row, "longest_s", json_object_new_int64(ch_max));
 			json_object_array_add(ch_arr, row);
 		}
 	}
@@ -952,6 +1021,10 @@ json_object *mm_chanhist_view(json_object *book, const char *period, const char 
 	json_object_object_add(summary, "wlmode_count", json_object_new_int64(wl_cnt));
 	json_object_object_add(summary, "backup_s", json_object_new_int64(backup_s));
 	json_object_object_add(summary, "service_down_s", json_object_new_int64(svc_down_s));
+	json_object_object_add(summary, "no_internet_longest_s", json_object_new_int64(no_net_max));
+	json_object_object_add(summary, "service_down_count", json_object_new_int64(svc_cnt));
+	json_object_object_add(summary, "switches", json_object_new_int64(sw_cnt));
+	json_object_object_add(summary, "recoveries", recs);
 	json_object_object_add(summary, "channels", ch_arr);
 
 	json_object_object_add(out, "period", json_object_new_string(canon));

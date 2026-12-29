@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "quectel-ec200a",
+  "extends": "quectel",
+  "description": "Quectel EC200A (EL/EU/CN) on USB 2c7c:6005 (LTE Cat 4, ECM or RNDIS). Ports by interface: 2 DIAG, 3 main AT, 4 modem (PPP). The modem port answers AT too, but SMS and USSD notifications are reported on the main AT port only. From field reports and offline dumps, no unit on the bench.",
+  "match": {
+    "bus": "usb",
+    "vid": "2c7c",
+    "pid": "6005"
+  },
+  "policy": {
+    "owner_priority": [
+      "qmodem",
+      "modemmanager"
+    ],
+    "allow_direct_at_when_mm_owned": false,
+    "allow_dynamic_new_id": false,
+    "allow_usb_rebind": false
+  },
+  "hints": {
+    "protocols": [
+      "modemmanager",
+      "ecm",
+      "rndis"
+    ],
+    "at_interface_numbers": [
+      3
+    ],
+    "at_source": "field reports for 2c7c:6005 (composition control, network, DIAG, AT, modem); not checked on our bench"
+  }
+}

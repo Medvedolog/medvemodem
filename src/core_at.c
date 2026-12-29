@@ -189,7 +189,8 @@ static const char *at_stuck(const char *node, json_object *rec)
 	if (!e)
 		return NULL;
 	snprintf(proc, sizeof(proc), "%s/%d", proc_dir, json_object_get_int(json_object_object_get(e, "pid")));
-	if (access(proc, F_OK) ||
+	/* the entry is by the node's name: another modem on this ttyUSB since is not the one that hung (r71) */
+	if (access(proc, F_OK) || (rec && jstr(rec, "device_id") && jstr(e, "device_id") && strcmp(jstr(rec, "device_id"), jstr(e, "device_id"))) ||
 	    (rec && json_object_get_int64(json_object_object_get(rec, "generation")) != json_object_get_int64(json_object_object_get(e, "generation")))) {
 		ULOG_INFO("%s: the stuck AT worker is gone or the modem re-attached; the port takes jobs again\n", node);
 		json_object_object_del(stuck_nodes, node);
@@ -1195,13 +1196,15 @@ static void at_exited(struct uloop_process *p, int ret)
 	if (j->kind == AT_CELLS || j->kind == AT_HEAT) {
 		const char *cmd = mm_cells_command(jstr(j->results, "dialect"));
 		/* through QModem's send_at (r96): its at_cfg.res holds the answer */
-		const char *raw = !j->node[0] ? sim_send_at_res(responses, "step0") : jstr(responses, cmd);
+		const char *raw = !j->node[0] ? sim_send_at_res(responses, "step0") : cmd ? jstr(responses, cmd) : NULL;	/* no dialect: the heat alone */
 		/* spec 26.1 step 2: a T77's ^CA_INFO? (its own command: a firmware without it answers ERROR to that alone) */
 		const char *ca = j->node[0] ? jstr(responses, MM_T77_CA_COMMAND) : NULL;
 		char *both = NULL;
 		json_object *c, *heat = j->node[0] && !error ? mm_heat_from_at(jstr(responses, MM_SDX_TEMP_COMMAND),
 									      jstr(responses, MM_SDX_THERM_COMMAND)) : NULL;
 
+		if (!heat && j->node[0] && !error)
+			heat = mm_heat_from_at(jstr(responses, MM_T77W676_TEMP_COMMAND), NULL);
 		if (!heat && j->node[0] && !error)
 			heat = mm_quectel_temp_from_at(jstr(responses, MM_EP06_TEMP_COMMAND));
 		if (!heat && j->node[0] && !error && (heat = mm_fibocom_temp_from_at(jstr(responses, MM_FM350_THERMAL_COMMAND),
@@ -1231,8 +1234,12 @@ static void at_exited(struct uloop_process *p, int ret)
 			/* by its model when the operator gave no name: an SMS said «usb-serial:790cac97» (the bench, 2026-12-22) */
 			health_modem_heat(j->device_id, daemon_modem_label(j->device_id, lb, sizeof(lb)),
 					  json_object_get_double(json_object_object_get(heat, "modem_c")));
-		} else if (j->kind == AT_HEAT && !j->killed)	/* one cut short for a job that matters more says nothing */
-			health_modem_no_heat(j->device_id);
+		} else if (j->kind == AT_HEAT) {	/* one cut short for a job that matters more says nothing */
+			if (j->killed)
+				health_modem_cut(j->device_id);
+			else
+				health_modem_no_heat(j->device_id);
+		}
 		if (j->kind == AT_HEAT) {	/* the heat alone was asked: the cells kept for the page stay as they are */
 			json_object_put(c);
 			json_object_put(heat);
@@ -2003,6 +2010,8 @@ static void heat_commands(json_object *cmds, const char *dialect, const char *pr
 		json_object_array_add(cmds, json_object_new_string(MM_SDX_TEMP_COMMAND));
 		json_object_array_add(cmds, json_object_new_string(MM_SDX_THERM_COMMAND));
 	}
+	if (profile_id && !strncmp(profile_id, "foxconn-t77w676", 15))
+		json_object_array_add(cmds, json_object_new_string(MM_T77W676_TEMP_COMMAND));
 	/* the T77's degrees by the same command: the page showed them, the bot and the alerts had none (the owner, 2026-12-23) */
 	if (dialect && !strcmp(dialect, "foxconn-t77"))
 		json_object_array_add(cmds, json_object_new_string(MM_SDX_TEMP_COMMAND));

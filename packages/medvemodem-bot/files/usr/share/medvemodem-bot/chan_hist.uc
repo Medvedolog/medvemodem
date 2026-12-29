@@ -4,6 +4,7 @@
 import * as ui from './ui.uc';
 import { T } from './lang.uc';
 import { state } from './conf.uc';
+import { stepWord } from './safe.uc';
 
 function histDur(sec) {
     let n = int(sec || 0);
@@ -50,6 +51,10 @@ function histEventLine(e, now, s) {
     } else if (e.kind == 'outage') {
         what = '🔴 ' + ui.B(T('No internet', 'Нет интернета'));
         more = ui.joined([dur, e.last_name || e.last_dev ? T('last: ', 'последний: ') + ui.esc(histName(s, e.last_dev, e.last_name)) : null]);
+    } else if (e.kind == 'recovery') {
+        what = '🔧 ' + ui.B(histName(s, e.dev, e.name)) + ': ' + (stepWord(e.level) || T('recovery', 'восстановление'));
+        more = e.state == 'ok' ? T('helped', 'помогло') + (e.internet_s ? T(', the internet in ', ', интернет через ') + histDur(e.internet_s) : '') :
+               e.state == 'unused' ? T('the connection is off', 'соединение отключено') : T('did not help', 'не помогло');
     } else if (e.kind == 'service') {
         what = '⏸ ' + T('Service offline', 'Служба не работала');
         more = dur;

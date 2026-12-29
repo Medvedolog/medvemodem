@@ -343,6 +343,27 @@ void mm_alert_text(json_object *notice, json_object *names, const char *host, bo
 		snprintf(out, size, ru ? "%sтрафик переключён — %s → %s" : "%straffic switched: %s -> %s", head, from, to);
 	else if (is(kind, "switch-back"))
 		snprintf(out, size, ru ? "%s%s — трафик вернулся спустя %s" : "%s%s: traffic back after %s", head, to, d);
-	else
+	else if (is(kind, "stuck-back"))
+		snprintf(out, size, ru ? "%s%s — снова работает" : "%s%s: works again", head, link);
+	else if (kind && !strncmp(kind, "stuck-", 6)) {
+		const char *via = str(notice, "via") ? name_of(names, str(notice, "via")) : NULL;
+
+		n = snprintf(out, size, ru ? "%s%s — %s" : "%s%s: %s", head, link,
+			     is(kind, "stuck-operator") ? (ru ? "связь не восстановилась. Проверьте баланс и SIM-карту" :
+								"no connection after the automatic recovery, check the balance and the SIM") :
+			     is(kind, "stuck-gone") ? (ru ? "не вернулся после сброса. Переподключите вручную" :
+							    "did not come back after a reset, replug it") :
+						      (ru ? "связь не восстановилась. Переподключите вручную" :
+							    "no connection after the automatic recovery, replug it"));
+		/* the word «модем» is said already */
+		if (via && !strncmp(via, ru ? "модем " : "modem ", strlen(ru ? "модем " : "modem ")))
+			via += strlen(ru ? "модем " : "modem ");
+		if (n > 0 && (size_t)n < size && via)
+			snprintf(out + n, size - (size_t)n, ru ? ". Интернет через %s." : ". Internet through %s.", via);
+		else if (n > 0 && (size_t)n < size && json_object_object_get(notice, "offline"))
+			snprintf(out + n, size - (size_t)n, "%s", ru ? ". Интернета нет." : ". No internet.");
+		else if (n > 0 && (size_t)n < size)
+			snprintf(out + n, size - (size_t)n, ".");
+	} else
 		snprintf(out, size, ru ? "%sпроверка SMS-оповещений" : "%sSMS alert test", head);
 }

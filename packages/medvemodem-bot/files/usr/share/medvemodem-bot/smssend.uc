@@ -99,7 +99,9 @@ function confirmPage(dr) {
 function failWords(r) {
     if (type(r) != 'object') return T('MedveModem service did not respond', 'служба MedveModem не ответила');
     if (r.refused) return T('this modem does not send SMS through MedveModem', 'этот модем не отправляет SMS через MedveModem');
-    let w = {'not created':T('the modem did not take the message', 'модем не принял сообщение'),
+    let w = {'the network did not take the message':T('the network did not accept the SMS', 'сеть не приняла SMS'),
+             'this modem\'s web takes messages and does not send them':T('this modem cannot send SMS through its web interface', 'этот модем не умеет отправлять SMS через свой веб-интерфейс'),
+             'not created':T('the modem did not take the message', 'модем не принял сообщение'),
              'created but not sent':T('created, but not sent', 'создано, но не отправлено'),
              'not sent in time':T('the modem did not send it in time', 'модем не успел отправить'),
              'not sent':T('not sent', 'не отправлено'), 'sent in part':T('sent in part', 'отправлено частично')}[r.error];
@@ -208,6 +210,9 @@ function onPress(p, answer, mid) {
         let who = dr.contact ? dr.contact + ' (' + dr.number + ')' : dr.number;
         let text = ok ? '✅ ' + ui.B(T('SMS sent', 'SMS отправлено')) + ' · 📶 ' + ui.esc(dr.name) + T(' → ', ' → ') + ui.esc(who) +
                         (type(r.parts) == 'int' && r.parts > 1 ? sprintf(T(' · %d parts', ' · частей: %d'), r.parts) : '')
+                      : r?.unconfirmed == true ? '⚠️ ' + ui.B('SMS') + ' · 📶 ' + ui.esc(dr.name) + ': ' +
+                        T('the modem did not confirm the sending: it may have been sent. Check before sending it again.',
+                          'модем не подтвердил отправку. Возможно, сообщение уже ушло — проверьте, прежде чем отправлять снова.')
                       : '⚠️ ' + ui.B(T('SMS not sent', 'SMS не отправлено')) + ': ' + ui.esc(failWords(r)) +
                         (type(r?.detail) == 'string' ? '\n' + ui.I(ui.esc(substr(r.detail, 0, 200))) : '');
         state.smsDraft = null;

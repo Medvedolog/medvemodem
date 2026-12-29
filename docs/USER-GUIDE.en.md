@@ -4,7 +4,7 @@
 
 [Русский оригинал](USER-GUIDE.md) · [Documentation](README.md) · [Installation](INSTALL.en.md)
 
-This guide describes the source line **0.16.0-alpha1-r70** (2026-12-22). Refer to the [full manual](MANUAL.en.md), the [ubus API](UBUS-API.md), and the current project status for details. Hardware-dependent functionality requires validation on the actual modem.
+This guide describes the source line **0.16.0-alpha1-r71** (2026-12-25). Refer to the [full manual](MANUAL.en.md), the [ubus API](UBUS-API.md), and the current project status for details. Hardware-dependent functionality requires validation on the actual modem.
 
 ## 1. Overview
 

@@ -71,6 +71,7 @@ json_object *mm_cells_from_at(const char *dialect, const char *raw);
  * NULL when neither said anything usable. Never a level shown as degrees.
  */
 #define MM_SDX_TEMP_COMMAND "AT^TEMP?"
+#define MM_T77W676_TEMP_COMMAND "AT+TEMP"	/* tsens_tz_sensor0:41 (HP lt4220, a field report) */
 #define MM_SDX_THERM_COMMAND "AT+CEITHERM?"
 json_object *mm_heat_from_at(const char *temp, const char *therm);
 

@@ -653,6 +653,23 @@ json_object *mm_cfgtxn_log(struct mm_cfgtxn *t, const char *device_id)
 	return out;
 }
 
+int mm_cfgtxn_move(struct mm_cfgtxn *t, const char *from, const char *to)
+{
+	int fd, rc = 0;
+
+	if (!from || !to || !strcmp(from, to))
+		return 0;
+	fd = lock_open(t);
+	if (fd < 0)
+		return -1;
+	if (get(devices(t), from) && !get(devices(t), to)) {
+		rename_device(t, get(t->ledger, "vids"), from, to);
+		rc = save_ledger(t) ? -1 : 1;
+	}
+	lock_close(fd);
+	return rc;
+}
+
 int mm_cfgtxn_vid_rekey(struct mm_cfgtxn *t, const char *id, const char *from, const char *to)
 {
 	json_object *known, *rec;

@@ -25,7 +25,7 @@
 #define ARBITER_KILL_MS 8000
 
 struct arbiter_job {
-	bool active;
+	bool active, stale;
 	char key[128], dev[IFNAMSIZ + 1], plain[80];
 	int fd;
 	struct uloop_process proc;
@@ -39,6 +39,14 @@ bool arbiter_running(const char *key)
 		if (jobs[k].active && !strcmp(jobs[k].key, key))
 			return true;
 	return false;
+}
+
+/* the session it asked about is over: its answer says nothing of the next one, even on the same device (the r71 audit) */
+void arbiter_forget(const char *key)
+{
+	for (int k = 0; k < ARBITER_JOBS; k++)
+		if (jobs[k].active && !strcmp(jobs[k].key, key))
+			jobs[k].stale = true;
 }
 
 static void arbiter_kill_fired(struct uloop_timeout *t)
@@ -67,8 +75,15 @@ static void arbiter_exited(struct uloop_process *p, int ret)
 	verdict = mm_arbiter_verdict(out, why, sizeof(why), host, sizeof(host));
 	if (!strcmp(verdict, "unknown") && mm_arbiter_silent_on(out, j->plain))
 		verdict = "silent";
+	/* the world silent and a whitelisted site there: the operator's whitelist, no guess needed */
+	if (!strcmp(verdict, "silent") && reach_whitelist_known() && mm_arbiter_listed(out, host, sizeof(host))) {
+		verdict = "limited";
+		snprintf(why, sizeof(why), "not the internet: only whitelisted sites answer (%s)", host);
+	}
 	if (strcmp(verdict, "internet"))
 		ULOG_INFO("arbitration through %s: %s%s%s\n", j->dev, verdict, *why ? ": " : "", why);
+	if (j->stale)
+		return;
 	reach_arbiter_done(j->key, j->dev, verdict, why, host);
 }
 
@@ -110,6 +125,7 @@ void arbiter_probe(const char *key, const char *dev, const char *plain)
 	close(fds[1]);
 	fcntl(fds[0], F_SETFL, O_NONBLOCK);
 	jobs[k].active = true;
+	jobs[k].stale = false;
 	jobs[k].fd = fds[0];
 	snprintf(jobs[k].key, sizeof(jobs[k].key), "%s", key);
 	snprintf(jobs[k].dev, sizeof(jobs[k].dev), "%s", dev);

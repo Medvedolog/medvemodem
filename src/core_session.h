@@ -38,6 +38,7 @@ json_object *assess(const char *iface);
 void session_set(const char *id, const char *state, const char *iface, const char *proto,
 		 const char *reason, json_object *detail);
 bool bringup_go(json_object *rec, json_object *o);
+void iface_moved(const char *from, const char *to);	/* a modem proved to be in another port: its interface goes along */
 bool deactivated_save(void);
 void deactivated_load(void);
 bool frozen_save(void);
@@ -48,7 +49,7 @@ extern const struct blobmsg_policy bringup_policy[2];
 extern const struct blobmsg_policy connect_policy[3];
 extern const struct blobmsg_policy freeze_policy[3];
 extern const struct blobmsg_policy forget_policy[3];
-extern const struct blobmsg_policy priority_policy[2];
+extern const struct blobmsg_policy priority_policy[3];
 extern const struct blobmsg_policy dial_policy[4];
 
 int m_bringup(struct ubus_context *ctx, struct ubus_object *obj,

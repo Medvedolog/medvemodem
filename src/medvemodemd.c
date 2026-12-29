@@ -1720,6 +1720,7 @@ json_object *served(json_object *rec)
 		}
 		if (mm_hold_due(json_object_get_string(idv), rec))
 			json_object_object_add(o, "mm_expected", json_object_new_boolean(1));
+		mm_kicks_mark(o, mm_absent, json_object_get_string(idv));
 		{
 			/* ModemManager found the control port of this attachment answering neither QMI nor MBIM (mmlog's
 			 * «control-silent»): the module is hung, a power cycle is the cure, not a report of its ports */
@@ -1843,25 +1844,18 @@ json_object *served(json_object *rec)
 		/* the first broken link (alpha): read from the record built so far, the same for LuCI, TUI and CLI */
 		json_object_object_add(o, "diagnosis", mm_chain(o));
 		{
-			json_object *q = quota_of(json_object_get_string(idv)), *sb = sms_badge(json_object_get_string(idv));
-			if (q)
-				json_object_object_add(o, "quota", q);
-			if (sb)
-				json_object_object_add(o, "sms", sb);
-			if ((sb = downtime_of(json_object_get_string(idv))))
-				json_object_object_add(o, "downtime", sb);
-			if ((sb = mmlog_of(json_object_get_string(idv))))
-				json_object_object_add(o, "mm_log", sb);
-			if ((sb = neighbours_of(json_object_get_string(idv))))
-				json_object_object_add(o, "port_holders", sb);
-			if ((sb = neighbours_ttl_of(json_object_get_string(idv))))
-				json_object_object_add(o, "ttl_foreign", sb);
-		}
-		{
-			json_object *af = autofix_of(json_object_get_string(idv));
+			static const struct { const char *key; json_object *(*of)(const char *id); } more[] = {
+				{ "quota", quota_of }, { "sms", sms_badge }, { "downtime", downtime_of }, { "mm_log", mmlog_of },
+				{ "port_holders", neighbours_of }, { "ttl_foreign", neighbours_ttl_of }, { "autofix", autofix_of },
+				{ "phone", phone_of },	/* mgr_phonetel.c: a tethering phone's own words */
+			};
 
-			if (af)
-				json_object_object_add(o, "autofix", af);
+			for (size_t i = 0; i < sizeof(more) / sizeof(more[0]); i++) {
+				json_object *v = more[i].of(json_object_get_string(idv));
+
+				if (v)
+					json_object_object_add(o, more[i].key, v);
+			}
 		}
 		{
 			/* the newest journal line, for the dashboard's «Событие» (the owner, 2026-10-17); the rest by `events` */
@@ -2015,6 +2009,7 @@ static int m_status(struct ubus_context *ctx, struct ubus_object *obj,
 
 	(void)obj; (void)method; (void)msg;
 	json_object_object_add(o, "version", json_object_new_string(MEDVEMODEM_VERSION));
+	json_object_object_add(o, "app", app_contract());
 	json_object_object_add(o, "uptime", json_object_new_int64((long long)(time(NULL) - started)));
 	json_object_object_add(o, "usb_class", modem_class_view());	/* mgr_modemclass.c: the suspects, the operator's word */
 	json_object_object_add(o, "devices", json_object_new_int((int)json_object_array_length(list)));
@@ -2908,10 +2903,9 @@ static bool mm_hold_due(const char *id, json_object *rec)
 		return false;
 	if (e && json_object_get_boolean(json_object_object_get(e, "probing")))
 		return false;
-	/* the reports this attachment gets are spent: ModemManager will not take it by itself, the recovery's
-	 * control step repeating every few minutes would only stir it (bench 2026-10-19, the T99) */
+	/* the reports are spent: another only stirs it (bench 2026-10-19, the T99), the USB reset is next (mm_kicks_spent) */
 	if (e && json_object_get_int(json_object_object_get(e, "kicks")) >= MM_KICKS)
-		return false;
+		return json_object_get_boolean(json_object_object_get(e, "spent"));
 	return r < 0 || now_mono_ms() - r >= mm_kick_wait();
 }
 
@@ -3020,6 +3014,8 @@ void mm_kick_check(void)
 				} else if (!json_object_get_boolean(json_object_object_get(e, "restarted")) &&
 					   (next_kick < 0 || json_object_get_int64(json_object_object_get(e, "last")) + wait < next_kick))
 					next_kick = json_object_get_int64(json_object_object_get(e, "last")) + wait;
+				if (mm_kicks_spent(e, now, wait, mm_kick_wait(), &next_kick))
+					watch_sync();
 				continue;
 			}
 			probing = mm_probing(rec);
@@ -3048,15 +3044,14 @@ void mm_kick_check(void)
 			}
 			ULOG_WARN("ModemManager has not taken %s for %lld s; reporting its ports again (%d of %d)\n", id,
 				  (now - json_object_get_int64(json_object_object_get(e, "since"))) / 1000, kicks + 1, MM_KICKS);
-			json_object_object_add(e, "kicks", json_object_new_int(kicks + 1));
-			json_object_object_add(e, "last", json_object_new_int64(now));
+			mm_kicks_reported(e, kicks + 1, now);
 			snprintf(detail, sizeof(detail), "ports reported again (%d of %d)", kicks + 1, MM_KICKS);
 			mm_history_add(&history, id, (long long)time(NULL), now, "mm-kick", detail);
 			history_dirty = true;
 			mm_report_ports(id);
 			mm_followups = 2;
 			mm_schedule(5000);
-			if (kicks + 1 < MM_KICKS && (next_kick < 0 || now + (wait << 1) < next_kick))
+			if (next_kick < 0 || now + (wait << 1) < next_kick)
 				next_kick = now + (wait << 1);
 		}
 	}
@@ -4612,13 +4607,13 @@ static void frozen_follow(json_object *present)
  */
 static void forget_moved(const char *from, const char *to)
 {
-	json_object *rec;
+	json_object *rec = from && registry.devices ? json_object_object_get(registry.devices, from) : NULL;
 
-	if (!from || !to || !strncmp(from, "parked:", 7) || !strcmp(from, to) || !registry.devices ||
-	    !(rec = json_object_object_get(registry.devices, from)) || json_object_get_boolean(json_object_object_get(rec, "present")))
+	if (!from || !to || !strncmp(from, "parked:", 7) || !strcmp(from, to) || json_object_get_boolean(json_object_object_get(rec, "present")))
 		return;
-	ULOG_INFO("%s moved to %s: its old record is dropped\n", from, to);
-	mm_registry_drop_absent(&registry, from);
+	iface_moved(from, to);	/* a card the operator took off the list has an interface all the same */
+	if (rec && mm_registry_drop_absent(&registry, from))
+		ULOG_INFO("%s moved to %s: its old record is dropped\n", from, to);
 }
 
 /*
@@ -5985,6 +5980,7 @@ static const struct ubus_method methods[] = {
 	UBUS_METHOD("web_reboot", m_web_info, web_info_policy),
 	UBUS_METHOD("web_do", m_web_do, web_do_policy),
 	UBUS_METHOD("priority", m_priority, priority_policy),
+	UBUS_METHOD("phone_report", m_phone_report, phone_policy),
 	UBUS_METHOD("at_command", m_at_command, at_policy),
 	UBUS_METHOD("metrics", m_metrics, metrics_policy),
 	UBUS_METHOD("probe", m_probe, device_policy),
@@ -6317,6 +6313,7 @@ int main(int argc, char **argv)
 	kfault_stop();
 	sms_seen_stop();
 	signal_mgr_stop();
+	phone_mgr_stop();
 	/* the looks after a restart: their AT+CFUN child would hold the modem's AT port past this engine (the r53 audit) */
 	after_stop_all();
 	/* the route helper stopped and reaped before the routes are given back: its late `ip route` would cross the restore

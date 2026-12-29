@@ -1465,6 +1465,12 @@ void radio_mgr_tick(void)
 		if (now - applied >= RADIO_SETTLE_MS && r && jstr(r, "level") && !json_object_object_get(r, "pending") &&
 		    (!strcmp(jstr(r, "level"), "ok") || !strcmp(jstr(r, "level"), "limited")) &&
 		    json_object_get_int64(json_object_object_get(r, "mono")) > applied + RADIO_SETTLE_MS / 2) {
+			/* judged by a reading made after the write: the one before it still has the old modes, and the change was
+			 * called «not held» while the modem had taken it (the asan job, 2026-12-27). ModemManager that does not
+			 * answer at all holds the verdict no longer than a minute past the wait */
+			if (!mm_read_since(id, applied) && jstr(t, "via") && !strcmp(jstr(t, "via"), "modemmanager") &&
+			    now - applied < (json_object_get_int64(json_object_object_get(t, "wait_s")) + 60) * 1000)
+				continue;
 			if (!radio_modes_held(id, t)) {
 				/* nothing to roll back: what the modem has is what its protocol set */
 				radio_txn_set(t, "not_held", "the interface's protocol set the network mode again when it reconnected");

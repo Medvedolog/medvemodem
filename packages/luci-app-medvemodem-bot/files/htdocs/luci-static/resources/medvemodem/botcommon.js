@@ -8,7 +8,7 @@
 /*
  * What the bot's three pages share (r85, the owner 2026-10-23): «Обзор» (view/medvemodem/bot.js), «Мастер настройки» (bot-setup.js), «Настройки» (bot-settings.js).
  */
-var VERSION = '0.16.0-alpha1-r70';	/* = the engine's version (tests/test_bench_notes.py) */
+var VERSION = '0.16.0-alpha1-r71';	/* = the engine's version (tests/test_bench_notes.py) */
 var rpcEngine = rpc.declare({ object: 'medvemodem', method: 'status', reject: false });
 var rpcStatus = rpc.declare({ object: 'medvemodem.bot', method: 'status', reject: false });
 var rpcQueue = rpc.declare({ object: 'medvemodem.bot', method: 'queue_status', reject: false });

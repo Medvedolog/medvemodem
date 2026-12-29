@@ -18,7 +18,7 @@
 
 | Группа | Что даёт |
 |---|---|
-| `medvemodem-app` | Чтение: `status`, `devices`, `device`, `uplink`, `events`, `radio`, `cells`, `sim_slots`, `signal_history`, `traffic_history`, `metrics`, `sms_list`, `ussd_status`. Действия: `aim` (быстрый опрос), `check`, `connect`, `recover`, `reregister`, `radio_set`/`radio_confirm`, `sms_send`/`sms_delete`, `ussd_*`, тест скорости через `bg`. |
+| `medvemodem-app` | Чтение: `status`, `devices`, `device`, `uplink`, `events`, `radio`, `cells`, `sim_slots`, `signal_history`, `traffic_history`, `metrics`, `sms_list`, `ussd_status`. Действия: `aim` (быстрый опрос), `check`, `connect`, `recover`, `reregister`, `radio_set`/`radio_confirm`, `sms_send`/`sms_delete`, `ussd_*`, с r71 `priority` (основной канал и порядок резервов) и `phone_report` (телеметрия телефона), тест скорости через `bg`. |
 | `medvemodem-app-at` | AT-консоль: `at_command`, `at_history`. Отдельно, потому что неверная AT-команда может сменить IMEI, полосы или настройки прошивки модема. |
 
 Ни одна группа не даёт shell, файлов, чтения и записи настроек (`uci`: в конфиге `medvemodem` лежат пароль веб-модема, PIN SIM и пароли прокси) и перезапуска сети.

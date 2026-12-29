@@ -611,7 +611,8 @@ json_object *mm_at_metrics(json_object *raw)
 	else if (json_object_object_get(raw, "AT+CPIN?")) {
 		json_object *p = mm_at_parse("AT+CPIN?", json_object_get_string(json_object_object_get(raw, "AT+CPIN?")));
 		const char *fin = json_object_get_string(json_object_object_get(p, "final"));
-		if (fin && strstr(fin, "ERROR: 10"))
+		const char *e10 = fin ? strstr(fin, "ERROR: 10") : NULL;
+		if (e10 && (e10[9] < '0' || e10[9] > '9'))	/* 100 and up are other errors */
 			json_object_object_add(m, "sim", json_object_new_string("NOT INSERTED"));
 		json_object_put(p);
 	}

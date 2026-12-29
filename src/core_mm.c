@@ -96,6 +96,7 @@ json_object *mm_devices;
 long long mm_devices_at;
 json_object *mm_unmapped, *mm_conflicts;
 int mm_modems;
+#define MM_NR_NONE_S 180	/* how long the word «no NR carrier» stands without a new one: the next ask (MM_NR_MS) and a margin */
 static const int mm_followup_ms[] = { 45000, 15000 };
 
 static struct inhibit {
@@ -187,6 +188,12 @@ static const char mm_modem_script[] =
 	"    fi\n"
 	"  fi\n"
 	"fi\n"
+	/* $2 = nr: no page looks, yet «5G» of an MBIM modem goes to the history and the bot: is there an NR carrier? */
+	"if [ \"$2\" = nr ] && [ \"$skip_mbim_qmi\" != 1 ]; then case $(printf '%s' \"$mj\" | tr -d ' ') in *'5gnr'*)\n"
+	"  w=$(printf '%s' \"$mj\" | tr ',[]' '\\n\\n\\n' | sed -nE 's#.*\"(cdc-wdm[0-9]+) \\(mbim\\)\".*#\\1#p' | head -n 1)\n"
+	"  q=$(command -v \"$3\" 2>/dev/null || PATH=/usr/sbin:/usr/bin:/sbin:/bin command -v \"$3\" 2>/dev/null); t=$(command -v timeout 2>/dev/null); if [ -z \"$t\" ]; then b=$(command -v medvemodem 2>/dev/null); [ -z \"$b\" ] && [ -x /usr/sbin/medvemodem ] && b=/usr/sbin/medvemodem; [ -n \"$b\" ] && t=\"$b _timeout\"; fi\n"
+	"  if [ -n \"$w\" ] && [ -n \"$q\" ]; then st \"m$i:qmicli-siginfo\"; { ${t:+$t 3} \"$q\" -p --device-open-mbim -d \"/dev/$w\" --nas-get-signal-info 2>/dev/null; echo rc=$?; } | awk -F\"'\" \"$6\"; fi;;\n"
+	"esac; fi\n"
 	"for b in $(printf '%s' \"$mj\" | tr ',' '\\n' | sed -n 's#.*/Bearer/\\([0-9][0-9]*\\).*#\\1#p'); do\n"
 	"  st \"m$i:bearer\"\n"
 	"  \"$m\" --timeout=4 -J -b \"$b\" 2>/dev/null && printf '\\n'\n"
@@ -230,12 +237,17 @@ const char ca_awk[] =
 /* `qmicli --nas-get-signal-info` ("5G:" then "RSRP: '-95 dBm'", "SNR: '6.0 dB'", "RSRQ: '-11 dB'") to one JSON line of
  * the NR levels in their physical ranges (a firmware's -32768 is no level), strings as mmcli prints them */
 const char nr_awk[] =
-	"/^5G/ { in5 = 1; next }\n"
-	"/^[^ \\t]/ { in5 = 0 }\n"
+	"/^5G/ { in5 = 1; inl = 0; next }\n"
+	"/^[^ \\t]/ { in5 = 0; inl = /^LTE/ }\n"
+	"inl && /RSRP:/ { v = $2 + 0; if (v > -160 && v < -30) lte = 1 }\n"
 	"in5 && /RSRP:/ { v = $2 + 0; if (v > -160 && v < -30) o = o \",\\\"rsrp\\\":\\\"\" v \"\\\"\" }\n"
-	"in5 && /RSRQ:/ { v = $2 + 0; if (v > -45 && v < 21) o = o \",\\\"rsrq\\\":\\\"\" v \"\\\"\" }\n"
-	"in5 && /SNR:/ { v = $2 + 0; if (v > -30 && v < 61) o = o \",\\\"snr\\\":\\\"\" v \"\\\"\" }\n"
-	"END { if (o == \"\") exit 1; printf \"{\\\"qsig\\\":{%s}}\\n\", substr(o, 2) }\n";
+	"in5 && /RSRQ:/ && $2 ~ /^-?[0-9]/ { v = $2 + 0; if (v > -45 && v < 21) o = o \",\\\"rsrq\\\":\\\"\" v \"\\\"\" }\n"
+	"in5 && /SNR:/ && $2 ~ /^-?[0-9]/ { v = $2 + 0; if (v > -30 && v < 61) o = o \",\\\"snr\\\":\\\"\" v \"\\\"\" }\n"
+	/* LTE's levels and none of NR's in the modem's own answer: no NR carrier now */
+	"/^rc=(124|137|143)$/ { hung = 1 }\n"	/* the call ran out of its time: said, so the next ones wait */
+	"END { if (o == \"\" && !lte && hung) { print \"{\\\"nr-why\\\":\\\"failed\\\"}\"; exit 0 }\n"
+	"  if (o == \"\" && lte) { print \"{\\\"qsig-none\\\":true}\"; exit 0 }\n"
+	"  if (o == \"\") exit 1; printf \"{\\\"qsig\\\":{%s}}\\n\", substr(o, 2) }\n";
 
 static void mm_drain(void)
 {
@@ -378,6 +390,20 @@ static void mm_apply(void)
 					break;
 				}
 			}
+		}
+	}
+	/* the modem's word that it has no NR carrier stands until the next one, or «5G» would come back between the reads */
+	if (devs && mm_devices) {
+		json_object_object_foreach(devs, nid, nm) {
+			json_object *was = json_object_object_get(mm_devices, nid), *none = json_object_object_get(was, "nr_none_at");
+
+			if (!none || json_object_object_get(nm, "nr_none_at") || !jstr(was, "object") || !jstr(nm, "object") ||
+			    strcmp(jstr(was, "object"), jstr(nm, "object")) || llabs((long long)wall - json_object_get_int64(none)) > MM_NR_NONE_S)
+				continue;
+			if (mm_mmgr_nr_seen(nm))	/* its cells or levels show one: the word is over */
+				continue;
+			json_object_object_add(nm, "nr_none_at", json_object_get(none));
+			mm_mmgr_nr_offered(nm);
 		}
 	}
 	changes = mm_mmgr_diff(mm_devices, devs);
@@ -880,7 +906,9 @@ static void mm_modem_exited(struct uloop_process *p, int ret)
 	} else if (WIFEXITED(ret) && WEXITSTATUS(ret) == 0 && mm_job_has_valid_card(j)) {
 		j->ok = true;
 		if (mm_buf_has(j->buf, j->len, "(mbim)")) {
-			if (mm_buf_has(j->buf, j->len, "\"txrx-why\":\"failed\"")) {
+			if (mm_buf_has(j->buf, j->len, "\"nr-why\":\"failed\"")) {
+				mm_note_mbim_qmi_skip(j->obj, true);
+			} else if (mm_buf_has(j->buf, j->len, "\"txrx-why\":\"failed\"")) {
 				if (j->skip_mbim == 0)
 					mm_note_mbim_qmi_skip(j->obj, false);
 			} else if (!strcmp(mm_pass_arg, "ant") || !strcmp(mm_pass_arg, "cells")) {
@@ -1136,13 +1164,15 @@ int cell_info_on = 0;
  * over qmicli through ModemManager's proxy while a client looks, every 30 s (the owner, 2026-10-16) */
 int antennas_on = 1;
 static long long mm_ant_at = -1;
+#define MM_NR_MS 120000		/* an MBIM modem's NR carrier with no page open */
+static long long mm_nr_at = -1;
 int uplink_override_ms;		/* -N: every period, and the client window, shorter in tests */
 
 static void mm_start(void)
 {
 	int out_fd = -1, step_fd = -1;
 	pid_t pid;
-	bool cells, cells_bg = false, ant = false;
+	bool cells, cells_bg = false, ant = false, nr = false;
 
 	if (mm_running) {
 		mm_rerun = true;
@@ -1168,6 +1198,12 @@ static void mm_start(void)
 		ant = true;
 		mm_ant_at = now_mono_ms();
 	}
+	if (cells || ant) {
+		mm_nr_at = now_mono_ms();
+	} else if (!cells_bg && antennas_on && (mm_nr_at < 0 || now_mono_ms() - mm_nr_at >= (uplink_override_ms ? 5 * uplink_override_ms : MM_NR_MS))) {
+		nr = true;
+		mm_nr_at = now_mono_ms();
+	}
 	const char *const argv[] = {
 		"/bin/sh", "-c", mm_list_script, "mmcli-list", mmcli_path, NULL
 	};
@@ -1178,9 +1214,9 @@ static void mm_start(void)
 	mm_step_plen = 0;
 	mm_last_step[0] = '\0';
 	mm_killed = false;
-	mm_pass_arg = cells ? "cells" : cells_bg ? "cells-bg" : ant ? "ant" : "";
-	mm_mode = cells ? "cells" : cells_bg ? "cells-bg" : ant ? "ant" : "plain";
-	mm_armed_ms = mm_timeout_ms + (cells || ant ? mm_timeout_ms / 2 : 0);
+	mm_pass_arg = cells ? "cells" : cells_bg ? "cells-bg" : ant ? "ant" : nr ? "nr" : "";
+	mm_mode = cells ? "cells" : cells_bg ? "cells-bg" : ant ? "ant" : nr ? "nr" : "plain";
+	mm_armed_ms = mm_timeout_ms + (cells || ant || nr ? mm_timeout_ms / 2 : 0);
 	mm_out.fd = out_fd;
 	mm_out.cb = mm_readable;
 	uloop_fd_add(&mm_out, ULOOP_READ);
@@ -1219,6 +1255,15 @@ void mm_reread(void)
 {
 	mm_followups = 2;
 	mm_schedule(budget_override_ms ? 200 : 2000);
+}
+
+/* ModemManager's reading of this modem was begun after mono: what the registry says of it is not older than that */
+bool mm_read_since(const char *id, long long mono)
+{
+	json_object *m = json_object_object_get(mm_devices, id);
+
+	return m && !json_object_get_boolean(json_object_object_get(m, "stale")) &&
+	       json_object_get_int64(json_object_object_get(m, "polled_at")) > mono;
 }
 
 /* Is the owner view too old for a client that is looking? (an MM that was down is retried sooner on request) */

@@ -85,6 +85,6 @@ HTML в GitHub по ссылке `/blob/` **всегда показываетс�
 
 GitHub Pages автоматически включился после создания `gh-pages`. Публикация подтверждена успешным workflow `pages build and deployment`; адрес: https://medvedolog.github.io/medvemodem/ . Настройка публикации: [Settings → Pages](https://github.com/Medvedolog/medvemodem/settings/pages), ветка `gh-pages`, корень `/(root)`.
 
-GitHub Pages публикует HTML напрямую, поэтому исходный код на github.com/blob открывать не нужно. Если сайт недоступен, временный резервный адрес: https://rawcdn.githack.com/Medvedolog/medvemodem/988734d31d8c015f3a5d2638ad7701d4fde461bf/index.html (сторонний CDN может показывать предупреждение о внешнем HTML). Файл не подключается к настоящим модемам и сервисам; все значения вымышлены.
+GitHub Pages публикует HTML напрямую, поэтому исходный код на github.com/blob открывать не нужно. Если сайт недоступен, временный резервный адрес: https://raw.githack.com/Medvedolog/medvemodem/gh-pages/index.html (сторонний CDN может показывать предупреждение о внешнем HTML). Файл не подключается к настоящим модемам и сервисам; все значения вымышлены.
 
 Сайт обновляет сам workflow `publish` вместе с выпуском (`docs/PUBLISHING.md`, `tools/publish_demo.py`).

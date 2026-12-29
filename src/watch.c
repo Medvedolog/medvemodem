@@ -207,8 +207,15 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 	if (!mm && json_object_get_boolean(get(srv, "mm_expected"))) {
 		f->reason = "mm_not_holding";
 		f->evidence = "ModemManager runs but holds no modem object for it";
-		f->ladder[f->n++] = 2;
-		f->ladder[f->n++] = 6;
+		/* the port reports and ModemManager's own restart are spent: another report is no step. The USB reset, then
+		 * the module's own reset over AT (a tester's T99W175 on an AX3000, 2026-12-25) */
+		if (json_object_get_boolean(get(srv, "mm_spent"))) {
+			f->ladder[f->n++] = 6;
+			f->ladder[f->n++] = 4;
+		} else {
+			f->ladder[f->n++] = 2;
+			f->ladder[f->n++] = 6;
+		}
 		f->threshold = cfg->failed_ms * 3 / 2;
 		return true;
 	}
@@ -322,6 +329,8 @@ static bool find(json_object *srv, const struct mm_watch_cfg *cfg, struct findin
 }
 
 #define MM_WATCH_MEMO_MS 900000LL	/* how long the levels tried for «no internet» outlive a clear */
+#define MM_WATCH_MEMO_MM_MS 3600000LL	/* «ModemManager holds no modem»: its reports take 8 min and more after a reset of
+					 * ours, and a forgotten reset would be done again for ever */
 
 /* the findings a step of their own ladder clears for a while: «no internet» (a reconnect restarts the check) and
  * «ModemManager holds no modem» (the control step reports the ports again, MM probes them and the finding waits; the
@@ -346,11 +355,29 @@ static bool tried(json_object *state, int level)
 static void reset(json_object *state)
 {
 	static const char *const keys[] = { "reason", "since", "tried", "running", "last_end", "stalled", "evidence",
-					    "blocked", "last_start", "ladder", "own_attach_seen", NULL };
+					    "blocked", "last_start", "ladder", "own_attach_seen", "again_at", "again_refused", NULL };
 	int i;
 
 	for (i = 0; keys[i]; i++)
 		json_object_object_del(state, keys[i]);
+}
+
+/* the resets of the modem and its USB a ladder that ran out tries once more, the strongest first; none for a refused
+ * registration, a SIM problem or an operator's restriction. How many, and into out when given */
+static int resets(const struct finding *f, json_object *out)
+{
+	static const int levels[] = { 6, 4 };
+	int i, n = 0;
+	size_t k;
+
+	for (k = 0; k < sizeof(levels) / sizeof(levels[0]); k++)
+		for (i = 0; i < f->n; i++)
+			if (f->ladder[i] == levels[k]) {
+				n++;
+				if (out)
+					json_object_array_add(out, json_object_new_int(levels[k]));
+			}
+	return n;
 }
 
 json_object *mm_watch_step(json_object *srv, json_object *state, long long now_ms, int busy,
@@ -384,7 +411,7 @@ json_object *mm_watch_step(json_object *srv, json_object *state, long long now_m
 		json_object_object_add(state, "reason", json_object_new_string(f.reason));
 		json_object_object_add(state, "since", json_object_new_int64(now_ms));
 		if (memorised(f.reason) && is(str(state, "memo_reason"), f.reason) && get(state, "memo_tried") &&
-		    now_ms - num(state, "memo_at") < MM_WATCH_MEMO_MS) {
+		    now_ms - num(state, "memo_at") < (is(f.reason, "mm_not_holding") ? MM_WATCH_MEMO_MM_MS : MM_WATCH_MEMO_MS)) {
 			json_object *t = json_object_new_array(), *m = get(state, "memo_tried");
 			size_t k;
 
@@ -442,6 +469,21 @@ json_object *mm_watch_step(json_object *srv, json_object *state, long long now_m
 					is(f.reason, "registration_denied") ?
 					"registration denied: the SIM is barred or not allowed here, or the firmware blocks this country's networks" :
 					"every level of the ladder was tried; manual recovery required"));
+			/* out of steps: the strongest reset once more after a while (recovery.c caps them per day) */
+			if (!json_object_array_length(cand) && resets(&f, NULL)) {
+				long long at = num(state, "again_at"), end = num(state, "last_end");
+
+				if (get(state, "again_refused"))
+					at = now_ms + cfg->again_ms;
+				else if (!at)
+					at = (end > since ? end : since) + cfg->again_ms;
+				json_object_object_del(state, "again_refused");
+				json_object_object_add(state, "again_at", json_object_new_int64(at));
+				if (now_ms >= at)
+					resets(&f, cand);
+				else
+					next = at;
+			}
 		} else {
 			next = due;
 		}
@@ -449,6 +491,17 @@ json_object *mm_watch_step(json_object *srv, json_object *state, long long now_m
 	json_object_object_add(o, "candidates", cand);
 	json_object_object_add(o, "next_ms", json_object_new_int64(next));
 	return o;
+}
+
+/* the levels tried in their order, each once: a repeated reset is the last one again */
+static void tried_last(json_object *t, int level)
+{
+	size_t i;
+
+	for (i = 0; i < json_object_array_length(t); i++)
+		if (json_object_get_int(json_object_array_get_idx(t, i)) == level)
+			json_object_array_del_idx(t, i--, 1);
+	json_object_array_add(t, json_object_new_int(level));
 }
 
 void mm_watch_tried(json_object *state, int level, long long now_ms)
@@ -459,10 +512,12 @@ void mm_watch_tried(json_object *state, int level, long long now_ms)
 		t = json_object_new_array();
 		json_object_object_add(state, "tried", t);
 	}
-	json_object_array_add(t, json_object_new_int(level));
+	tried_last(t, level);
 	json_object_object_add(state, "running", json_object_new_boolean(1));
 	json_object_object_add(state, "last_start", json_object_new_int64(now_ms));
 	json_object_object_del(state, "own_attach_seen");
+	json_object_object_del(state, "again_at");	/* the next one counts from this one's end */
+	json_object_object_del(state, "again_refused");
 }
 
 /*
@@ -511,7 +566,9 @@ void mm_watch_skip(json_object *state, int level, const char *why)
 		t = json_object_new_array();
 		json_object_object_add(state, "tried", t);
 	}
-	json_object_array_add(t, json_object_new_int(level));
+	tried_last(t, level);
+	if (str(state, "stalled"))	/* the repeated reset refused: asked again in as long */
+		json_object_object_add(state, "again_refused", json_object_new_boolean(1));
 	snprintf(line, sizeof(line), "L%d: %s", level, why ? why : "refused");
 	json_object_object_add(state, "blocked", json_object_new_string(line));
 }
@@ -548,4 +605,41 @@ json_object *mm_watch_view(json_object *state, long long now_ms)
 	if (str(state, "blocked"))
 		json_object_object_add(o, "blocked", json_object_new_string(str(state, "blocked")));
 	return o;
+}
+
+void mm_kicks_reported(json_object *e, int kicks, long long now_ms)
+{
+	json_object_object_add(e, "kicks", json_object_new_int(kicks));
+	json_object_object_add(e, "last", json_object_new_int64(now_ms));
+	json_object_object_add(e, "last_report", json_object_new_int64(now_ms));
+}
+
+/* without this the finding went off with the last report, and the USB reset never came (a tester's T99W175, 2026-12-25) */
+bool mm_kicks_spent(json_object *e, long long now_ms, long long wait_ms, long long step_ms, long long *next)
+{
+	long long at;
+
+	if (get(e, "spent"))
+		return false;
+	if (!get(e, "asked")) {
+		if (now_ms - num(e, "last_report") < wait_ms)
+			return false;
+		json_object_object_add(e, "asked", json_object_new_int64(now_ms));
+	}
+	at = num(e, "asked") + 2 * step_ms;
+	if (now_ms >= at) {
+		json_object_object_add(e, "spent", json_object_new_boolean(1));
+		return true;
+	}
+	if (*next < 0 || at < *next)
+		*next = at;
+	return false;
+}
+
+void mm_kicks_mark(json_object *srv, json_object *absent, const char *id)
+{
+	json_object *e = absent && id ? get(absent, id) : NULL;
+
+	if (e && get(e, "spent"))
+		json_object_object_add(srv, "mm_spent", json_object_new_boolean(1));
 }

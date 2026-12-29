@@ -90,6 +90,33 @@ function seed(map, id, kind, current, now) {
         update(map, id, kind, null, current, now, 'smart', () => null);
 }
 
+// a modem back on the list after its card was taken off it while unplugged: the poll has nothing to compare it with, and the
+// episode opened when it left stayed open and said «unplugged for 10 min» of a modem that was back in half a minute (the
+// owner, 2026-12-29). The state its open episodes hold, to be compared as any other; null when none is open
+function away(map, id, now) {
+    let was = null;
+    for (let kind in ['present', 'session', 'reach'])
+        if (map[id + '/' + kind]?.open) was = {...(was || now), [kind]:map[id + '/' + kind].level};
+    return was;
+}
+
+// what a modem's state is compared with. One known by its port has a new id in another: its open episodes, and what else is
+// kept by id, go along, else «unplugged for 2 min» came of an id no longer there and its return was never told (the owner,
+// 2026-12-29). Once, on the first look that names the old id
+function before(st, id, now) {
+    let from = now.from, old = st.previous[id];
+    if (!from || old?.from == from) return old || away(st.episodes, id, now);
+    for (let kind in ['present', 'session', 'reach']) {
+        let e = st.episodes[from + '/' + kind];
+        if (e?.open) { e.id = id; st.episodes[id + '/' + kind] = e; }
+        delete st.episodes[from + '/' + kind];
+    }
+    for (let m in [st.carried, st.stalledOpen])
+        if (m?.[from]) { m[id] = m[from]; delete m[from]; }
+    delete st.previous[from];
+    return away(st.episodes, id, now) || old;
+}
+
 // a backup channel under a whitelist (the owner, 2026-11-27: the SMS came for the FM350 in backup, the bot said nothing): told
 // after holdS of it as the SMS alerts are, its end after clearS of the whole internet with how long it lasted. paths: the
 // engine's uplink paths ({device, name, role}); book: {device: {since, told, ok, name}}; returns [{on, device, name, secs}].
@@ -124,4 +151,4 @@ function whitelists(book, paths, now, holdS, clearS) {
 }
 
 // ucode as pinned by OpenWrt 24.10 and 25.12 does not parse `export function` declarations
-export { isBad, update, flush, settle, seed, whitelists };
+export { before, isBad, update, flush, settle, seed, whitelists };

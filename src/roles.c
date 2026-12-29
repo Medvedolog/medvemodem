@@ -296,6 +296,19 @@ json_object *mm_roles_resolve(json_object *rec, json_object *mm, const char *mm_
 			}
 		}
 	}
+	/*
+	 * Two ports that both answered the probe: the lower USB interface, not the tty numbering of this boot (sorted names:
+	 * ttyUSB10 before ttyUSB9). On a Quectel the main AT port comes before the PPP one; that one answers commands too, but a
+	 * field report says an EC200A sends +CMTI and +CUSD to the main port only: a USSD then never got its answer.
+	 */
+	if (at && str(at, "source") && !strcmp(str(at, "source"), "probe"))
+		for (i = 0; i < json_object_array_length(cands); i++) {
+			json_object *c = json_object_array_get_idx(cands, i);
+
+			if (!strcmp(str(c, "role"), "at") && str(c, "source") && !strcmp(str(c, "source"), "probe") && str(c, "number") &&
+			    str(at, "number") && strtol(str(c, "number"), NULL, 16) < strtol(str(at, "number"), NULL, 16))
+				at = c;
+		}
 	ctl = pick(cands, "control", str(mm, "primary_port"));
 	for (i = 0; i < json_object_array_length(cands); i++) {
 		json_object *c = json_object_array_get_idx(cands, i);

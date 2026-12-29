@@ -603,8 +603,13 @@ json_object *mm_dial_at_run(const char *path, json_object *job, int settle_ms, c
 	json_object_object_add(out, "reused", json_object_new_boolean(reused));
 	dns = json_object_new_array();
 	snprintf(cmd, sizeof(cmd), "AT+CGCONTRDP=%d", cid);
-	if (at(&r, cmd, 10000) == 1)
+	if (at(&r, cmd, 10000) == 1) {
+		int mtu = mm_dial_mtu(r.buf, cid);
+
 		mm_dial_cgcontrdp_for(r.buf, jstr(job, "apn"), NULL, gw, dns);
+		if (mtu)
+			json_object_object_add(out, "mtu", json_object_new_int(mtu));
+	}
 	err[0] = '\0';
 	if (gw[0])
 		json_object_object_add(out, "gw", json_object_new_string(gw));

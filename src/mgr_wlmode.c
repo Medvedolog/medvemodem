@@ -28,12 +28,17 @@
 
 #include "daemon.h"
 
+#ifndef WL_CHECK_MS
 #define WL_CHECK_MS (5 * 60 * 1000)
+#endif
+#ifndef WL_WAIT_MS
+#define WL_WAIT_MS 60000	/* the LAN waits for a server that answers: asked more often */
+#endif
 #ifndef WL_REAPPLY_MS
 #define WL_REAPPLY_MS (10 * 60 * 1000)
 #endif
 #define WL_RETRY_MS 60000
-#define WL_HELPER_MS 120000
+#define WL_HELPER_MS 180000	/* 16 servers asked twice at 3 s each, then the reload */
 
 static struct uloop_process proc;
 static struct uloop_timeout kill_timer;
@@ -227,6 +232,14 @@ static void notify(const char *what)
 	json_object_put(o);
 }
 
+/* the LAN and the router out of the tunnel until a server answers (the helper's «no_server», its ledger's «wait») */
+static bool waits(json_object *r)
+{
+	const char *w = r ? jstr(r, "whole") : NULL, *l = r ? jstr(r, "wait") : NULL;
+
+	return (w && !strcmp(w, "no_server")) || (l && *l);
+}
+
 static void exited(struct uloop_process *p, int ret)
 {
 	json_object *r = json_object_from_file(out_path);
@@ -244,7 +257,21 @@ static void exited(struct uloop_process *p, int ret)
 			since = json_object_get_int64(json_object_object_get(r, "since"));
 			manual = manual_kept();
 			applied_load();
-			next_check = now + WL_CHECK_MS;
+			/* what the first check is compared with, and what the pages say until it: the helper's own ledger */
+			if (!last) {
+				const char *leak = jstr(r, "leak");
+
+				last = json_object_new_object();
+				for (size_t i = 0; i < 4; i++) {
+					static const char *const keep[] = { "server", "label", "wait", "leak" };
+
+					if (jstr(r, keep[i]))
+						json_object_object_add(last, keep[i], json_object_get(json_object_object_get(r, keep[i])));
+				}
+				if (waits(r) || (leak && *leak))
+					json_object_object_add(last, "whole", json_object_new_string(waits(r) ? "no_server" : "leak"));
+			}
+			next_check = now + (waits(r) ? WL_WAIT_MS : WL_CHECK_MS);
 			ULOG_INFO("wlmode: the mode was on before this engine (%s): %s\n", jstr(r, "server"),
 				  manual ? "turned on by the admin, kept until the admin turns it off" :
 				  "kept until the whitelist ends");
@@ -261,10 +288,12 @@ static void exited(struct uloop_process *p, int ret)
 			/* what was applied is what the helper was started with: a save during its run is applied next (the r52 audit) */
 			applied_keep(run_fp);
 			reapply_fails = 0;
-			next_check = now + WL_CHECK_MS;
+			next_check = now + (waits(r) ? WL_WAIT_MS : WL_CHECK_MS);
 			ULOG_WARN("wlmode: on, server %s%s\n", jstr(r, "server") ? jstr(r, "server") : "?", manual ? " (by the admin)" : "");
 			/* the LAN asked whole and refused: the direct section does not guard it (docs/WL-ROUTING-AND-SERVER-CHECKS-TZ.md §3.0) */
-			if (jstr(r, "whole") && *jstr(r, "whole"))
+			if (waits(r))
+				ULOG_WARN("wlmode: no server answers: the LAN and the router stay out of the tunnel until one does\n");
+			else if (jstr(r, "whole") && *jstr(r, "whole"))
 				ULOG_WARN("wlmode: the LAN and the router not routed whole: the direct section %s\n", jstr(r, "whole"));
 			if (!was) {
 				const char *srv = jstr(r, "label") && *jstr(r, "label") ? jstr(r, "label") : jstr(r, "server");
@@ -303,7 +332,17 @@ static void exited(struct uloop_process *p, int ret)
 			next_try = now + WL_RETRY_MS;
 		}
 	} else if (!strcmp(doing, "check")) {
-		next_check = now + WL_CHECK_MS;
+		/* a dead tunnel is asked every minute too: after three such checks the helper takes the LAN out of it */
+		next_check = now + (waits(r) || !ok ? WL_WAIT_MS : WL_CHECK_MS);
+		if (last && waits(r) && !waits(last)) {
+			ULOG_WARN("wlmode: no server answers any more: the LAN and the router taken out of the tunnel until one does\n");
+			notify("no_server");
+		}
+		if (ok && waits(last) && !waits(r)) {
+			ULOG_WARN("wlmode: %s answers: the LAN and the router no longer wait for a server\n",
+				  r && jstr(r, "server") ? jstr(r, "server") : "a server");
+			notify("server");
+		}
 		/* a site of the probe list left through the tunnel: the helper took the LAN and the router out of it (FR-1.0d) */
 		if (r && json_object_get_boolean(json_object_object_get(r, "dropped"))) {
 			ULOG_WARN("wlmode: %s went through the tunnel: the LAN and the router taken out of it until the mode turns off\n",
@@ -531,9 +570,12 @@ json_object *wlmode_view(void)
 			json_object_object_add(o, "label", json_object_new_string(jstr(last, "label")));
 		if (json_object_object_get(last, "delay_ms"))
 			json_object_object_add(o, "delay_ms", json_object_get(json_object_object_get(last, "delay_ms")));
+		/* none of the chosen servers is in the section any more: the manager's own choice carries it */
+		if (on && json_object_get_boolean(json_object_object_get(last, "gone")))
+			json_object_object_add(o, "gone", json_object_new_boolean(true));
 		if (jstr(last, "error"))
 			json_object_object_add(o, "error", json_object_new_string(jstr(last, "error")));
-		/* why the LAN was not routed whole (none, missing, off, not_direct, below): the pages say what to fix */
+		/* why the LAN was not routed whole (none, missing, off, not_direct, below, no_server): the pages say what to fix */
 		if (on && jstr(last, "whole") && *jstr(last, "whole")) {
 			json_object_object_add(o, "whole_refused", json_object_new_string(jstr(last, "whole")));
 			/* «leak»: the site of the probe list seen going through the tunnel */

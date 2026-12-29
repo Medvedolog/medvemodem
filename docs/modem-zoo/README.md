@@ -22,6 +22,7 @@
 - [Telegram field notes — 34,739 messages → 1,090 technical index entries → curated observations](TELEGRAM-FIELD-NOTES.md)
 - [4PDA primary-source field notes — 119 observations / 44 offline regression specifications](4PDA-FIELD-NOTES.md)
 - [Сводный каталог](CATALOG.md)
+- [Антенные разъёмы: порядок и подписи](ANTENNA-CONNECTORS.md)
 - [USB-композиции, mode switching, fastboot и EDL](COMPOSITION-AND-BOOT-MODES.md)
 
 ### Curated modem families

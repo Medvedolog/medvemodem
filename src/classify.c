@@ -226,6 +226,13 @@ enum mm_detect mm_classify(const struct mm_facts *f, json_object **configuration
 				return MM_DETECT_SERVICE_MODE;
 			}
 	}
+	/* an FM350 whose supply sagged comes back under this ID with no working port (a field report, 2026-12-22): said by
+	 * name, or it is a nameless MediaTek device and the SIM or the operator is blamed */
+	if (is_vidpid(f, "0e8d", "7101")) {
+		*configuration = finding("service-mode", "FM350 without working ports, probably after a power sag",
+					 "take its power away and give it back; check the supply or the hub, not the SIM");
+		return MM_DETECT_SERVICE_MODE;
+	}
 	if (fastboot_signature(f->interfaces)) {
 		*configuration = finding("service-mode", "fastboot bootloader (interface ff/42/03 without driver)",
 					 NULL);

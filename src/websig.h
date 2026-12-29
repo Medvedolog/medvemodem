@@ -6,6 +6,9 @@
 #include <stddef.h>
 #include <json-c/json.h>
 
+/* a message the web took, or may have taken, without a word of what became of it: never sent again by itself */
+#define MM_WEB_SMS_UNCLEAR "the modem did not confirm the message: it may have been sent"
+
 /*
  * The signal from a modem's own web page (HANDOFF 162, 164): Huawei HiLink (/api/...) and ZTE (/goform/...)
  * modems with no AT port at all. Read in a vendor firmware and in field reports.
@@ -38,6 +41,7 @@ struct mm_web_args {
 	const char *state;	/* the modem's state file */
 	long long now;		/* wall clock seconds */
 	bool fresh;		/* the operator gave a new password: tried without waiting (a locked web still waits) */
+	const char *no_send;	/* a firmware whose web takes a message and never sends it, or NULL */
 };
 
 json_object *mm_web_signal(const struct mm_web_args *a);

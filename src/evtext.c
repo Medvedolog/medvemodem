@@ -39,6 +39,7 @@ static const char *const titles[][2] = {
 	{ "radio-change", "Network mode and bands changed" }, { "radio-kept", "Network mode change kept" },
 	{ "radio-rollback", "Network mode and bands rolled back" }, { "mbim-dns", "The network's DNS added to an MBIM interface" }, { "fastboot-exit", "Modem out of its fastboot loader" }, { "ttl-foreign", "A TTL rule not MedveModem's" }, { "ttl-in-low", "The operator sends TTL 1 down" }, { "proto-unknown", "The network has not loaded the modem's protocol: restart the router" }, { "radio-guard", "Cell lock guard" }, { "band-guard", "Band lock guard" },
 	{ "reregister", "Registered in the network again" }, { "fplmn-clear", "SIM forbidden network list (FPLMN) cleared" }, { "band-change", "Band changed" }, { "cell-change", "Serving cell changed" }, { "ca-change", "Carrier aggregation changed" },
+	{ "gave-up", "Automatic recovery did not help" }, { "return-check", "Checked how the modem came back" },
 	{ "backend-return", "Modem returned to ModemManager" },
 	{ "helper-stopped", "Hung process stopped" },
 	{ "quota-warn", "SIM data cap nearly reached" }, { "quota-exceeded", "SIM data cap reached" },
@@ -153,10 +154,17 @@ void mm_event_words(const char *kind, const char *detail, char *out, size_t size
 		snprintf(out, size, "%s: the init script failed (status %s%s)", title, a, !strcmp(a, "127") ? ", ModemManager is not installed" : "");
 		return;
 	}
+	/* "usb-reset stopped:sim:absent port=4": the stages with their seconds (mgr_recstage.c) */
+	if (d && !strcmp(kind, "return-check") && sscanf(d, "%63s %63s", a, b) == 2) {
+		const char *t = strchr(d, '=') ? strchr(strchr(d, ' ') + 1, ' ') : NULL;
+
+		snprintf(out, size, "%s (%s): %s%s%s", title, strcmp(a, "return") ? LOOKUP(stages, a, a) : "back on USB", b, t ? "," : "", t ? t : "");
+		return;
+	}
 	if (!strcmp(kind, "sms-sent")) {
 		bool at = d && strlen(d) > 3 && !strcmp(d + strlen(d) - 3, " at");
 
-		snprintf(out, size, "%s%s", d && !strncmp(d, "failed", 6) ? "SMS not sent" : "SMS sent", at ? " over the modem's AT port" : "");
+		snprintf(out, size, "%s%s", d && !strncmp(d, "failed", 6) ? "SMS not sent" : d && !strcmp(d, "unconfirmed") ? "SMS: sending not confirmed" : "SMS sent", at ? " over the modem's AT port" : "");
 		return;
 	}
 	if (d && !strncmp(kind, "session-", 8)) {

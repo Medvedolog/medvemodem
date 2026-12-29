@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "top.h"
+#include "words.h"
 #include "evtext.h"
 
 #define TOP_REFRESH_MS 2000
@@ -213,11 +214,6 @@ static const char *const REG_W[][3] = {
 	{ "home", "home network", "домашняя сеть" }, { "roaming", "roaming", "роуминг" }, { "searching", "searching", "поиск" },
 	{ "denied", "registration denied", "отказ в регистрации" }, { "idle", "not registered", "не зарегистрирован" },
 	{ "unknown", "unknown", "неизвестно" }, { NULL, NULL, NULL } };
-static const char *const ROLE_W[][3] = {
-	{ "carrying", "main", "основной" }, { "limited", "main, limited", "основной, ограничен" },
-	{ "no_internet", "main, no internet", "основной, без интернета" }, { "backup_ready", "backup", "резерв" },
-	{ "backup_limited", "backup, limited", "резерв, ограничен" }, { "backup_not_ready", "backup, offline", "резерв, без связи" },
-	{ "checking", "checking", "проверяется" }, { "down", "not connected", "не подключён" }, { NULL, NULL, NULL } };
 static const char *const NET_W[][3] = {
 	{ "available", "yes", "есть" }, { "limited", "limited", "ограничен" }, { "unavailable", "no", "нет" },
 	{ "checking", "checking", "проверяется" }, { NULL, NULL, NULL } };
@@ -489,7 +485,7 @@ static int render_list(json_object *status, json_object *devs, json_object *up, 
 			snprintf(sig, sizeof(sig), "%s%s %s%s%s", zone_color(z), bars(z), n1(rsrp, b1, sizeof(b1)), C_OFF,
 				 num(car, "snr", &snr) ? (snprintf(b2, sizeof(b2), " · %s", n1(snr, t, sizeof(t))), b2) : "");
 		}
-		snprintf(role, sizeof(role), "%s", str(get(d, "uplink"), "role") ? word(ROLE_W, str(get(d, "uplink"), "role"), "") : "");
+		snprintf(role, sizeof(role), "%s", str(get(d, "uplink"), "role") ? word(MM_ROLE_W, str(get(d, "uplink"), "role"), "") : "");
 		/* the priority: 1 the main channel, the rest the backups in this order (only modems with an interface have one) */
 		if (has_iface(d))
 			snprintf(pr, sizeof(pr), "%zu%s", ++rank, g_order_dirty ? "*" : "");
@@ -842,7 +838,7 @@ static void render_detail(json_object *d, json_object *events)
 	if (num(get(upl, "reach"), "latency_ms", &v))
 		snprintf(line + strlen(line), sizeof(line) - strlen(line), T(" · latency %s ms", " · отклик %s мс"), n1(v, b2, sizeof(b2)));
 	if (str(upl, "role"))
-		snprintf(line + strlen(line), sizeof(line) - strlen(line), " · %s", word(ROLE_W, str(upl, "role"), ""));
+		snprintf(line + strlen(line), sizeof(line) - strlen(line), " · %s", word(MM_ROLE_W, str(upl, "role"), ""));
 	kv(T("Connection", "Соединение"), "%s%s", st, line);
 	{
 		/* the diagnosis by chain, as the page's (chain.c): ✓/✗/?/– per link, the reason of the broken one */
@@ -852,25 +848,6 @@ static void render_detail(json_object *d, json_object *events)
 			{ "warn", "!", "!" }, { NULL, NULL, NULL } };
 		static const char *const MARK_A[][3] = { { "ok", "+", "+" }, { "fail", "X", "X" }, { "unknown", "?", "?" }, { "skipped", "-", "-" },
 			{ "warn", "!", "!" }, { NULL, NULL, NULL } };
-		static const char *const WHY_W[][3] = {
-			{ "absent", "the modem is not seen on USB", "модем не виден на USB" },
-			{ "composition", "the modem came up incomplete", "модем определился не полностью" },
-			{ "service-mode", "service mode", "служебный режим" },
-			{ "modeswitch-rule", "a usb-modeswitch rule resets the modem", "правило usb-modeswitch сбрасывает модем" },
-			{ "sim-missing", "no SIM card", "нет SIM-карты" }, { "sim-locked", "the SIM waits for its PIN", "SIM ждёт PIN-код" },
-			{ "registration-denied", "the operator denied registration", "оператор отказал в регистрации" },
-			{ "searching", "searching for a network", "поиск сети" }, { "not-registered", "not registered on a network", "нет регистрации в сети" },
-			{ "qmi-frame-format-mismatch", "QMI frame format mismatch (raw-IP / 802.3)", "у драйвера и модема разный формат кадров QMI (raw-IP / 802.3)" },
-			{ "no-session", "no session", "сеанс не установлен" }, { "session-failed", "the session does not come up", "сеанс не устанавливается" },
-			{ "whitelist", "operator's whitelist only", "только белый список оператора" },
-			{ "restricted", "the operator restricted access", "оператор ограничил доступ" },
-			{ "modem-offline", "the modem itself is not connected to the internet", "сам модем не подключён к интернету" },
-			{ "no-answer", "the check addresses do not answer", "проверочные адреса не отвечают" },
-			{ "dns-failed", "the router's DNS does not answer", "DNS роутера не отвечает" },
-			{ "dns-intercepted", "the operator answers for other DNS servers", "оператор отвечает за чужие DNS-серверы" },
-			{ "dns-stub", "a stub instead of a blocked site's address", "заглушка вместо адреса заблокированного сайта" },
-			{ "dns-rewritten", "the operator's DNS rewrites nonexistent names", "DNS оператора подменяет несуществующие имена" },
-			{ NULL, NULL, NULL } };
 		json_object *dg = get(d, "diagnosis"), *links = get(dg, "links");
 		char ch[256] = "";
 
@@ -882,11 +859,11 @@ static void render_detail(json_object *d, json_object *events)
 		if (*ch)
 			kv(T("Chain", "Цепочка"), "%s", ch);
 		if (str(dg, "link"))
-			kv("", T("%sproblem: %s — %s%s%s%s%s", "%sпроблема: %s — %s%s%s%s%s"), C_DIM, word(LINK_W, str(dg, "link"), ""), word(WHY_W, str(dg, "reason"), ""),
+			kv("", T("%sproblem: %s — %s%s%s%s%s", "%sпроблема: %s — %s%s%s%s%s"), C_DIM, word(LINK_W, str(dg, "link"), ""), word(MM_WHY_W, str(dg, "reason"), ""),
 			   str(dg, "detail") ? " (" : "", str(dg, "detail") ? str(dg, "detail") : "", str(dg, "detail") ? ")" : "", C_OFF);
 		else if (get(dg, "warning"))
 			kv("", T("%swarning: %s — %s%s%s%s%s", "%sвнимание: %s — %s%s%s%s%s"), C_DIM, word(LINK_W, str(get(dg, "warning"), "link"), ""),
-			   word(WHY_W, str(get(dg, "warning"), "reason"), ""), str(get(dg, "warning"), "detail") ? " (" : "",
+			   word(MM_WHY_W, str(get(dg, "warning"), "reason"), ""), str(get(dg, "warning"), "detail") ? " (" : "",
 			   str(get(dg, "warning"), "detail") ? str(get(dg, "warning"), "detail") : "", str(get(dg, "warning"), "detail") ? ")" : "", C_OFF);
 	}
 	{
@@ -1168,7 +1145,7 @@ static void render_excl(json_object *up, int sel)
 			char label[96];
 			snprintf(label, sizeof(label), name ? "%s (%s)" : "%s%s", name ? name : g_ex_dev[i], name ? g_ex_dev[i] : "");
 			out("%s%2d  %s %s %s%s", i == sel ? C_INV : "", i + 1, ex_find(g_ex_pick, g_ex_pick_n, g_ex_dev[i]) >= 0 ? "[x]" : "[ ]",
-			    pad(label, 36, p1, sizeof(p1)), role ? word(ROLE_W, role, role) : T("not up", "не поднят"), i == sel ? C_OFF : "");
+			    pad(label, 36, p1, sizeof(p1)), role ? word(MM_ROLE_W, role, role) : T("not up", "не поднят"), i == sel ? C_OFF : "");
 		}
 	}
 }

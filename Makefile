@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=medvemodem
 PKG_VERSION:=0.16.0_alpha1
-PKG_RELEASE:=70
+PKG_RELEASE:=71
 
 # QModem's core, built from its source by CI for the LuCI installer
 # (files/usr/libexec/medvemodem/qmodem-install);
@@ -107,7 +107,7 @@ define Build/Compile
 		-I$(PKG_BUILD_DIR) \
 		-o $(PKG_BUILD_DIR)/medvemodem \
 		$(addprefix $(PKG_BUILD_DIR)/,$(MEDVEMODEM_CORE)) $(PKG_BUILD_DIR)/cli.c $(PKG_BUILD_DIR)/top.c \
-		$(PKG_BUILD_DIR)/diag.c $(PKG_BUILD_DIR)/roles.c $(PKG_BUILD_DIR)/dnscheck.c $(PKG_BUILD_DIR)/websig.c \
+		$(PKG_BUILD_DIR)/diag.c $(PKG_BUILD_DIR)/overview.c $(PKG_BUILD_DIR)/ovrouter.c $(PKG_BUILD_DIR)/usbtree.c $(PKG_BUILD_DIR)/roles.c $(PKG_BUILD_DIR)/dnscheck.c $(PKG_BUILD_DIR)/websig.c \
 		$(TARGET_LDFLAGS) $(MEDVEMODEM_LIBS)
 	$(TARGET_CC) $(MEDVEMODEM_CFLAGS) $(TARGET_CFLAGS) $(TARGET_CPPFLAGS) \
 		-I$(PKG_BUILD_DIR) \
@@ -116,8 +116,8 @@ define Build/Compile
 		$(PKG_BUILD_DIR)/uevent.c $(PKG_BUILD_DIR)/history.c $(PKG_BUILD_DIR)/recovery.c $(PKG_BUILD_DIR)/hostfix.c $(PKG_BUILD_DIR)/watch.c $(PKG_BUILD_DIR)/uplink.c $(PKG_BUILD_DIR)/apn.c $(PKG_BUILD_DIR)/mmgr.c \
 		$(PKG_BUILD_DIR)/roles.c $(PKG_BUILD_DIR)/lease.c $(PKG_BUILD_DIR)/sms.c $(PKG_BUILD_DIR)/simid.c $(PKG_BUILD_DIR)/pdu.c $(PKG_BUILD_DIR)/sms_at.c $(PKG_BUILD_DIR)/presets.c $(PKG_BUILD_DIR)/radio.c $(PKG_BUILD_DIR)/failover.c $(PKG_BUILD_DIR)/quota.c $(PKG_BUILD_DIR)/sighist.c \
 		$(PKG_BUILD_DIR)/mgr_radio.c $(PKG_BUILD_DIR)/mgr_quota.c $(PKG_BUILD_DIR)/mgr_sms_seen.c $(PKG_BUILD_DIR)/mgr_signal.c \
-		$(PKG_BUILD_DIR)/mgr_sms.c $(PKG_BUILD_DIR)/mgr_sim.c $(PKG_BUILD_DIR)/mgr_simslot.c $(PKG_BUILD_DIR)/simslot.c $(PKG_BUILD_DIR)/simwatch.c $(PKG_BUILD_DIR)/mgr_web.c $(PKG_BUILD_DIR)/mgr_usbconf.c $(PKG_BUILD_DIR)/mgr_usbtree.c $(PKG_BUILD_DIR)/mgr_modemclass.c $(PKG_BUILD_DIR)/mgr_usbrescue.c $(PKG_BUILD_DIR)/usbtree.c $(PKG_BUILD_DIR)/mgr_esim.c $(PKG_BUILD_DIR)/mgr_at_history.c $(PKG_BUILD_DIR)/mgr_foreign.c $(PKG_BUILD_DIR)/mgr_downtime.c $(PKG_BUILD_DIR)/downtime.c $(PKG_BUILD_DIR)/mgr_chanhist.c $(PKG_BUILD_DIR)/chanhist.c $(PKG_BUILD_DIR)/mgr_traffic.c $(PKG_BUILD_DIR)/hwstat.c $(PKG_BUILD_DIR)/trafhist.c $(PKG_BUILD_DIR)/mgr_mmlog.c $(PKG_BUILD_DIR)/mmlog.c $(PKG_BUILD_DIR)/mgr_neighbours.c $(PKG_BUILD_DIR)/mgr_alert.c $(PKG_BUILD_DIR)/mgr_wlmode.c $(PKG_BUILD_DIR)/mgr_redirect.c $(PKG_BUILD_DIR)/mgr_arbiter.c $(PKG_BUILD_DIR)/arbiter.c $(PKG_BUILD_DIR)/cellev.c $(PKG_BUILD_DIR)/alert.c $(PKG_BUILD_DIR)/mgr_clash.c $(PKG_BUILD_DIR)/mgr_procs.c $(PKG_BUILD_DIR)/mgr_kfault.c $(PKG_BUILD_DIR)/mgr_health.c $(PKG_BUILD_DIR)/mgr_orphans.c $(PKG_BUILD_DIR)/mgr_card.c $(PKG_BUILD_DIR)/mgr_aim.c $(PKG_BUILD_DIR)/mgr_mbimdns.c $(PKG_BUILD_DIR)/mgr_sessaddr.c $(PKG_BUILD_DIR)/mgr_presets.c $(PKG_BUILD_DIR)/mgr_dnscheck.c $(PKG_BUILD_DIR)/mgr_ttl.c $(PKG_BUILD_DIR)/mgr_hooks.c $(PKG_BUILD_DIR)/mgr_qmodem.c \
-		$(PKG_BUILD_DIR)/mgr_hostfix.c $(PKG_BUILD_DIR)/mgr_fastboot.c $(PKG_BUILD_DIR)/mgr_fcc.c $(PKG_BUILD_DIR)/mgr_ttlin.c $(PKG_BUILD_DIR)/mgr_profile.c $(PKG_BUILD_DIR)/mgr_after.c $(PKG_BUILD_DIR)/kfault.c $(PKG_BUILD_DIR)/subnet.c $(PKG_BUILD_DIR)/chain.c \
+		$(PKG_BUILD_DIR)/mgr_sms.c $(PKG_BUILD_DIR)/mgr_sim.c $(PKG_BUILD_DIR)/mgr_simslot.c $(PKG_BUILD_DIR)/simslot.c $(PKG_BUILD_DIR)/simwatch.c $(PKG_BUILD_DIR)/mgr_web.c $(PKG_BUILD_DIR)/mgr_usbconf.c $(PKG_BUILD_DIR)/mgr_usbtree.c $(PKG_BUILD_DIR)/mgr_modemclass.c $(PKG_BUILD_DIR)/mgr_usbrescue.c $(PKG_BUILD_DIR)/usbtree.c $(PKG_BUILD_DIR)/mgr_esim.c $(PKG_BUILD_DIR)/mgr_at_history.c $(PKG_BUILD_DIR)/mgr_foreign.c $(PKG_BUILD_DIR)/mgr_downtime.c $(PKG_BUILD_DIR)/downtime.c $(PKG_BUILD_DIR)/mgr_chanhist.c $(PKG_BUILD_DIR)/chanhist.c $(PKG_BUILD_DIR)/mgr_traffic.c $(PKG_BUILD_DIR)/hwstat.c $(PKG_BUILD_DIR)/trafhist.c $(PKG_BUILD_DIR)/mgr_mmlog.c $(PKG_BUILD_DIR)/mmlog.c $(PKG_BUILD_DIR)/mgr_neighbours.c $(PKG_BUILD_DIR)/mgr_alert.c $(PKG_BUILD_DIR)/mgr_wlmode.c $(PKG_BUILD_DIR)/mgr_redirect.c $(PKG_BUILD_DIR)/mgr_arbiter.c $(PKG_BUILD_DIR)/arbiter.c $(PKG_BUILD_DIR)/cellev.c $(PKG_BUILD_DIR)/alert.c $(PKG_BUILD_DIR)/mgr_clash.c $(PKG_BUILD_DIR)/mgr_procs.c $(PKG_BUILD_DIR)/mgr_kfault.c $(PKG_BUILD_DIR)/mgr_health.c $(PKG_BUILD_DIR)/mgr_orphans.c $(PKG_BUILD_DIR)/mgr_card.c $(PKG_BUILD_DIR)/mgr_phonetel.c $(PKG_BUILD_DIR)/mgr_aim.c $(PKG_BUILD_DIR)/mgr_mbimdns.c $(PKG_BUILD_DIR)/mgr_sessaddr.c $(PKG_BUILD_DIR)/mgr_presets.c $(PKG_BUILD_DIR)/mgr_dnscheck.c $(PKG_BUILD_DIR)/mgr_ttl.c $(PKG_BUILD_DIR)/mgr_hooks.c $(PKG_BUILD_DIR)/mgr_qmodem.c \
+		$(PKG_BUILD_DIR)/mgr_hostfix.c $(PKG_BUILD_DIR)/mgr_fastboot.c $(PKG_BUILD_DIR)/mgr_fcc.c $(PKG_BUILD_DIR)/mgr_ttlin.c $(PKG_BUILD_DIR)/mgr_profile.c $(PKG_BUILD_DIR)/mgr_after.c $(PKG_BUILD_DIR)/mgr_gaveup.c $(PKG_BUILD_DIR)/mgr_recstage.c $(PKG_BUILD_DIR)/recstage.c $(PKG_BUILD_DIR)/kfault.c $(PKG_BUILD_DIR)/subnet.c $(PKG_BUILD_DIR)/chain.c \
 		$(addprefix $(PKG_BUILD_DIR)/,$(MEDVEMODEM_CONFIG)) \
 		$(PKG_BUILD_DIR)/medvemodemd.c $(PKG_BUILD_DIR)/core_config.c \
 		$(PKG_BUILD_DIR)/core_at.c \

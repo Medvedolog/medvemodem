@@ -6,7 +6,7 @@
 'require medvemodem.common as mm';
 
 var connectNeed = mm.connectNeed, reachStale = mm.reachStale, roleKey = mm.roleKey, modemMenu = mm.modemMenu, forgetWords = mm.forgetWords;
-var REASONS = mm.REASONS, STAGES = mm.STAGES, EVENTS = mm.EVENTS, FOLLOW_WHAT = mm.FOLLOW_WHAT, WHO = mm.WHO, eventWords = mm.eventWords, RESULTS = mm.RESULTS;
+var REASONS = mm.REASONS, STAGES = mm.STAGES, EVENTS = mm.EVENTS, FOLLOW_WHAT = mm.FOLLOW_WHAT, WHO = mm.WHO, eventWords = mm.eventWords, backWords = mm.backWords, RESULTS = mm.RESULTS;
 /* the engine's AT dial (dial_at.c), step by step (the owner, 2026-10-17: what went wrong on an FM350 without QModem) */
 var DIAL_STEPS = { cops: _('the network checked'), 'deregistered: AT+COPS=0': _('the modem was taken off the network: sent to search for it'),
 	registered: _('the modem is in the network'), 'cold: asked for a new session': _('a new session is needed (after a recovery)'),
@@ -24,7 +24,10 @@ function dialWords(x) {
 		(x.pdp ? ' (' + x.pdp + ')' : '') : _('not connected') + (why ? ': ' + why : '')) +
 		(steps.length ? '. ' + _('Steps: %s').format(steps.join(' → ')) : '');
 }
-var CSS_VERSION = mm.VERSION, cutsOf = mm.cutsOf, zoneOf = mm.zoneOf, fillOf = mm.fillOf, sinrOf = mm.sinrOf, TECH_WORDS = mm.TECH_WORDS, text = mm.text, failText = mm.failText, duration = mm.duration, bytes = mm.bytes, techWords = mm.techWords, signalIcon = mm.signalIcon, opBadge = mm.opBadge, level = mm.level, CHEV = mm.CHEV, chev = mm.chev, pageHead = mm.pageHead, barsNode = mm.barsNode, setBars = mm.setBars, TONE_PILL = mm.TONE_PILL, secOpen = mm.secOpen, secRemember = mm.secRemember, num = mm.num, LANG = mm.LANG, secret = mm.secret, privacy = mm.privacy, ncRows = mm.ncRows, ncSummary = mm.ncSummary, ncTable = mm.ncTable, NC_ERROR = mm.NC_ERROR, dnsRows = mm.dnsRows, dnsSummary = mm.dnsSummary, dnsTable = mm.dnsTable, CHAIN_LINKS = mm.CHAIN_LINKS, CHAIN_WHY = mm.CHAIN_WHY, dnsDetail = mm.dnsDetail, cacheGet = mm.cacheGet, cacheSet = mm.cacheSet, knownLess = mm.knownLess, bannerShow = mm.bannerShow;
+var CSS_VERSION = mm.VERSION, phoneBattery = mm.phoneBattery || function() { return { text: '' }; }, phoneAsMm = mm.phoneAsMm || function() { return null; }, cutsOf = mm.cutsOf, zoneOf = mm.zoneOf, fillOf = mm.fillOf, sinrOf = mm.sinrOf, TECH_WORDS = mm.TECH_WORDS, text = mm.text, failText = mm.failText, duration = mm.duration, bytes = mm.bytes, techWords = mm.techWords, signalIcon = mm.signalIcon, opBadge = mm.opBadge, level = mm.level, CHEV = mm.CHEV, chev = mm.chev, pageHead = mm.pageHead, barsNode = mm.barsNode, setBars = mm.setBars, TONE_PILL = mm.TONE_PILL, secOpen = mm.secOpen, secRemember = mm.secRemember, num = mm.num, LANG = mm.LANG, secret = mm.secret, privacy = mm.privacy, ncRows = mm.ncRows, ncSummary = mm.ncSummary, ncTable = mm.ncTable, NC_ERROR = mm.NC_ERROR, dnsRows = mm.dnsRows, dnsSummary = mm.dnsSummary, dnsTable = mm.dnsTable, CHAIN_LINKS = mm.CHAIN_LINKS, CHAIN_WHY = mm.CHAIN_WHY, dnsDetail = mm.dnsDetail, cacheGet = mm.cacheGet, cacheSet = mm.cacheSet, knownLess = mm.knownLess, bannerShow = mm.bannerShow;
+/* the gear of the settings tab, drawn: an emoji differs from phone to phone */
+var GEAR = '<svg class="mm-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+	'<circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="2"/><path d="M12 2.4v3.4M12 18.2v3.4M2.4 12h3.4M18.2 12h3.4M5.2 5.2l2.4 2.4M16.4 16.4l2.4 2.4M5.2 18.8l2.4-2.4M16.4 7.6l2.4-2.4"/></svg>';
 /* an older common.js in the browser's cache (right after an update) has none: the cards keep their order then */
 var orderPanel = mm.orderPanel || function() {};
 var smsLinked = mm.smsLinked, smsCode = mm.smsCode, copyText = mm.copyText, smsMatches = mm.smsMatches, smsOperator = mm.smsOperator;
@@ -876,7 +879,7 @@ var SEC_CLOSED = { events: 1, stab: 1, neigh: 1, ant: 1, rset: 1, netcheck: 1, r
  * mismatch both files are fetched past the cache and the page reloads once.
  */
 var SMS_LOOK_MS = 4000;	/* how long a message read now stays filled */
-var VIEW_VERSION = '0.16.0-alpha1-r70';
+var VIEW_VERSION = '0.16.0-alpha1-r71';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -954,9 +957,10 @@ return view.extend({
 			strip.appendChild(tab);
 			return panel;
 		});
-		/* «Настройки» last and set apart in the theme's accent: the place where things are changed (spec §42.3, the owner
-		 * 2026-11-02); built in the middle, where it takes the band card from «Сеть и сигнал» */
+		/* «Настройки» last, after a line and with a gear: the place where things are changed (spec §42.3, the owner
+		 * 2026-11-02 and 2026-12-26: a colour read as the chosen tab); built in the middle, where it takes the band card from «Сеть и сигнал» */
 		this.tabs.settings.tab.classList.add('mm-tab-set');
+		this.tabs.settings.tab.insertAdjacentHTML('afterbegin', GEAR);
 		strip.appendChild(this.tabs.settings.tab);
 		this.tabs.at.tab.hidden = this.level === 'normal';		/* the AT console from «Подробный» */
 		this.esimShow();						/* a modem with an eSIM only, at every level */
@@ -1820,8 +1824,9 @@ return view.extend({
 		return smsSend(this.id, number, body).then(function(r) {
 			r = r || {};
 			if (r.refused) { self.say(_('SMS not sent: %s').format(why(r.refused))); return; }
+			if (r.unconfirmed) { self.say(_('The modem did not confirm the SMS. It may have been sent: check before sending it again.')); return; }	/* «not sent» may be untrue */
 			if (!r.ok) {
-				self.say(_('SMS not sent: %s').format(SMS_SEND_ERR[r.error] || r.error || _('no answer')) +
+				self.say(_('SMS not sent: %s').format(SMS_SEND_ERR[r.error] || (r.error ? why(r.error) : _('no answer'))) +
 					(r.detail && self.level !== 'normal' ? ' (' + r.detail + ')' : '') + '.');
 				return;
 			}
@@ -2031,7 +2036,8 @@ return view.extend({
 				E('dl', { 'class': 'mm-kv' }, [E('dt', {}, _('Network')), E('dd', {}, [h.badge, h.net]),
 					E('dt', {}, _('Signal')), E('dd', {}, [h.bars, h.sig, h.ca])]),
 				E('dl', { 'class': 'mm-kv' }, [E('dt', {}, _('Address')), h.addr, h.uptimeDt = E('dt', {}, _('Session')), h.uptime,
-					E('dt', {}, _('Traffic')), h.traffic, E('dt', {}, _('Speed')), h.rates])]),
+					E('dt', {}, _('Traffic')), h.traffic, E('dt', {}, _('Speed')), h.rates,
+					h.batteryDt = E('dt', { hidden: '' }, _('Battery')), h.battery = E('dd', { hidden: '' })])]),
 			h.speedBox,
 			E('div', { 'class': 'mm-actions' }, [h.connect, h.check, menu]),
 			h.ownerTag]);
@@ -2676,7 +2682,7 @@ return view.extend({
 			this.stickCard(),
 			E('h3', { 'class': 'mm-group' }, _('Recovery')),
 			this.sec('rec', _('Link recovery'), [
-				this.dl([['rec_state', _('Current state')], ['rec_last', _('Last run')], ['rec_hold', _('Restriction')]]),
+				this.dl([['rec_state', _('Current state')], ['rec_last', _('Last run')], ['rec_check', _('How the modem came back')], ['rec_hold', _('Restriction')]]),
 				this.progress,
 				E('p', { 'class': 'mm-faint mm-b' }, _('If the internet does not come back by itself: reconnect it first, then restart the modem.')),
 				E('p', { 'class': 'mm-faint mm-x' }, _('Run steps in order — each causes a longer interruption. Steps marked "Auto on failure" run automatically when connectivity is lost.')),
@@ -3232,13 +3238,18 @@ return view.extend({
 	reportCard: function() {
 		var self = this;
 		this.reportSay = E('p', { 'class': 'mm-faint mm-report-say', role: 'status', hidden: '' });
+		/* the summary in words on the page too: the file need not be opened to read or to paste it (r71) */
+		this.reportSum = E('pre', { 'class': 'mm-report-sum', tabindex: '0' });
+		this.reportSumBox = E('div', { 'class': 'mm-report-box', hidden: '' }, [this.reportSum, E('button', { type: 'button', 'class': 'mm-btn is-quiet mm-report-copy',
+			click: function() { copyText(self.reportSum.textContent).then(function() { self.say(_('The summary is copied.')); },
+				function() { self.say(_('The browser did not copy it: select the text by hand.')); }); } }, _('Copy the summary'))]);
 		this.reportButton = E('button', { type: 'button', 'class': 'mm-btn mm-report', click: mm.busy(function() { return self.saveReport(); }) }, _('Collect a report for analysis'));
 		return this.sec('report', _('Modem report'), [
 			E('p', { 'class': 'mm-faint mm-b' }, _('A file for whoever helps to sort the problem out. Identifiers, passwords and SMS text do not get into it.')),
 			E('p', { 'class': 'mm-faint mm-x' }, _('Diagnostic bundle for troubleshooting or adding a modem profile: USB layout, daemon diagnostics, event history, signal readings, modem log lines, and AT model/USB replies (only if MedveModem owns the AT port; ModemManager/QModem devices are untouched). Excludes IMEI, IMSI, ICCID, phone numbers, PINs, passwords, and SMS content; serial numbers are hashed. Review the file before sharing.')),
 			this.reportSay, E('div', { 'class': 'mm-row' }, [this.reportButton,
 				E('a', { 'class': 'mm-btn is-quiet mm-report-issue', href: mm.NEW_MODEM_ISSUE, target: '_blank', rel: 'noopener' },
-					_('Send to GitHub'))])]);
+					_('Send to GitHub'))]), this.reportSumBox]);
 	},
 
 	saveReport: function() {
@@ -3248,7 +3259,7 @@ return view.extend({
 		this.reportSay.hidden = false;
 		text(this.reportSay, _('Collecting the report…'));
 		/* --at: the model's answers through the engine's own AT port; one held by ModemManager or QModem is not touched */
-		return execLong(fs, 'diag', '/usr/sbin/medvemodem', ['diag', 'profile', id, '--label', 'report', '--stdout', '--at']).then(function(r) {
+		return execLong(fs, 'diag', '/usr/sbin/medvemodem', ['diag', 'profile', id, '--label', 'report', '--stdout', '--at', '--overview', mm.LANG === 'ru' ? 'ru' : 'en']).then(function(r) {
 			var out = r && r.code === 0 ? String(r.stdout || '') : '';
 			var json = null;
 			try { json = out ? JSON.parse(out) : null; } catch (e) {}
@@ -3260,6 +3271,8 @@ return view.extend({
 			a.click();
 			window.setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 			text(self.reportSay, _('The report is saved: %s.').format(name));
+			text(self.reportSum, Array.isArray(json.summary) ? json.summary.join('\n') : '');
+			self.reportSumBox.hidden = !self.reportSum.textContent;
 		}).catch(function(e) {
 			text(self.reportSay, _('The report is not collected: %s.').format(e && e.message || e));
 		}).then(function() { b.disabled = false; });
@@ -4582,11 +4595,13 @@ return view.extend({
 	/* QMI/MBIM/AT owners (field 2026-10-13): network and signal read over the engine's AT port, at most every 30 s */
 	atReading: function(d) {
 		var self = this, ctl = (d.owner || {}).control, now = Date.now();
+		/* the fast read asks the modem itself at its step (the 30 s stayed here: the FM350's levels stood still) */
+		var fast = !!(this.fr && this.fr.on);
 		/* under QModem through its own cell_info (the owner, 2026-10-19: the FM350 showed no operator nor levels) */
-		if (d.modemmanager || d.present !== true || ctl === 'modemmanager' || this.atBusy || this.atAsked && now - this.atAsked < 30000) return;
+		if (d.modemmanager || d.present !== true || ctl === 'modemmanager' || this.atBusy || this.atAsked && now - this.atAsked < (fast ? 2400 : 30000)) return;
 		this.atAsked = now;
 		this.atBusy = true;	/* a slow AT port: one request at a time (audit 2026-10-20) */
-		getMetrics(this.id, 30000).then(function(r) {
+		getMetrics(this.id, fast ? 1500 : 30000).then(function(r) {
 			if (r && r.web) self.applyWeb(r);
 			if (!r || !r.metrics) return;
 			self.atMm = atAsMm(r.metrics);
@@ -4669,6 +4684,10 @@ return view.extend({
 		text(h.traffic, connected ? totals(tr) : '');
 		text(h.rates, connected && typeof tr.rx_rate === 'number' ? '↓ ' + rate(tr.rx_rate) + ' · ↑ ' + rate(tr.tx_rate) : '');
 		h.grid.hidden = !present;
+		var bat = phoneBattery(present ? d.phone : null);
+		h.batteryDt.hidden = h.battery.hidden = !bat.text;
+		text(h.battery, bat.text);
+		h.battery.classList.toggle('is-hot', bat.warn);
 		h.check.disabled = !connected;
 		h.reconnect.disabled = !present || running;
 		/* nothing connects this modem by itself: no interface yet, or it was taken down and kept down */
@@ -4777,7 +4796,7 @@ return view.extend({
 		this.applyAntennas(this.withAtCells(mm), d.present === true);
 		var ctl = (d.owner || {}).control, own = ctl && ctl !== 'modemmanager' && !d.modemmanager;
 		var age = this.atMmAt && mm.via_at ? Math.round((Date.now() - this.atMmAt.at) / 1000) : 0;
-		this.radioNote.textContent = mm.via_qmodem ? _('The network and the signal are read through QModem, at most once in 30 s.') :
+		this.radioNote.textContent = mm.via_phone ? _('Data from the app on the phone') + '.' : mm.via_qmodem ? _('The network and the signal are read through QModem, at most once in 30 s.') :
 			mm.via_web ? _('The network and the signal are read from the modem\'s web page, at most once in 30 s') + (age > 90 ? ' (' + _('shown %d min ago').format(Math.round(age / 60)) + ')' : '') + '.' :
 			mm.via_at ? _('The network and the signal are read through the modem\'s AT port, at most once in 30 s') + (age > 90 ? ' (' + _('shown %d min ago').format(Math.round(age / 60)) + ')' : '') + '.' :
 			own && d.present === true && !d.frozen ? _('Reading the modem\'s data…') : !mm.model ? _('Measurements are unavailable for this way of managing the modem.') :
@@ -4811,6 +4830,7 @@ return view.extend({
 			(last.result !== 'succeeded' && last.detail ? ': ' + why(last.detail) : '') +
 			(last.result === 'succeeded' && last.internet === false ? ', ' + _('but there is no internet: the session is up, the connection check failed') : '') +
 			(last.result === 'succeeded' && list(d.drivers_missing).length ? ', ' + _('but the modem came back without the needed driver (see “Drivers and services”)') : '') : '');
+		text(r.rec_check, backWords ? backWords(rec.check) : '');
 		text(r.rec_hold, why(rec.blocked_reason));
 		this.applyProgress(rec.progress, rec.current_level);
 		this.busyNote.hidden = !running;
@@ -5922,7 +5942,8 @@ return view.extend({
 	 */
 	applyAll: function(d, cached) {
 		var self = this, now = Date.now();
-		this.apply(d);
+		/* a tethering phone's own report stands in for a modem's reading, as on the main page */
+		this.apply(d.phone && !d.modemmanager && d.present !== false ? Object.assign({}, d, { modemmanager: phoneAsMm(d.phone) || undefined }) : d);
 		this.applyMSW(d);
 		this.applyFcc(d);
 		this.applyMmlog(d);

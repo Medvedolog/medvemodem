@@ -413,7 +413,9 @@ function describe(device, status) {
 		/* a router inside the device that has no other mode is how it works, not a problem (UFI stick, bench 2026-10-19) */
 		else if (config.state && ['unknown', 'ready', 'ok', 'expected'].indexOf(config.state) < 0 &&
 			!(config.state === 'suboptimal' && (device.profile || {}).router_mode === 'only'))
-			prob(({ unbound: _('The modem\'s driver is not found.'), incomplete: _('Not all the modem\'s ports are available.'), suboptimal: _('The modem works in router mode: management is limited.'), 'service-mode': _('The modem is in service mode.'), 'modeswitch-rule': _('A conflict with usb-modeswitch rules.') })[config.state] || _('The configuration needs a check: %s').format(config.state));
+			prob(({ unbound: _('The modem\'s driver is not found.'), incomplete: _('Not all the modem\'s ports are available.'), suboptimal: _('The modem works in router mode: management is limited.'), 'service-mode': /^FM350 without working ports/.test(list(config.evidence)[0] || '') ?
+				_('The FM350 has lost its working ports, probably after a power sag. Disconnect it from power and connect it again, then check the power supply or the USB hub.') :
+				_('The modem is in service mode.'), 'modeswitch-rule': _('A conflict with usb-modeswitch rules.') })[config.state] || _('The configuration needs a check: %s').format(config.state));
 		if (device.quota && device.quota.state === 'exceeded')
 			prob(_('The SIM\'s traffic limit is used up: %s.').format(quotaWords(device.quota)) + (device.quota.action === 'backup' ? ' ' + _('The channel is kept as a backup until the next period.') : ''), true);
 		if (stability.state === 'flapping') prob(_('The modem reconnects often.'));
@@ -441,7 +443,8 @@ function describe(device, status) {
 			prob(_('Registration denied: the SIM card is blocked, there is no roaming, or the modem\'s firmware is for another region.') +
 				(deniedAt && deniedAt.retry_in_s > 0 ? ' ' + _('The next connection attempt in %s min.').format(num(Math.ceil(deniedAt.retry_in_s / 60))) : ''), true);
 		else if (health.state === 'stalled')
-			prob(_('Automatic recovery failed (%s). Manual inspection required.').format(REASONS[health.reason] || health.reason), true);
+			prob(_('Automatic recovery failed (%s). Manual inspection required.').format(REASONS[health.reason] || health.reason) +
+				(health.gave_up && health.gave_up.at && mmc.backStop ? ' ' + cap(mmc.backStop(health.gave_up.at, health.gave_up.note)) + '.' : ''), true);
 		/* the ladder spent, or its USB step failed: the last resort is on the modem's page (the owner, 2026-11-09: «иногда
 		 * оправдано направить пользователя»); not for a SIM or an operator's refusal, where it would not help */
 		var lastStep = ((device.recovery || {}).last_steps) || {};
@@ -611,7 +614,10 @@ function describe(device, status) {
  * common.js and showed dashes (the owner, 2026-10-20, fixed by a private window). This file knows its version; on a
  * mismatch both files are fetched past the cache and the page reloads once.
  */
-var VIEW_VERSION = '0.16.0-alpha1-r70';
+/* an older common.js that stayed in the browser's cache has none of these: the cards go without the phone's words then */
+var phoneBattery = mm.phoneBattery || function() { return { text: '' }; }, phoneAsMm = mm.phoneAsMm || function() { return null; },
+	phoneLine = mm.phoneLine || function() { return ''; };
+var VIEW_VERSION = '0.16.0-alpha1-r71';
 function staleFiles() {
 	if (mm.VERSION === VIEW_VERSION) return false;
 	try { if (sessionStorage.getItem('mm:refetched') === VIEW_VERSION + '/' + mm.VERSION) { mm.staleWarn(VIEW_VERSION); return false; }
@@ -852,7 +858,7 @@ return view.extend({
 		this.feedCard = E('section', { 'class': 'mm-card mm-pad mm-feed', hidden: '', 'aria-label': _('All SMS') }, [
 			E('div', { 'class': 'mm-row mm-feed-top' }, [E('h3', {}, _('All SMS')), this.feedSum, E('span', { 'class': 'mm-grow' }), this.feedFold]),
 			this.feedBody]);
-		this.version = E('span');
+		this.version = E('a', { target: '_blank', rel: 'noopener' });
 		this.refresh = E('button', { 'class': 'mm-btn is-quiet mm-refresh', type: 'button', click: mm.busy(function() { return self.update(); }) }, _('Refresh'));
 		this.root = E('div', { 'class': 'mm-root', 'aria-busy': 'true' }, [
 			E('link', { rel: 'stylesheet', href: L.resource('medvemodem/dashboard.css') + '?v=' + CSS_VERSION }),
@@ -1097,6 +1103,8 @@ return view.extend({
 		refs.numbers = E('span', { 'class': 'mm-mono mm-faint mm-nums', hidden: true });
 		refs.ca = E('span', { 'class': 'mm-mono mm-faint mm-ca', hidden: true });
 		refs.temp = E('span', { 'class': 'mm-mono mm-faint mm-temp', hidden: true });
+		refs.battery = E('span', { 'class': 'mm-mono mm-faint mm-phone-bat', hidden: true, title: _('The phone\'s battery and its temperature') });
+		refs.fromApp = E('div', { 'class': 'mm-faint mm-from-app', hidden: true }, _('Data from the app on the phone'));
 		refs.mimo = E('span', { 'class': 'mm-mono mm-faint mm-mimo', hidden: true });
 		refs.apn = E('span', { 'class': 'mm-mono mm-faint mm-apn', hidden: true });
 		refs.recovering = E('div', { 'class': 'mm-jobline mm-recovering', hidden: true });
@@ -1367,11 +1375,11 @@ return view.extend({
 			E('div', { 'class': 'mm-mcard-top mm-card-head' }, [E('div', { 'class': 'mm-mcard-id' }, [refs.title, refs.subtitle]),
 				E('div', { 'class': 'mm-row mm-mcard-icons' }, [refs.autofixBadge, refs.web, refs.sms, refs.toggle])]),
 			/* the modem's temperature right after the pill: the hardware's state, not the radio's */
-			E('div', { 'class': 'mm-state-line' }, [refs.state, refs.temp]),
+			E('div', { 'class': 'mm-state-line' }, [refs.state, refs.temp, refs.battery]),
 			refs.sum = E('div', { 'class': 'mm-sum mm-network' }, [E('a', { 'class': 'mm-to-radio', href: href.replace('#', '#radio:'),
 				title: _('Network and signal: cells, bands') }, refs.icon), refs.badge, refs.network]),
 			refs.sub = E('a', { 'class': 'mm-sum-sub mm-pairs mm-to-radio', href: href.replace('#', '#radio:'), title: _('Network and signal: cells, bands') }),
-			refs.health, refs.firstNote, refs.sim, refs.usage,
+			refs.fromApp, refs.health, refs.firstNote, refs.sim, refs.usage,
 			refs.recovering, refs.actLine, refs.problem, refs.why, refs.autofix, refs.freshness, refs.known, refs.details,
 			E('div', { 'class': 'mm-actions' }, [refs.connect, refs.fix, refs.checkBtn, refs.forget, refs.link, refs.more]),
 			refs.ownerTag
@@ -1567,6 +1575,11 @@ return view.extend({
 			card.temp.classList.toggle('is-warm', !tOld && tp.c != null && tp.c >= 70 && tp.c < 80);
 			card.temp.classList.toggle('is-hot', !tOld && tp.c != null && tp.c >= 80);
 			card.temp.hidden = !(tp.dash && tp.c != null);
+			var phone = data.present ? device.phone : null, phoneBat = phoneBattery(phone);
+			text(card.battery, phoneBat.text ? '🔋 ' + phoneBat.text : '');
+			card.battery.hidden = !phoneBat.text;
+			card.battery.classList.toggle('is-hot', phoneBat.warn);
+			card.fromApp.hidden = !phone;
 			if (tp.dash && !data.frozen) self.tempMeasure(id, tp);
 			/* the second line: only what is there, so the dots separate real parts */
 			card.sub.replaceChildren.apply(card.sub, [card.signal, card.numbers, card.ca, card.mimo, card.speedSaid].filter(function(n) { return !n.hidden && n.textContent && n.textContent !== '—'; }));
@@ -1703,6 +1716,8 @@ return view.extend({
 		var engineVersion = String(status.version || '').replace(/_/g, '-');
 		var same = engineVersion === APP_VERSION || engineVersion === String(APP_VERSION).replace(/-r\d+$/, '');
 		text(this.version, 'MedveModem ' + (same ? APP_VERSION : _('%s · web UI %s (version mismatch)').format(status.version, APP_VERSION)));
+		/* to its release (the owner, 2026-12-25); two versions: the engine's */
+		this.version.setAttribute('href', 'https://github.com/Medvedolog/medvemodem/releases/tag/v' + encodeURIComponent(same ? APP_VERSION : engineVersion));
 		this.lastSuccess = new Date();
 		text(this.updated, _('updated at %s').format(this.lastSuccess.toLocaleTimeString(LANG)));
 		this.error.hidden = true; this.root.classList.remove('mm-stale');
@@ -1721,6 +1736,8 @@ return view.extend({
 
 	withReading: function(d) {
 		var self = this, ctl = (d.owner || {}).control, id = d.device_id;
+		if (d.phone && !d.modemmanager && d.present !== false)
+			return Object.assign({}, d, { modemmanager: phoneAsMm(d.phone) || undefined, reading_fresh: true });
 		if (d.modemmanager || d.present !== true || d.frozen || !ctl || ctl === 'modemmanager' || ctl === 'none' || ctl === 'unresolved') return d;
 		if (!this.readings) this.loadReadings();
 		var c = this.readings[id] || (this.readings[id] = {});
@@ -1984,6 +2001,8 @@ return view.extend({
 		text(this.wlLine, wl.on ? _('Whitelist mode on: the tunnel through “%s”').format(wl.label || wl.server || '—') +
 			(typeof wl.delay_ms === 'number' ? ', ' + _('%d ms').format(wl.delay_ms) : '') +
 			(wlWhat.length ? '; ' + _('through it: %s').format(wlWhat.join(', ')) : '') + '. ' +
+			(wl.whole_refused === 'no_server' ? _('No server answers yet: the whole network goes into the tunnel once one does.') + ' ' : '') +
+			(wl.gone ? _('The chosen servers are no longer in the section: choose others in the settings.') + ' ' : '') +
 			(wl.manual ? _('Turned on by hand.') : _('Turned on by itself under the operator\'s whitelist.')) : '');
 		/* under a whitelist a DPI bypass helps nothing and often breaks the mobile channel (the owner's guide, 2026-11-08) */
 		var dpi = (uplink && (uplink.internet === 'limited' || wl.on) ? list(uplink.services) : []).filter(function(v) {
@@ -2146,8 +2165,9 @@ return view.extend({
 				/* the pin seen in the table, the SIM's operator beside the name (the owner, 2026-12-07) */
 				E('td', {}, p.device_id ? [words(p.name) || titled(p.device_id, words(d.product) || p.device),
 					simOp(d) ? E('span', { 'class': 'mm-faint mm-chan-op' }, ' (' + simOp(d) + ')') : '',
-					fo && fo.pin && fo.pin.device_id === p.device_id ? E('span', { 'class': 'mm-chan-pin', title: _('Pinned: the internet goes through this modem only') }, ' 📌') : ''] :
-					wireName(p)),
+					fo && fo.pin && fo.pin.device_id === p.device_id ? E('span', { 'class': 'mm-chan-pin', title: _('Pinned: the internet goes through this modem only') }, ' 📌') : '',
+					p.phone ? E('div', { 'class': 'mm-faint mm-chan-phone' }, phoneLine(p.phone)) : ''] :
+					p.phone ? [words(p.phone.model) ? words(p.phone.model) + ' (Wi-Fi)' : wireName(p), E('div', { 'class': 'mm-faint mm-chan-phone' }, phoneLine(p.phone, true))] : wireName(p)),
 				/* the device with its interface in brackets, «wwan1 (mm1)» (the owner, 2026-12-17) */
 				E('td', { 'class': 'mm-mono' }, (p.device || '—') + (p.interface && p.interface !== p.device ? ' (' + p.interface + ')' : '')),
 				E('td', {}, [ROLE[roleOf(p)] || words(p.role) || '—', why ? E('div', { 'class': 'mm-faint mm-chan-why' }, why) : '']),

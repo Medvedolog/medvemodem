@@ -140,6 +140,14 @@ var DEMO_PAIRS = {
     "Макет с оформлением Footstrap (основная палитра GitHub Primer) из настоящих файлов LuCI версии {0}. Роутер и модемы выдуманы, кнопки меняют только эту страницу.",
     "Footstrap-styled mockup using the real LuCI files from version {0}. The router and modems are fictional; controls only change this page."
   ],
+  "stand.release": [
+    "Релиз {0}",
+    "Release {0}"
+  ],
+  "stand.install": [
+    "Установка",
+    "Install"
+  ],
   "stand.rebuild": [
     "Пересобрать:",
     "Rebuild:"

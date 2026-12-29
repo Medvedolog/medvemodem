@@ -32,8 +32,9 @@ struct mm_watch_cfg {
 	int grace_ms;		/* after an attempt finished, before the next level */
 	int internet_ms;	/* a connected session whose check confirms no answer */
 	int search_ms;		/* MM searching for a network: heavy steps wait this long (R7) */
+	int again_ms;		/* a ladder that ran out: its reset once more after this long */
 };
-#define MM_WATCH_DEFAULTS { 60000, 300000, 60000, 60000, 60000, 120000, 720000 }
+#define MM_WATCH_DEFAULTS { 60000, 300000, 60000, 60000, 60000, 120000, 720000, 3600000 }
 
 /*
  * One step for one device. state is the device's watch object (created by the
@@ -55,6 +56,12 @@ void mm_watch_skip(json_object *state, int level, const char *why);
 
 /* {"state": "ok" | "watching" | "recovering" | "stalled", "finding"?, "tried"?, "stalled"?} New object. */
 json_object *mm_watch_view(json_object *state, long long now_ms);
+
+/* The port reports of a modem ModemManager does not take (mm_absent's entry e). «Spent»: no more reports, and its restart
+ * asked for (made, or not possible now), two steps ago; true once, when it becomes so. *next: the time to look again. */
+void mm_kicks_reported(json_object *e, int kicks, long long now_ms);
+bool mm_kicks_spent(json_object *e, long long now_ms, long long wait_ms, long long step_ms, long long *next);
+void mm_kicks_mark(json_object *srv, json_object *absent, const char *id);	/* "mm_spent" into the watch's view */
 
 /* a reach error that starts so is the modem's own web saying no SIM or no network (mgr_web.c web_offline) */
 #define MM_WEB_OFFLINE_PREFIX "the modem's web says: "

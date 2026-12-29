@@ -105,6 +105,7 @@ void mm_schedule(int delay_ms);
 void mm_maybe_refresh(void);
 /* a look-driven ModemManager read, held to the gentle poll period (-g) when set */
 void mm_schedule_look(void);
+bool mm_read_since(const char *id, long long mono);
 /* a modem's state changed by the operator's hand (a SIM unlocked): read it soon, then at the follow-up times */
 void mm_reread(void);
 void mm_ports_withdraw(const char *id);	/* ModemManager is told the modem's ports went: it stops probing them */
@@ -238,6 +239,7 @@ bool sms_capable(const char *id, json_object *srv, const char **why);	/* SMS/USS
 const char *sms_center_of(const char *id);
 void ussd_watch_mark(const char *id, json_object *srv);	/* mgr_sms.c: srv.ussd_fallback after a USSD on LTE */
 void watch_poke(void);		/* medvemodemd.c: one watch pass soon (a module's timer ran out) */
+json_object *watch_view_of(const char *id);	/* core_recovery.c: the `health` of a device (new object) */
 bool ussd_running(const char *id);	/* a USSD request of the modem is on its way: background reads wait */	/* the SMS centre of the SIM's label (config sim, by ICCID), or NULL */
 void sms_at_exited(struct at_job *j, json_object *r, const char *error);	/* an AT_SMS job ended */
 extern const struct blobmsg_policy sms_policy[6], ussd_policy[4];
@@ -335,9 +337,11 @@ void reach_redirect_found(const char *key, const char *host);
  * mm_arbiter_verdict (arbiter.c); the plain check stays and goes first ---- */
 void arbiter_probe(const char *key, const char *dev, const char *plain);	/* plain: the plain check's target */
 bool arbiter_running(const char *key);
+void arbiter_forget(const char *key);
 void arbiter_mgr_stop(void);
 /* medvemodemd.c: the verdict into the path's check ("internet", "intercepted", "unknown", "silent": nothing answered on
  * the plain check's own address, taken against the link the second time in a row) */
+bool reach_whitelist_known(void);
 void reach_arbiter_done(const char *key, const char *dev, const char *verdict, const char *why, const char *host);
 /* r94: a HiLink's SMS through its web (mgr_web.c), answered by the SMS manager (mgr_sms.c) */
 bool web_sms_capable(json_object *rec, json_object *srv);
@@ -445,6 +449,8 @@ void chanhist_switch(const char *from_dev, const char *from_name,
 		     const char *reason, const char *detail);
 void chanhist_carrier(const char *dev, const char *name, bool (*from_routed)(const char *dev));
 void chanhist_backup(bool on_backup);
+/* a recovery step's outcome: state and stage of recstage.c; internet_s -1 when it never came */
+void chanhist_recovery(const char *id, const char *name, const char *level, const char *state, const char *at, int internet_s);
 void chanhist_wlmode(bool on, const char *reason, const char *signals, const char *server);
 extern const struct blobmsg_policy chanhist_policy[3];
 int m_channel_history(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
@@ -540,9 +546,11 @@ json_object *kfault_status(void);	/* {kinds, previous_boot?} (a new object) */
 void health_start(void);	/* with kfault_start */
 void health_stop(void);
 void health_modem_heat(const char *id, const char *name, double c);	/* each temperature the engine reads */
+void health_modem_cut(const char *id);	/* ... and one cut short for a job that matters more */
 void health_modem_no_heat(const char *id);	/* a heat read of its own that gave none */
 void health_oom(const char *who);	/* the kernel's OOM kill (mgr_kfault.c): the SMS, the bot has medvemodem.kernel */
 json_object *health_status(void);	/* status.kernel.health: {router_c?, mem_avail_mb?, cpu_pct?, load1?, modems} (a new object) */
+void alert_modem(const char *id, const char *what, const char *name);	/* mgr_alert.c: what of mgr_gaveup.c: replug, operator, gone, back */
 void alert_health(const char *kind, const char *ru, const char *en);	/* mgr_alert.c: one health SMS, when the alerts are on */
 /* the salted label key of a SIM by its ICCID (config sim / option key): false with no salt or no ICCID (r12) */
 bool sim_label_key_of(const char *iccid, char out[MM_IMEI_KEY_SIZE]);
@@ -580,9 +588,32 @@ extern const struct blobmsg_policy aim_policy[3];
 int m_aim(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req, const char *method,
 	  struct blob_attr *msg);
 
+/* ---- mgr_gaveup.c: a modem the automatic recovery could not bring back, said once, and its return ----
+ * Owns: the steps run and the open episode of each modem. */
+void gaveup_ran(const char *id, int level);	/* a step ran by itself (core_recovery.c) */
+void gaveup_pass(void);				/* the end of each watch pass */
+json_object *gaveup_view(const char *id);	/* health.gave_up (new object) or NULL */
+void gaveup_stop(void);
+
+/* ---- mgr_recstage.c: how far a modem came back after a step or a return to USB, and how fast each stage took ----
+ * Owns: the last look at each modem (RAM). Observation only. */
+void recstage_started(const char *id, int level, json_object *srv);	/* a step started; srv: the modem before it */
+void recstage_finished(const char *id);
+void recstage_returned(const char *id);		/* the registry saw it back on USB */
+json_object *recstage_view(const char *id);	/* recovery.check (new object) or NULL */
+void recstage_stop(void);
+
 /* mgr_card.c (r55): «Убрать из списка», an unplugged modem's card off the list, its name and settings kept */
 void card_drop(const char *id, json_object *o);	/* result (done/refused), reason, card_removed into `o` */
 extern const struct blobmsg_policy drop_card_policy[1];
+/* ---- mgr_phonetel.c: a tethering phone's own report, and the contract the apps read in `status` ----
+ * Owns: the last report of each phone (RAM, 45 s). */
+json_object *app_contract(void);
+json_object *phone_of(const char *key);	/* a device_id or "dev:<netdev>": the served view, or NULL (new object) */
+void phone_mgr_stop(void);
+extern const struct blobmsg_policy phone_policy[1];
+int m_phone_report(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
+		   const char *method, struct blob_attr *msg);
 int m_drop_card(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_request_data *req,
 		const char *method, struct blob_attr *msg);
 

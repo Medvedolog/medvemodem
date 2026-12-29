@@ -8,11 +8,11 @@ import * as lang from './lang.uc';
 import * as daylog from './daylog.uc';
 import { opaque, label, modem, uplink, stepWordKey, eventPair, reading } from './safe.uc';
 import { BOT_VERSION, HOST, REFRESH_SECONDS, key, live, newCursor, state } from './conf.uc';
-import { dayNote, report, watchModemManager } from './notify.uc';
-import { whitelists } from './episodes.uc';
+import { dayNote, phoneNotices, report, watchModemManager } from './notify.uc';
+import { before as beforeOf, whitelists } from './episodes.uc';
 import { caBands } from './ca.uc';
 import { serviceTemps } from './router.uc';
-import { healthFacts, modemFacts, uplinkFacts } from './facts.uc';
+import { gaveUp, healthFacts, modemFacts, phoneReading, uplinkFacts } from './facts.uc';
 
 function disconnectBus() {
     if (state.bus) {
@@ -124,8 +124,8 @@ function refreshDevices() {
         if (!d || type(d.device_id) != 'string') continue;
         let safe = modem(d, key);
         if (!safe) continue;
-        safe.ca = caBands(d);
-        safe.facts = modemFacts(d).facts;
+        safe.ca = caBands(d); safe.facts = modemFacts(d).facts; safe.gave_up = gaveUp(d);
+        phoneNotices(d.device_id, safe.name, phoneReading(safe, d).phone, safe.uplink.role == 'carrying');
         let id = d.device_id;
         // without ModemManager: the engine's last reading (at most a minute old; a web modem's page asked at most once a
         // minute, an AT port never: kept), as the dashboard reads it
@@ -136,7 +136,7 @@ function refreshDevices() {
             if (type(r?.metrics) == 'object') reading(safe, r.metrics);
         }
         push(ids, id);
-        projected[id] = safe;
+        projected[id] = safe; state.deviceSafe[id] ??= safe;	/* a new id has a name in this look's notices */
         // the order of «Модемы» and the status (the owner, 2026-10-30: «китайский первым, хотя должен первым быть основной»):
         // the one carrying the traffic, then by the channel priority (the interface metric), the rest after
         let metric = d.connection?.metric;
@@ -152,9 +152,11 @@ function refreshDevices() {
                       reach:safe.uplink.reach, quota:safe.quota.state,
                       drops:(type(st.physical_disconnects) == 'int' ? st.physical_disconnects : 0) +
                             (type(st.usb_reenumerations) == 'int' ? st.usb_reenumerations : 0),
-                      gen:type(d.generation) == 'int' ? d.generation : null,
-                      health:type(hs) == 'string' && match(hs, /^[a-z]{1,16}$/) ? hs : null};
-        let before = state.previous[id];
+                      gen:type(d.generation) == 'int' ? d.generation : null, from:type(d.moved_from) == 'string' && d.moved_from != id ? d.moved_from : null,
+                      health:safe.gave_up ? 'stalled' : hs == 'stalled' ? 'watching' :	/* told by the engine's episode only */
+                             type(hs) == 'string' && match(hs, /^[a-z]{1,16}$/) ? hs : null};
+        let before = beforeOf(state, id, rawMap[id]);
+        if (!state.stalledOpen) state.stalledOpen = {};
         if (before) {
             for (let field, kind in {present:'present',session:'session',reach:'reach',quota:'quota'})
                 if (before[field] != rawMap[id][field]) report(kind,id,before[field],rawMap[id][field]);
@@ -167,16 +169,18 @@ function refreshDevices() {
                 push(blips, id);
             // a recovery that ran out of steps is said once, and its end once the modem is fine again, through
             // «watching» too (the r52 audit: stalled → watching → ok said nothing)
-            if (!state.stalledOpen) state.stalledOpen = {};
             if (rawMap[id].health == 'stalled' && before.health != 'stalled') {
                 state.stalledOpen[id] = true;
-                report('stalled', id, before.health, 'stalled');
-            } else if (rawMap[id].health == 'ok' && state.stalledOpen[id]) {
+                report('stalled', id, before.health, 'stalled', safe.gave_up);
+            } else if (rawMap[id].health == 'ok' && rawMap[id].present && state.stalledOpen[id] &&
+                       (rawMap[id].session == 'connected' || rawMap[id].reach == 'ok')) {
                 delete state.stalledOpen[id];
                 report('stalled', id, before.health, 'ok');
             }
             // a modem gone from USB is a failure of the day too («За сутки»), whatever the notices say
             if (before.present && !rawMap[id].present && state.baseline) dayNote('usb', 'gone');
+        } else if (safe.gave_up) {	/* given up while the bot was away: told on the next look; before that: its end only */
+            if (safe.gave_up.at > (state.awayAt || 0)) rawMap[id].health = 'watching'; else state.stalledOpen[id] = true;
         }
         // r50 last_event is a cheap change indicator in the devices reply.
         // A first snapshot establishes a baseline; only changes fetch events.
@@ -236,10 +240,10 @@ function refreshUplink() {
         let raw = state.bus.call('medvemodem', 'uplink', {});
         if (!raw) die('ubus_no_reply');
         let next = uplink(raw), more = uplinkFacts(raw);
-        state.uplinksNow = next; state.rates = more.rates; state.dnsWarn = more.dns;
+        state.uplinksNow = next; state.rates = more.rates; state.dnsWarn = more.dns; state.phones = more.phones;
         // a channel by its modem's name, as every page has it: the engine names a modem's channel by its id, and the
         // notices said «wwan1 → wwan0» (the owner's r70, 2026-12-23)
-        for (let p in next.paths) p.name = state.deviceSafe?.[p.id]?.name || p.name;
+        for (let p in next.paths) { p.name = state.deviceSafe?.[p.id]?.name || p.name; phoneNotices('dev:' + p.device, more.phones[p.device]?.model || p.name || p.device, more.phones[p.device], p.role == 'carrying'); }
         if (next.carrier) {
             let on = filter(next.paths, (p) => p.device == next.carrier.device)[0] || next.carrier;
             next.carrier.name = ui.channelName({devices:state.deviceSafe}, {...on, name:next.carrier.name || on.name});
@@ -280,9 +284,14 @@ function refreshUplink() {
         let w0 = state.uplinks?.wlmode, w1 = next.wlmode;
         // and the LAN taken out of the tunnel while it is on (a site of the probe list seen in it, FR-1.0d)
         if (state.uplinkBaseline && w1 && (!!w0?.on != !!w1.on || (w1.on && w0?.on && w1.server && w1.server != state.wlServer) ||
-                                           (w1.on && w0?.on && w1.whole_refused == 'leak' && w0.whole_refused != 'leak')))
+                                           (w1.on && w0?.on && w1.whole_refused == 'leak' && w0.whole_refused != 'leak') ||
+                                           // no server answers any more: the LAN taken out; one does again: back in (the owner, 2026-12-26)
+                                           (w1.on && w0?.on && w1.whole_refused == 'no_server' && w0.whole_refused != 'no_server') ||
+                                           (w1.on && w0?.on && w0.whole_refused == 'no_server' && !w1.whole_refused)))
             report('wlmode', null, w0?.on ? 'on' : 'off', {...w1, was:w0?.on ? state.wlServer : null,
-                                                               named:!!w0?.on && !state.wlServer});
+                                                               named:!!w0?.on && !state.wlServer,
+                                                               lost:!!w0?.on && w1.whole_refused == 'no_server' && w0.whole_refused != 'no_server',
+                                                               answered:!!w0?.on && w0.whole_refused == 'no_server' && !w1.whole_refused});
         // the last proxy known: one named a reading later, or after a reading without a name, is news only when it is another
         state.wlServer = w1?.on ? w1.server || (w0?.on ? state.wlServer : null) : null;
         state.uplinks = next;
@@ -371,7 +380,7 @@ function view() {
     for (let r in live.routes) if (r.proxy) { proxies++; push(proxyNames, r.name); if (r.title) proxyTitles[r.name] = r.title; }
     return {host:HOST, ids:state.deviceIds, devices:state.deviceSafe, uplinks:state.uplinks,
             route:length(live.routes) ? live.routes[state.tiers.poll % length(live.routes)] : null, proxies, proxyNames, proxyTitles, tunnel:state.tunnelBy.poll, routeErrors:state.routeErrors,
-            rates:state.rates, dns:state.dnsWarn, health:state.cache.status?.health, engine:state.engine, version:(state.cache.status || {}).version, temps:state.cache.status?.temps?.modems || {}, bot_version:BOT_VERSION,
+            rates:state.rates, phones:state.phones, dns:state.dnsWarn, health:state.cache.status?.health, engine:state.engine, version:(state.cache.status || {}).version, temps:state.cache.status?.temps?.modems || {}, bot_version:BOT_VERSION,
             mem:{...((state.cache.status || {}).mem || {}), bot:{...(((state.cache.status || {}).mem || {}).bot || {}), rss_kb:botRssKb()}},
             day:daylog.summary(state.daylog, time())};
 }
@@ -385,10 +394,6 @@ function idByKey(short) {
     for (let id in state.deviceIds)
         if (ui.shortKey(state.deviceSafe[id]) == short) return id;
     return null;
-}
-function deviceByKey(short) {
-    let id = idByKey(short);
-    return id ? state.deviceSafe[id] : null;
 }
 
 export { disconnectBus, freshen, idByKey, refreshDevices, refreshEvents, refreshStatus, refreshUplink, view };

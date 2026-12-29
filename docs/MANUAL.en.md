@@ -5,7 +5,7 @@
 > [!NOTE]
 > English translation of all eleven chapters of the Russian manual. Code identifiers, paths, CLI commands and API fields are left untranslated.
 >
-> The translation follows the Russian manual of `0.16.0-alpha1-r70` (2026-12-22), **but not every LuCI page was retested**. Check current behavior and limitations against the code, [CHANGELOG](CHANGELOG.md), and the [ubus API](UBUS-API.md). Historical requirements in the technical specification are not proof that every feature ships.
+> The translation follows the Russian manual of `0.16.0-alpha1-r71` (2026-12-25), **but not every LuCI page was retested**. Check current behavior and limitations against the code, [CHANGELOG](CHANGELOG.md), and the [ubus API](UBUS-API.md). Historical requirements in the technical specification are not proof that every feature ships.
 
 Quoted interface labels reflect the Russian LuCI translation; equivalent English labels may differ slightly. LuCI follows the interface language; the Telegram bot has its own language setting.
 

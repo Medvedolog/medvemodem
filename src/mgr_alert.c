@@ -10,7 +10,7 @@
  * UCI medvemodem.alerts (config alerts 'alerts'):
  *   option enabled '0'                 off by default: SMS cost money
  *   list contact '<section>'           the recipients, from the address book (config contact, shared by all modems)
- *   option whitelist|down|switch|restore '1'
+ *   option whitelist|down|switch|recovery|restore '1'   (recovery: a modem the automatic recovery could not bring back)
  *   option whitelist_min '15'  down_min '5'  switch_min '2'  clear_min '3'
  *   option modem '<device_id>'         the sender tried first; the others after it
  *   option max_per_hour '6'
@@ -42,6 +42,7 @@
 
 static json_object *state;	/* alert.c's episodes */
 static json_object *levels;	/* device_id -> this pass's verdict (alert_note) */
+static json_object *seen;	/* the last pass: {carrier, links}, for a notice of its own time (alert_modem) */
 static json_object *queue;	/* [{text, kind, at_ms, tries, next_ms}] */
 static json_object *recent;	/* the last sends: [{at, kind, text, ok, sent, of}] */
 static json_object *sent_ms;	/* the times of the sends in the last hour */
@@ -154,7 +155,7 @@ static json_object *senders(void)
 	return senders_of(opt("modem", NULL), NULL);
 }
 
-static void remember(const char *kind, const char *text, bool ok)
+static void remember(const char *kind, const char *text, bool ok, bool unclear)
 {
 	json_object *r = json_object_new_object();
 
@@ -165,6 +166,8 @@ static void remember(const char *kind, const char *text, bool ok)
 	/* a forwarded SMS' text is the subscriber's: not kept, the page says only that one went */
 	json_object_object_add(r, "text", json_object_new_string(!strcmp(kind, "forward") ? "" : text));
 	json_object_object_add(r, "ok", json_object_new_boolean(ok));
+	if (unclear)
+		json_object_object_add(r, "unconfirmed", json_object_new_boolean(true));
 	json_object_array_add(recent, r);
 	while (json_object_array_length(recent) > AL_RECENT)
 		json_object_array_del_idx(recent, 0, 1);
@@ -176,7 +179,8 @@ static void refund(json_object *n);
 static void exited(struct uloop_process *p, int ret)
 {
 	json_object *n = json_object_array_length(queue) ? json_object_array_get_idx(queue, 0) : NULL;
-	bool ok = WIFEXITED(ret) && WEXITSTATUS(ret) == 0, some = WIFEXITED(ret) && WEXITSTATUS(ret) == 2;
+	bool ok = WIFEXITED(ret) && WEXITSTATUS(ret) == 0, some = WIFEXITED(ret) && WEXITSTATUS(ret) == 2,
+	     unclear = WIFEXITED(ret) && WEXITSTATUS(ret) == 3;	/* may have gone: neither said as sent nor sent again */
 	long long now = now_mono_ms();
 
 	(void)p;
@@ -184,17 +188,36 @@ static void exited(struct uloop_process *p, int ret)
 	unlink(job_path);
 	if (!n)
 		return;
-	ULOG_INFO("sms alert %s: %s\n", jstr(n, "kind"), ok ? "sent" : some ? "sent to some recipients" : "not sent");
+	ULOG_INFO("sms alert %s: %s\n", jstr(n, "kind"), ok ? "sent" : some ? "sent to some recipients" : unclear ? "not confirmed" : "not sent");
+	if (jstr(n, "from") && unclear)
+		mm_history_add(&history, jstr(n, "from"), (long long)time(NULL), now, "sms-forward", "by SMS: not confirmed");
 	if (jstr(n, "from") && (ok || some))
 		mm_history_add(&history, jstr(n, "from"), (long long)time(NULL), now, "sms-forward", ok ? "by SMS: sent" : "by SMS: sent to some");
-	if (ok || some || json_object_get_int64(json_object_object_get(n, "tries")) >= AL_TRIES ||
+	if (ok || some || unclear || json_object_get_int64(json_object_object_get(n, "tries")) >= AL_TRIES ||
 	    now - json_object_get_int64(json_object_object_get(n, "at_ms")) >= AL_KEEP_MS) {
-		remember(jstr(n, "kind"), jstr(n, "text"), ok || some);
+		remember(jstr(n, "kind"), jstr(n, "text"), ok || some, unclear);
 		json_object_array_del_idx(queue, 0, 1);
 		send_next();
 		return;
 	}
 	json_object_object_add(n, "next_ms", json_object_new_int64(now + AL_RETRY_MS));
+}
+
+/* what waits of a modem frozen since, or of the recovery's notices turned off since, is dropped (the r71 audit) */
+static void drop_unwanted(void)
+{
+	size_t i;
+
+	for (i = queue ? json_object_array_length(queue) : 0; i > 0; i--) {
+		json_object *n = json_object_array_get_idx(queue, i - 1);
+		const char *about = jstr(n, "about");
+
+		if (!about || (running && i == 1) || (on("recovery") && !frozen(about)))
+			continue;
+		ULOG_INFO("sms alert %s: dropped, no longer wanted\n", jstr(n, "kind"));
+		refund(n);
+		json_object_array_del_idx(queue, i - 1, 1);
+	}
 }
 
 static void send_next(void)
@@ -208,12 +231,13 @@ static void send_next(void)
 
 	if (running || !queue)
 		return;
+	drop_unwanted();
 	/* a notice no modem took for AL_KEEP_MS is old news: dropped, and the page says it was not sent */
 	while (json_object_array_length(queue) &&
 	       now_mono_ms() - json_object_get_int64(json_object_object_get(json_object_array_get_idx(queue, 0), "at_ms")) >= AL_KEEP_MS) {
 		n = json_object_array_get_idx(queue, 0);
 		ULOG_INFO("sms alert %s: not sent, no modem took it\n", jstr(n, "kind"));
-		remember(jstr(n, "kind"), jstr(n, "text"), false);
+		remember(jstr(n, "kind"), jstr(n, "text"), false, false);
 		refund(n);
 		json_object_array_del_idx(queue, 0, 1);
 	}
@@ -313,14 +337,14 @@ static void refund(json_object *n)
 		}
 }
 
-static void enqueue(const char *kind, const char *text)
+static void enqueue(const char *kind, const char *text, const char *about)
 {
 	json_object *n = json_object_new_object();
 	long long now = now_mono_ms();
 
 	if (!within_rate(now)) {
 		ULOG_WARN("sms alert %s: over max_per_hour, not sent\n", kind);
-		remember(kind, text, false);
+		remember(kind, text, false, false);
 		json_object_put(n);
 		return;
 	}
@@ -329,6 +353,8 @@ static void enqueue(const char *kind, const char *text)
 	json_object_object_add(n, "kind", json_object_new_string(kind));
 	json_object_object_add(n, "text", json_object_new_string(text));
 	json_object_object_add(n, "at_ms", json_object_new_int64(now));
+	if (about)
+		json_object_object_add(n, "about", json_object_new_string(about));
 	json_object_array_add(queue, n);
 	send_next();
 }
@@ -341,7 +367,7 @@ void alert_health(const char *kind, const char *ru_text, const char *en_text)
 	if (!enabled())
 		return;
 	snprintf(k, sizeof(k), "health-%s", kind);
-	enqueue(k, ru() ? ru_text : en_text);
+	enqueue(k, ru() ? ru_text : en_text, NULL);
 }
 
 static void host_name(char *buf, size_t size)
@@ -373,6 +399,51 @@ static void name_one(json_object *names, const char *key, bool r)
 		snprintf(b, sizeof(b), "%s %s", r ? "модем" : "modem", daemon_modem_label(key, lb, sizeof(lb)));
 	}
 	json_object_object_add(names, key, json_object_new_string(b));
+}
+
+/* mgr_gaveup.c's word of a modem: "replug", "operator", "gone", or "back"; and the way the internet goes meanwhile. Only
+ * queued here: the helper sends apart, whatever becomes of it is nothing to the recovery */
+void alert_modem(const char *id, const char *what, const char *name)
+{
+	json_object *n, *names;
+	const char *carrier = jstr(seen, "carrier");
+	bool back = !strcmp(what, "back"), any = false, r = ru();
+	char kind[32], host[64], text[320];
+
+	if (!enabled() || !on("recovery") || (back && !on("restore")))
+		return;
+	n = json_object_new_object();
+	names = json_object_new_object();
+	snprintf(kind, sizeof(kind), "stuck-%s", what);
+	json_object_object_add(n, "kind", json_object_new_string(kind));
+	json_object_object_add(n, "link", json_object_new_string(id));
+	/* gone before the service restarted: the registry has no name for it */
+	if (name && !mm_registry_find(&registry, id)) {
+		char b[160];
+
+		snprintf(b, sizeof(b), "%s %s", r ? "модем" : "modem", name);
+		json_object_object_add(names, id, json_object_new_string(b));
+	}
+	name_one(names, id, r);
+	if (json_object_object_get(seen, "links")) {
+		json_object_object_foreach(json_object_object_get(seen, "links"), key, lv) {
+			const char *l = json_object_get_string(lv);
+			bool works = l && (!strcmp(l, "ok") || !strcmp(l, "limited")) && strcmp(key, id);
+
+			any = any || works;
+			if (works && carrier && !strcmp(key, carrier)) {
+				name_one(names, key, r);
+				json_object_object_add(n, "via", json_object_new_string(key));
+			}
+		}
+		if (!any)
+			json_object_object_add(n, "offline", json_object_new_boolean(1));
+	}
+	host_name(host, sizeof(host));
+	mm_alert_text(n, names, host, r, text, sizeof(text));
+	enqueue(kind, text, id);
+	json_object_put(names);
+	json_object_put(n);
 }
 
 /* the forwarding's recipients: the address book's ticked contacts and the numbers typed in, at most 5, no repeats */
@@ -529,6 +600,8 @@ void alert_tick(const char *default_dev)
 	}
 	json_object_object_add(obs, "links", links);
 	got = mm_alert_step(state, obs, &cfg, now_mono_ms());
+	json_object_put(seen);
+	seen = json_object_get(obs);
 	if (json_object_array_length(got)) {
 		bool r = ru();
 
@@ -545,7 +618,7 @@ void alert_tick(const char *default_dev)
 			if (jstr(e, "kind") && !strcmp(jstr(e, "kind"), "switch") && failover_cause_of(jstr(e, "from")))
 				json_object_object_add(e, "cause", json_object_new_string(failover_cause_of(jstr(e, "from"))));
 			mm_alert_text(e, names, host, r, text, sizeof(text));
-			enqueue(jstr(e, "kind"), text);
+			enqueue(jstr(e, "kind"), text, NULL);
 		}
 		json_object_put(names);
 	}
@@ -564,11 +637,12 @@ void alert_mgr_stop(void)
 	}
 	json_object_put(state);
 	json_object_put(levels);
+	json_object_put(seen);
 	json_object_put(queue);
 	json_object_put(recent);
 	json_object_put(sent_ms);
 	json_object_put(fwd_ms);
-	state = levels = queue = recent = sent_ms = fwd_ms = NULL;
+	state = levels = seen = queue = recent = sent_ms = fwd_ms = NULL;
 }
 
 enum { AL_TEST, AL_FORWARD, __AL_MAX };
@@ -589,6 +663,7 @@ int m_alerts(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_requ
 	(void)obj;
 	(void)method;
 	blobmsg_parse(alerts_policy, __AL_MAX, tb, blob_data(msg), blob_len(msg));
+	drop_unwanted();	/* the page does not wait for the next pass */
 	/* spec §43: the forwarding's test SMS, to its own recipients */
 	if (tb[AL_TEST] && blobmsg_get_bool(tb[AL_TEST]) && tb[AL_FORWARD] && blobmsg_get_bool(tb[AL_FORWARD])) {
 		json_object *fn = forward_numbers(json_object_object_get(medvemodem_uci(), "sms_forward"));
@@ -627,7 +702,7 @@ int m_alerts(struct ubus_context *ctx, struct ubus_object *obj, struct ubus_requ
 			json_object_object_add(e, "kind", json_object_new_string("test"));
 			mm_alert_text(e, NULL, host, ru(), text, sizeof(text));
 			json_object_put(e);
-			enqueue("test", text);
+			enqueue("test", text, NULL);
 			json_object_object_add(o, "test", json_object_new_string("queued"));
 		}
 	}

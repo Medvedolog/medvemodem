@@ -142,6 +142,25 @@ int mm_arbiter_silent_on(const char *lines, const char *plain)
 	return asked >= 2 && same;
 }
 
+int mm_arbiter_listed(const char *lines, char *host, size_t host_size)
+{
+	const char *p = lines;
+
+	while (p && *p) {
+		char line[512], kind[8], target[64], ip[64];
+		int rc, code;
+
+		p = next_line(p, line, sizeof(line));
+		if (sscanf(line, "%7s %63s %d %d %63s", kind, target, &rc, &code, ip) < 5 || strcmp(kind, "list") ||
+		    rc != 0 || code <= 0 || fake_ip(ip))
+			continue;
+		if (host && host_size)
+			snprintf(host, host_size, "%s", target);
+		return 1;
+	}
+	return 0;
+}
+
 int mm_page_of_modem(const char *host, unsigned int addr, unsigned int mask)
 {
 	static const char *const names[] = { "hi.link", "m.hi.link", "homerouter.cpe" };

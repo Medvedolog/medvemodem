@@ -216,6 +216,12 @@ void chanhist_carrier(const char *dev, const char *name, bool (*from_routed)(con
 		snprintf(cur_name, sizeof(cur_name), "%s", name);
 }
 
+void chanhist_recovery(const char *id, const char *name, const char *level, const char *state, const char *at, int internet_s)
+{
+	if (book && mm_chanhist_recovery(book, stamp(), id, name, level, state, at, internet_s))
+		run_dirty = flash_dirty = true;
+}
+
 void chanhist_backup(bool on_backup)
 {
 	if (!book)
