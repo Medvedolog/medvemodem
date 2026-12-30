@@ -2,7 +2,7 @@
 
 # 🐻 MedveModem
 
-**Медвемодемный менеджер: USB-модемы на роутере с OpenWrt, которые сами возвращаются в сеть**
+**Медвемодемный менеджер для OpenWrt. Следит за связью, переключает каналы и возвращает модемы в сеть.**
 
 [![Build](https://github.com/Medvedolog/medvemodem/actions/workflows/build.yml/badge.svg)](https://github.com/Medvedolog/medvemodem/actions/workflows/build.yml)
 [![License: GPLv3](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
