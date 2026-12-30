@@ -15,6 +15,8 @@
 | Сборка / Building | [BUILDING.md](BUILDING.md) | [BUILDING.en.md](BUILDING.en.md) |
 | Краткое руководство / User guide | [USER-GUIDE.md](USER-GUIDE.md) | [USER-GUIDE.en.md](USER-GUIDE.en.md) |
 | Полное руководство / Manual | [MANUAL.md](MANUAL.md) | [MANUAL.en.md](MANUAL.en.md) |
+| Кто и когда трогает модем / Modem ownership | [MODEM-OWNERSHIP.md](MODEM-OWNERSHIP.md) | — |
+| Консольный экран / Console TUI | [CONSOLE.md](CONSOLE.md) | — |
 | ubus API | [Подробный русский справочник](UBUS-API.ru.md) | [Full API reference](UBUS-API.md) |
 | Приложение на телефоне | [Интеграция по шагам](APP-INTEGRATION.md), [доступ без root](APP-ACCESS.md) | — |
 | Архитектура плагинов / Plugin architecture | [PLUGIN-ARCHITECTURE.ru.md](PLUGIN-ARCHITECTURE.ru.md) | [PLUGIN-ARCHITECTURE.md](PLUGIN-ARCHITECTURE.md) |
