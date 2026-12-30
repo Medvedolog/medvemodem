@@ -4,9 +4,9 @@
 
 
 
-[Repository / Репозиторий](../README.md) · [Modem Zoo / Зоопарк](modem-zoo/README.md)
+[Repository / Репозиторий](../README.md) · [Модемный зоопарк](modem-zoo/README.md) · [Modem Zoo](modem-zoo/README.en.md)
 
-Документация разделена по назначению. **Технические идентификаторы, API, примеры команд, имена файлов и JSON-поля не переводятся.** Полевые наблюдения и материалы зоопарка сохраняются на исходном языке.
+Документация разделена по назначению. **Технические идентификаторы, API, примеры команд, имена файлов и JSON-поля не переводятся.** В зоопарке можно переключаться между русской и английской версиями. В английской версии сохранены исходные сообщения пользователей на русском языке.
 
 | Раздел / Topic | Русский | English |
 |---|---|---|
@@ -26,7 +26,7 @@
 | Хроника развития / Project chronicle | [CHRONICLE.md](CHRONICLE.md) | [In Russian](CHRONICLE.md) |
 | Telegram-бот / Telegram bot | [README](../packages/medvemodem-bot/README.md) · [Архитектура и макеты экранов](BOT-ARCHITECTURE.md) | [README.en.md](../packages/medvemodem-bot/README.en.md) · [Architecture and Telegram screen wireframes (RU)](BOT-ARCHITECTURE.md) |
 | Поддерживаемые модемы / Supported modems | [SUPPORTED-MODEMS.md](SUPPORTED-MODEMS.md) | [SUPPORTED-MODEMS.md](SUPPORTED-MODEMS.md) (in Russian: the tables are USB IDs and model names) |
-| Modem Zoo / Зоопарк модемов | [modem-zoo/README.md](modem-zoo/README.md) | [Original field notes](modem-zoo/README.md) |
+| Modem Zoo / Зоопарк модемов | [modem-zoo/README.md](modem-zoo/README.md) | [Modem Zoo](modem-zoo/README.en.md) |
 
 ## eSIM — возможности Alpha 1 / Alpha 1 capabilities
 
@@ -39,7 +39,7 @@
 - **Full translated counterparts:** installation, building, quick user guide, full manual (11 chapters), Telegram bot guide, plugin architecture, LuCI theme guidelines and the release history.
 - **ubus API:** подробный русский справочник методов и полей с сохранением идентификаторов; английский оригинал остаётся исходным контрактом для сверки.
 - **Changelog:** английский журнал ведётся с каждой версией, как и русский; старые описания местами сокращены.
-- **Intentionally not translated:** field observations and modem zoo.
+- **Modem Zoo:** [English index](modem-zoo/README.en.md) and [Russian index](modem-zoo/README.md). Original field reports may contain Russian text.
 - **Telegram bot:** English translation is now available alongside the original Russian/mixed document.
 
 Translations describe the corresponding source documents but **do not replace code-level verification**. The English ubus API reference is the canonical method/field catalog. For the current package build status, consult [Actions](https://github.com/Medvedolog/medvemodem/actions) and [Releases](https://github.com/Medvedolog/medvemodem/releases).

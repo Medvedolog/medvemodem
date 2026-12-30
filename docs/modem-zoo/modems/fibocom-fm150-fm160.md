@@ -1,36 +1,37 @@
-# Fibocom FM150 / FM160 Qualcomm 5G family
+# Семейство Fibocom FM150 / FM160 на Qualcomm 5G
 
-> **Status:** `reference-only` · deliberately conservative.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](fibocom-fm150-fm160.en.md)
 
-FM150/FM160 is separated from FM350 and L850/L860 because it is a **Qualcomm** Fibocom generation.
+> **Статус:** `reference-only` · только справочные сведения.
 
-## Transport evidence
+Модели FM150/FM160 построены на платформе **Qualcomm**. Их рассматривают отдельно от FM350 и L850/L860.
 
-QModem currently records FM160 variants as:
+## Варианты подключения
+
+Для модификаций FM160 в QModem указаны следующие режимы.
 
 - PCIe: **QMI + MBIM**;
-- USB: **QMI + GobiNet + ECM + MBIM + RNDIS + NCM**.
+- USB — **QMI, GobiNet, ECM, MBIM, RNDIS и NCM**.
 
-a field report's eSIM capability map associates `2cb7:0104/0105` with FM150/FM160.
+В таблице поддержки eSIM из отчёта идентификаторы `2cb7:0104/0105` связаны с FM150/FM160.
 
-## What Zoo does not claim yet
+## Что пока не подтверждено
 
-Current source evidence is much thinner for model-specific FM160 AT behavior than for FM350 or L860. Therefore this page intentionally does **not** copy:
+Данных об AT-командах FM160 меньше, чем о FM350 и L860. Следующие особенности других моделей **нельзя переносить без проверки**.
 
-- FM350 `GTACT` semantics;
-- FM350 USB `GTUSBMODE 40/41` behavior;
+- Значения `GTACT` у FM350.
+- Режимы USB `GTUSBMODE 40/41` у FM350.
 - L850/L860 `XACT`;
-- L860 `cal_usbmode` NVM recipes.
+- Способ записи `cal_usbmode` в NVM на L860.
 
-QModem's generic Fibocom wrapper corpus is still available in [Extended AT reference](../AT-REFERENCE.md), but those commands remain **candidates** until tied to an FM150/FM160 firmware or a verified field report.
+Общие функции Fibocom из QModem собраны в [справочнике AT-команд](../AT-REFERENCE.md). Их применимость к FM150/FM160 требует подтверждения по прошивке или проверенному отчёту.
 
-## Known useful facts
+## Что известно
 
-- vendor: Fibocom;
-- platform: Qualcomm;
-- eUICC-capable IDs are known from a field report's capability map;
-- transport support is rich in QModem;
-- model-specific command promotion needs more evidence.
+- Производитель — Fibocom.
+- Платформа — Qualcomm.
+- Идентификаторы моделей с eUICC взяты из отчёта.
+- QModem перечисляет несколько вариантов подключения.
+- Для включения отдельных команд в профиль нужны дополнительные данные.
 
-This is preferable to manufacturing a “complete” page by mixing three unrelated Fibocom generations.
-
+Сведения о трёх поколениях Fibocom приведены раздельно.

@@ -1,181 +1,155 @@
-# Fibocom FM350 / RW350 family
+# Семейство Fibocom FM350 / RW350
 
-> **Status:** `multi-source-field-rich` · MediaTek family, not interchangeable with Qualcomm FM160 or Intel-XMM L860.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](fibocom-fm350.en.md)
 
-## USB versus PCIe
+> **Статус:** `multi-source-field-rich` · MediaTek. Команды и режимы Qualcomm FM160 и Intel XMM L860 отличаются.
 
-QModem records:
+## Различия USB и PCIe
+
+В базе QModem указаны два варианта подключения.
 
 - USB FM350/FM350R → **RNDIS**;
 - PCIe FM350/FM350R → **MBIM**.
 
-a field report's tested USB `0e8d:7126/7127` units report `GTUSBMODE` compositions 40/41, both RNDIS-oriented, and use a dedicated `fibocom` netifd protocol instead of pretending the USB path is QMI/MBIM. other scripts routes the same IDs through its hostless/“ECM” connection path; keep that as a source-specific stack label rather than rewriting the other evidence.
+В отчёте устройства USB `0e8d:7126/7127` с режимами `GTUSBMODE` 40/41 работают через RNDIS с отдельным протоколом `fibocom` для netifd. В других скриптах этот путь называется hostless/ECM. Это обозначение конкретного проекта.
 
-other scripts's historical table labels those IDs `xmm` and contains tty hints, but that label is historical stack terminology, not proof that FM350 is an Intel XMM modem. FM350 itself is MediaTek.
+Старая таблица скриптов помечает эти ID как `xmm` и указывает возможные порты tty. Несмотря на историческое название, FM350 построен на MediaTek.
 
-## GTACT is the center of radio control
+## Управление радиомодулем через GTACT
 
-`AT+GTACT=?` is unusually valuable because it describes the actual capability of the attached firmware. a field report uses it to distinguish 5G-capable FM350 from FM350-GL-16/RW350-GL-16 variants that can share IDs but have no NR bands.
+Запрос `AT+GTACT=?` показывает возможности установленной прошивки. Так отличают FM350 с 5G от FM350-GL-16/RW350-GL-16 без диапазонов NR, даже если идентификаторы совпадают.
 
-Current documented RAT values include:
+Известные значения режима радиодоступа
 
 - 1 = UMTS;
 - 2 = LTE;
 - 4 = LTE/UMTS;
-- 10 = Automatic;
+- 10 = автоматический выбор.
 - 14 = NR;
 - 16 = NR/WCDMA;
 - 17 = NR/LTE;
 - 20 = NR/WCDMA/LTE.
 
-Do not infer NR support from the model string alone.
+Одного названия модели для подтверждения NR недостаточно.
 
-## Important failure mode: IP up, traffic dead
+## IP-адрес есть, но трафик не идёт
 
-A successful `GTACT` write does **not** mean a healthy session. Field tests show a band change can leave the interface registered and still holding its IP while actual traffic is dead.
+Успешная запись `GTACT` **не гарантирует связь**. После смены диапазонов регистрация и IP-адрес могут сохраниться при полной остановке трафика.
 
-The appropriate recovery is **interface reconnect / PDP re-dial**, not automatically rebooting the modem.
+В таком случае нужно **переподключить интерфейс и заново установить сеанс PDP**. Автоматически перезагружать модем не следует.
 
-That observation belongs in Zoo because a health checker that only tests “interface has IP” will miss it.
+Проверка только по наличию IP-адреса пропустит такой сбой.
 
-## QModem over USB: the x.x.x.1 gateway, and upstream #198
+## QModem по USB, шлюз x.x.x.1 и обращение №198
 
-**Our bench (2026-10-21), FM350 over USB/RNDIS under QModem:** QModem's `ip_change_fm350` (`modem_dial.sh`) sets the
-interface static with the first host of the address's /24 as the gateway. The modem never answers that address; the
-RNDIS queue hangs (`NETDEV WATCHDOG`), USB resets follow, the AT port goes and comes back, QModem dials again — the
-«storm». The engine dials the FM350 with an on-link default route (profile `addressing.gateway`) and the same modem is
-stable. From r82 our QModem build sets that line to `gateway="0.0.0.0"` (on-link).
+**Наш стенд 21.10.2026, FM350 по USB/RNDIS под управлением QModem:** Функция `ip_change_fm350` в `modem_dial.sh` назначала статический адрес и первый адрес узла в /24 в качестве шлюза. Модем не отвечал, очередь RNDIS зависала (`NETDEV WATCHDOG`), USB сбрасывался, AT-порт исчезал и появлялся, QModem снова подключался. MedveModem использует прямой маршрут по умолчанию (параметр `addressing.gateway`), с которым тот же модем стабилен. С r82 наша сборка QModem задаёт `gateway="0.0.0.0"`.
 
-**Upstream [FUjr/QModem#198](https://github.com/FUjr/QModem/issues/198)** «FM350-GL频繁掉线» (2026-04-11, H29K board,
-MediaTek, USB FM350-GL, `driver:rndis`): drops that clear by themselves, the SIM shown missing and the module
-«disabled» during a drop, `at port response unexpected` every ~5 s; changing `pdp_index` did not help. The log quoted
-there passes the same code path: `ip changed from ,10.111.39.94 to ,10.234.36.42`, `ip_change_fm350`,
-`set interface 4_1 to 10.234.36.42`. A contributor put it down to the H29K's power; the maintainer closed it «not
-planned» on 2026-07-27 (SIM and AT port lost together read as power or USB re-enumeration) and asked for dmesg/logread
-around a drop, the USB topology and AT port tests. No kernel log was posted, so whether `NETDEV WATCHDOG` was there is
-unknown. Our reading (an inference, not proven on their board): the SIM and AT port vanishing together is what a USB
-reset does, and our storm has the same shape on stable power — the guessed gateway is a cause to rule out before power.
-Upstream has no issue or fix for the gateway itself.
+В обращении [FUjr/QModem#198](https://github.com/FUjr/QModem/issues/198) «FM350-GL频繁掉线» от 11.04.2026 описаны самопроизвольные обрывы на H29K с MediaTek и USB FM350-GL (`driver:rndis`). При обрыве пропадала SIM, модуль показывался отключённым, раз в 5 с появлялось `at port response unexpected`. Смена `pdp_index` не помогла. В журнале видны знакомые этапы — `ip changed from ,10.111.39.94 to ,10.234.36.42`, `ip_change_fm350`,
+`set interface 4_1 to 10.234.36.42`. Участник предположил нехватку питания H29K. 27.07.2026 разработчик закрыл обращение со статусом «не планируется» и запросил dmesg/logread, схему USB и проверку AT-портов. Журнала ядра нет, наличие `NETDEV WATCHDOG` неизвестно. Одновременная потеря SIM и AT возможна при сбросе USB. На нашем стенде это происходило при стабильном питании, поэтому стоит проверить шлюз. Для H29K гипотеза не доказана. Отдельной заявки и исправления шлюза в исходном проекте нет.
 
-## Contexts, IMS and 5G SA (a field report, 2026-12-22; not our bench)
+## Контексты, IMS и 5G SA · Отчёт пользователя от 22.12.2026
 
-China Unicom, firmware 81600.0000.00.29.23.22, `0e8d:7127`:
+China Unicom, прошивка 81600.0000.00.29.23.22, `0e8d:7127`.
 
-- **5G SA needs an APN in the context.** Context 0 with an empty APN works on LTE (the attach brings one) and is refused on
-  SA: `+CME ERROR: 5841`, 5848 on the first boot. A wrong operator's APN: 5847.
-- **cid 1 can be the IMS (VoLTE) profile** (`+CGDCONT: 1,"IPV4V6","ims"`). A data dial on cid 1 overwrites it;
-  `AT+CGDCONT=1` gives the factory profile back. The report dials data on **cid 5** with an explicit APN: up on LTE and SA,
-  IPv4 and IPv6. The RNDIS device carries whichever context is active. MedveModem dials cid 1; the choice waits for a
-  bench read (`AT+CGDCONT?`, `AT+CGACT?`, `AT+CGCONTRDP`).
-- **`+CGEV` for another cid is not our loss:** the IMS context comes and goes on its own.
-- **`0e8d:7101` is an FM350 after a power sag:** it enumerates again with this id and no usable ports; a power cycle of the
-  modem brings 7127 back. Look at the power supply, not at the SIM or the operator.
-- The MTU the network gave is in `AT+CGCONTRDP`; read it by its place in the line, not as the last number.
+- **5G SA требует APN в контексте.** В LTE контекст 0 с пустым APN получает его при регистрации. В SA возникает `+CME ERROR: 5841`, при первом запуске — 5848. Для APN чужого оператора — 5847.
+- **Контекст cid 1 может обслуживать IMS (VoLTE)** — `+CGDCONT: 1,"IPV4V6","ims"`. Подключение данных через него перезаписывает настройки.
+  `AT+CGDCONT=1` возвращает заводской профиль. У автора данные на **cid 5** с явным APN работали в LTE и SA по IPv4 и IPv6. RNDIS передаёт данные активного контекста. MedveModem использует cid 1. Для уточнения нужны стендовые ответы `AT+CGDCONT?`, `AT+CGACT?` и `AT+CGCONTRDP`.
+- **`+CGEV` для другого cid ещё не означает обрыв данных:** Контекст IMS подключается и отключается независимо.
+- **`0e8d:7101` у FM350 после просадки питания:** Модем заново определяется с этим ID без рабочих портов. После отключения и возврата питания появляется 7127. Сначала проверьте источник питания.
+- MTU от сети можно узнать через `AT+CGCONTRDP`. Учитывайте позицию поля, последнее число в строке может иметь другое значение.
 
-## FCC unlock
+## Разблокировка FCC
 
-other scripts contributes a useful FM350-specific recipe absent from the first Zoo draft:
+В сторонних скриптах для FM350 описан следующий обмен.
 
-- `AT+GTFCCLOCKGEN` obtains a challenge;
-- the stack combines it with its vendor hash and derives a response;
-- `AT+GTFCCLOCKVER=<response>` submits the response;
-- `+GTFCCLOCKVER: 1` is treated as successful unlock.
+- `AT+GTFCCLOCKGEN` получает запрос проверки.
+- Программа использует его и значение производителя для расчёта ответа.
+- `AT+GTFCCLOCKVER=<response>` передаёт ответ.
+- `+GTFCCLOCKVER: 1` считается признаком успешной разблокировки.
 
-This is a radio-enable capability, not a generic polling command, and should eventually belong to the resolved owner backend. A separate Telegram field recipe gives `AT+GTFCCLOCKMODE=0` as a persistent FCC-lock disable followed by reboot/replug; this is **high-risk persistent configuration**, not part of the normal unlock sequence.
+Это операция включения радиомодуля для управляющего процесса. Фоновый опрос здесь недопустим. В Telegram отдельно описана `AT+GTFCCLOCKMODE=0` с перезапуском или переподключением. Это **постоянное изменение с высоким риском**, выходящее за рамки обычной разблокировки.
 
 ## SIM / eSIM / SMS / USSD
 
-- eUICC is field-confirmed on `0e8d:7127`;
-- `GTDUALSIM` + `SIMTYPE?` are used for slot/type handling;
-- SMS remains an AT-service concern behind the common broker;
-- USSD on tested `0e8d:7126/7127` is explicitly recorded as **unsupported in practice**: the firmware advertises `+CUSD`, but extensive tests produced no usable response.
-- **Our bench, 2026-10-26** (OPi Zero 3, 25.12, firmware 81600.0000.00.29.24.02, Beeline): `*110*10#` over the engine's AT port
-  (ttyUSB7) — no answer from the network in 40 s. The profiles now carry `hints.ussd: unsupported`: the engine refuses at
-  once and the modem page hides the USSD block.
+- На `0e8d:7127` подтверждена eUICC.
+- `GTDUALSIM` и `SIMTYPE?` служат для выбора слота и определения типа SIM.
+- Для SMS нужен общий диспетчер доступа к AT-порту.
+- На проверенных `0e8d:7126/7127` **USSD не заработал**. Прошивка объявляет поддержку `+CUSD`, но полезного ответа получить не удалось.
+- **Наш стенд, 26.10.2026** (OPi Zero 3, 25.12, прошивка 81600.0000.00.29.24.02, Билайн). Запрос `*110*10#` через ttyUSB7 остался без ответа сети за 40 с. В профилях указано `hints.ussd: unsupported`. Служба сразу отклоняет запрос, а страница модема скрывает блок USSD.
 
-### eSIM (eUICC) over AT
+### eSIM (eUICC) через AT
 
-In the USB fibocom/RNDIS composition there is no `cdc-wdm` node: the eUICC is reachable only through AT logical channels (`+CCHO/+CGLA/+CCHC`). Field work (a field report esim.sh / esim-apdu-bridge.sh, v3.2.2, 2026-07..09) established:
+В режиме USB fibocom/RNDIS нет узла `cdc-wdm`. Доступ к eUICC возможен только через логические каналы AT (`+CCHO/+CGLA/+CCHC`). Результаты испытаний esim.sh и esim-apdu-bridge.sh версии 3.2.2 за июль–сентябрь 2026 года приведены ниже.
 
-- **one port of several.** Only one tty accepts `AT+CCHO` and its number changes on re-enumeration; the other ports answer `AT` but swallow CCHO without any reply. Find it with a short CCHO probe over this modem's own ports (never a neighbour's: a single-SIM SIM7600 once "got" the eSIM of an FM350 next to it), excluding a port used for dialling.
-- **bare channel number.** CCHO answers `1`, not `+CCHO: 1`.
-- **CGLA length in hex characters** (27.007); a byte count gets no answer.
-- **leaked channels.** A killed operation leaves its channel open; then CCHO is unanswered on every port and the modem looks eSIM-less. `AT+CCHC=1..4` recovers it without a power cycle.
-- **lpac's own AT driver stalls** on long CGLA chains (download stops at exactly 240 s). What works: lpac with `LPAC_APDU=stdio` and a bridge doing short exchanges. lpac **2.3.0's stdio driver is broken** (fixed upstream after that release).
-- **port contention.** Metrics polling and the fibocom dialer use the same tty; with an empty eUICC the dialer retries every ~70 s and starves a download. Arbitrate per port (lease) and pause the dialer for the operation.
-- **slow card.** A download may take ~10 minutes.
-- **after enabling a profile** FM350 handles REFRESH itself (no `CFUN` reset, unlike SDX55); a SIM slot switch re-enumerates and resets the band mask.
-- PCIe FM350 is recorded by QModem as MBIM; eUICC access over MBIM there is not field-verified. QModem has no eSIM support; its menu lists `AT+GTESIMCFG=0,0,0` ("Unlock ESIM") with undocumented semantics.
+- **Выбор порта.** Только один tty принимает `AT+CCHO`. После подключения его номер может измениться. Остальные отвечают на `AT`, но игнорируют CCHO. Проверять нужно только свободные порты этого модема, исключая порт подключения. Иначе возможна ошибка, когда SIM7600 с одной SIM приписали eSIM соседнего FM350.
+- **Номер канала.** Ответ CCHO — `1` без префикса из `+CCHO: 1`.
+- **Длина CGLA** задаётся в шестнадцатеричных символах (27.007). На длину в байтах модем не отвечает.
+- **Незакрытые каналы.** Прерванная операция оставляет канал открытым. Тогда CCHO молчит на всех портах и кажется, что eSIM отсутствует. На стенде `AT+CCHC=1..4` восстановила доступ без отключения питания.
+- **Встроенный AT-драйвер lpac зависает** на длинных цепочках CGLA ровно через 240 с. Помогают `LPAC_APDU=stdio` и мост коротких обменов. **Драйвер stdio в 2.3.0 неисправен**, исправление вышло позже.
+- **Конкуренция за порт.** Опрос метрик и подключение fibocom используют один tty. При пустой eUICC попытки каждые 70 с мешают загрузке. Нужен исключительный доступ к порту с приостановкой подключения.
+- **Длительность.** Загрузка может занять около 10 минут.
+- **После активации профиля** FM350 сам обрабатывает REFRESH без сброса `CFUN`, в отличие от SDX55. Смена слота SIM вызывает повторное обнаружение и сброс маски диапазонов.
+- По данным QModem, FM350 на PCIe работает через MBIM. Доступ к eUICC в этом режиме не проверяли. QModem не поддерживает eSIM. Действие команды `AT+GTESIMCFG=0,0,0` («Unlock ESIM») из меню не описано.
 
-MedveModem implements this as the engine's AT bridge with a per-attachment eUICC port probe (docs/ESIM-INTEGRATION.md). Commands and risks: [AT-COMMANDS](../AT-COMMANDS.md), script card *esim.sh / esim-apdu-bridge.sh* in SCRIPTS.
+MedveModem использует AT-мост и ищет порт eUICC при каждом подключении (docs/ESIM-INTEGRATION.md). См. [команды и риски](../AT-COMMANDS.md) и описание *esim.sh / esim-apdu-bridge.sh* в SCRIPTS.
 
-## Known AT command corpus
+## Известные AT-команды
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+GTACT?` | radio.mode_band | **READ** | Read RAT/preference/band selection. | a field report/QModem |
-| `AT+GTACT=?` | radio.capability | **READ** | Read accepted RAT and UMTS/LTE/NR band values; used to distinguish 5G-capable and GL-16/RW350 4G-only variants sharing IDs. | a field report FM350 |
-| `AT+GTACT=<rat>[,<pref1>,<pref2>[,<bands>]]` | radio.mode_band | **MUTATING** | Change RAT and/or bands. Field tests show active PDP may become dead while IP remains assigned; reconnect is required. | a field report FM350 |
-| `AT+GTCCINFO?` | cell.telemetry | **READ** | Serving and neighbour-cell/carry information for FM350 family. | a field report/QModem |
-| `AT+GTCAINFO?` | radio.ca | **READ** | Carrier aggregation information where supported. | QModem Fibocom wrappers |
-| `AT+ETHERMAL?` | hardware.temperature | **READ** | Temperature/thermal report used in current FM350 template. | a field report FM350 templates |
-| `AT+GTUSBMODE?` | transport.composition | **READ** | Read USB composition. Tested FM350 USB reports modes 40/41. | a field report/QModem |
-| `AT+GTUSBMODE=<mode>` | transport.composition | **HIGH** | Change Fibocom USB composition; model-generation-specific and can re-enumerate. | QModem Fibocom wrappers |
-| `AT+GTDUALSIM?` | sim.switch | **READ** | Read active SIM slot on tested FM350. | a field report/QModem |
-| `AT+GTDUALSIM=<slot>` | sim.switch | **MUTATING** | Switch SIM slot where supported. | QModem/a field report |
-| `AT+SIMTYPE?` | sim.type | **READ** | Distinguish physical USIM/eSIM on tested FM350 slot implementation. | a field report quirks/simslot |
-| `AT+ICCID` | sim.iccid | **READ** | Read ICCID. | a field report/QModem |
-| `AT+GTPKGVER?` | identity.firmware | **READ** | Read Fibocom firmware package version. | a field report FM350 templates |
-| `AT+CUSD=?` | ussd | **READ** | Firmware advertises CUSD capability on tested FM350, but that does not imply working supplementary services. | a field report field test |
-| `AT+CUSD=1,<code>[,<dcs>]` | ussd | **UNSUPPORTED OBSERVED** | Exhaustively field-tested on 0e8d:7126/7127 without useful response; retained to document the failure mode. | a field report quirks |
-| `AT+GTFCCLOCKGEN` | radio.fcc | **READ** | Request FCC unlock challenge. | other scripts create_hostless.sh |
-| `AT+GTFCCLOCKVER=<response>` | radio.fcc | **MUTATING** | Submit derived FCC unlock response. | other scripts create_hostless.sh |
+| `AT+GTACT?` | radio.mode_band | **READ** | Технология связи, приоритеты и выбранные диапазоны. | Отчёт и QModem |
+| `AT+GTACT=?` | radio.capability | **READ** | Допустимые технологии и диапазоны UMTS, LTE и NR. Помогает различить модемы 5G и версии GL-16/RW350 только с 4G при одинаковых идентификаторах. | Отчёт по FM350 |
+| `AT+GTACT=<rat>[,<pref1>,<pref2>[,<bands>]]` | radio.mode_band | **MUTATING** | Смена технологии или диапазонов. При сохранении IP-адреса трафик через PDP может остановиться. Требуется переподключение. | Отчёт по FM350 |
+| `AT+GTCCINFO?` | cell.telemetry | **READ** | Обслуживающая и соседние соты, несущие семейства FM350. | Отчёт и QModem |
+| `AT+GTCAINFO?` | radio.ca | **READ** | Сведения об агрегации при наличии поддержки. | Функции QModem для Fibocom |
+| `AT+ETHERMAL?` | hardware.temperature | **READ** | Показания термодатчиков в шаблоне FM350. | Шаблоны FM350 из отчёта |
+| `AT+GTUSBMODE?` | transport.composition | **READ** | Текущий режим USB. На FM350 наблюдали 40 и 41. | Отчёт и QModem |
+| `AT+GTUSBMODE=<mode>` | transport.composition | **HIGH** | Смена набора интерфейсов Fibocom. Зависит от поколения и может вызвать повторное обнаружение USB. | Функции QModem для Fibocom |
+| `AT+GTDUALSIM?` | sim.switch | **READ** | Активный слот SIM на проверенном FM350. | Отчёт и QModem |
+| `AT+GTDUALSIM=<slot>` | sim.switch | **MUTATING** | Переключение слота SIM при наличии поддержки. | QModem и отчёт |
+| `AT+SIMTYPE?` | sim.type | **READ** | Различение физической USIM и eSIM на проверенном FM350. | Отчёт, quirks/simslot |
+| `AT+ICCID` | sim.iccid | **READ** | Чтение ICCID. | Отчёт и QModem |
+| `AT+GTPKGVER?` | identity.firmware | **READ** | Версия пакета прошивки Fibocom. | Шаблоны FM350 из отчёта |
+| `AT+CUSD=?` | ussd | **READ** | На проверенном FM350 прошивка объявляет поддержку CUSD. Работу дополнительных услуг это не гарантирует. | Испытания пользователя |
+| `AT+CUSD=1,<code>[,<dcs>]` | ussd | **UNSUPPORTED OBSERVED** | На 0e8d:7126/7127 многочисленные проверки не дали полезного ответа. Команда приведена для описания сбоя. | Особенности из отчёта |
+| `AT+GTFCCLOCKGEN` | radio.fcc | **READ** | Запрос проверочного значения FCC. | Сторонний скрипт create_hostless.sh |
+| `AT+GTFCCLOCKVER=<response>` | radio.fcc | **MUTATING** | Отправка рассчитанного ответа FCC. | Сторонний скрипт create_hostless.sh |
 
 
-## Our bench, 2026-11-16 (FM350-GL over USB, RNDIS 0e8d:7127, idle LTE)
+## Наш стенд 16.11.2026 · FM350-GL по USB, RNDIS 0e8d:7127, LTE в режиме ожидания
 
-Answers on the AT port (interface 6, /dev/ttyUSB3, about 37 ms each). The cell id and TAC are written as `<ci>`/`<tac>`.
+Ответы на интерфейсе 6 (/dev/ttyUSB3) занимали около 37 мс каждый. ID соты и TAC заменены на `<ci>` и `<tac>`.
 
 - `AT+GTPKGVER?` → `+GTPKGVER: "81600.0000.00.29.24.02_F27"` (ATI: `81600.0000.00.29.24.02`).
 - `AT+GTACT=?` → RATs `(1,2,4,10,14,16,17,20)`; LTE `101…171`: B1, 2, 3, 4, 5, 7, 8, 12, 13, 14, 17, 18, 19, 20, 25, 26,
   28, 29, 30, 32, 34, 38, 39, 40, 41, 42, 43, 46, 48, 66, 71; NR `501…5079`: n1, 2, 3, 5, 7, 8, 20, 25, 28, 30, 38, 40,
-  41, 48, 66, 71, 77, 78, 79 — the 5G FM350-GL, not the -16 variant without NR.
-- `AT+GTCCINFO?`, idle (band and bandwidth empty: the modem gives them in connected mode only):
-  `1,4,250,99,<tac>,<ci>,525,135,,,15,41,41,31` — serving LTE, EARFCN 525 (B1), PCI 135, SINR 15, RSRP idx 41 = −100 dBm,
-  RSRQ idx 31 = −4.5 dB; neighbours `2,4,,,FFFF,00FFFFFFF,1301,389,,30,30,17` (B3, −111 dBm, −11.5 dB) and
-  `…,1301,232,,24,24,52`. The engine's parser (src/radio.c, cells_gtcc) reads this layout as it is.
-- `AT+ECELL` (MediaTek's): `+ECELL: 2,7,"<ci>","<tac>",250,99,135,41,24,-400,-32,,,,1,525,7,"00FFFFFFF","FFFF",,,389,30,17,-444,-46,,,,,1301`.
-  The first field is the number of cells; each cell then has 15 fields: RAT (7 LTE), cell id, TAC, MCC, MNC, PCI, RSRP
-  index, RSRQ index, **RSRP in ¼ dBm** (−400 = −100 dBm), **RSRQ in ¼ dB** (−32 = −8 dB), **TA**, three more fields,
-  EARFCN. TA is empty in idle: it exists only with an RRC connection, so an antenna page has to hold the data link busy to see it.
-  The serving cell's 4th extra field was `1`, a neighbour's empty. The ¼-dB RSRP is finer than GTCCINFO's 1 dB:
-  useful for an antenna page where single decibels matter.
+  41, 48, 66, 71, 77, 78, 79 — это FM350-GL с 5G. У версии -16 нет NR.
+- `AT+GTCCINFO?` в режиме ожидания. Диапазон и ширину полосы модем сообщает только при активном соединении.
+  `1,4,250,99,<tac>,<ci>,525,135,,,15,41,41,31` — обслуживающая сота LTE, EARFCN 525 (B1), PCI 135, SINR 15, индекс RSRP 41 = −100 дБм, индекс RSRQ 31 = −4,5 дБ. Соседние соты — `2,4,,,FFFF,00FFFFFFF,1301,389,,30,30,17` (B3, −111 дБм, −11,5 дБ) и
+  `…,1301,232,,24,24,52`. Функция cells_gtcc в src/radio.c читает этот формат напрямую.
+- `AT+ECELL` от MediaTek возвращает `+ECELL: 2,7,"<ci>","<tac>",250,99,135,41,24,-400,-32,,,,1,525,7,"00FFFFFFF","FFFF",,,389,30,17,-444,-46,,,,,1301`. Первое поле — число сот. На каждую приходится 15 полей — технология (7 для LTE), ID соты, TAC, MCC, MNC, PCI, индексы RSRP и RSRQ, **RSRP с шагом ¼ дБм** (−400 = −100 дБм), **RSRQ с шагом ¼ дБ** (−32 = −8 дБ), **TA**, ещё три поля и EARFCN. TA виден лишь при соединении RRC. При настройке антенны нужна нагрузка. В четвёртом дополнительном поле у основной соты было `1`, у соседней оно пусто. Шаг ¼ дБ позволяет точнее настраивать антенну, чем шаг 1 дБ у GTCCINFO.
 
-## Historical port observations
+## Наблюдения о портах
 
-- `0e8d:7126`: historical AT/SMS hint `ttyUSB1`;
-- `0e8d:7126`, a tester's FM350-GL-00 on firmware 29.24.02 F32 after `AT+GTUSBMODE=40` (2026-11-19, OrangePi Zero3,
-  OpenWrt 25.12): 1.0/1.1 RNDIS, 1.2 AP, 1.3 ADB (no driver, adbd offline), 1.4 MD AT, 1.5 MD META, 1.6 NPT, 1.7 Debug;
-  option takes 1.2/1.4–1.7 as ttyUSB0–4 and only **1.4 (ttyUSB1)** answers AT. The profile's inherited interface 6 (MD AT
-  of 7127) is NPT here and silent: the dial failed «AT+COPS?: no answer» until `at_interface_numbers: [4]`. GTACT=20,6,3,0
-  survives replugs and reboots on this firmware.
-- `0e8d:7127`: historical AT/SMS hint `ttyUSB3`.
+- Для `0e8d:7126` ранее указывали `ttyUSB1` для AT и SMS.
+- `0e8d:7126`, FM350-GL-00, прошивка 29.24.02 F32 после `AT+GTUSBMODE=40` (19.11.2026, OrangePi Zero3, OpenWrt 25.12). Интерфейсы 1.0/1.1 — RNDIS, 1.2 — AP, 1.3 — ADB без драйвера (adbd отключён), 1.4 — MD AT, 1.5 — MD META, 1.6 — NPT, 1.7 — Debug. Драйвер option назначил 1.2/1.4–1.7 порты ttyUSB0–4. Только **1.4 (ttyUSB1)** отвечал на AT. Интерфейс 6 у 7127 был MD AT, здесь он NPT. Ошибка «AT+COPS?: no answer» исчезла после `at_interface_numbers: [4]`. Значение GTACT=20,6,3,0 сохраняется при перезагрузке и переподключении.
+- Для `0e8d:7127` ранее указывали `ttyUSB3` для AT и SMS.
 
-They are not stable port roles.
+Назначение этих портов может меняться.
 
-## Family boundary
+## Границы семейства
 
-Do not inherit FM350 `GTACT`/RNDIS behavior to FM160 merely because both say Fibocom. FM160 is a Qualcomm generation with a different transport model.
+Не переносите `GTACT` и настройки RNDIS с FM350 на FM160 только из-за общего производителя. У FM160 другая платформа (Qualcomm) и способ подключения.
 
-## Telegram field evidence — 2024–2026 exports
+## Сведения из Telegram за 2024–2026 годы
 
-- a router maker's firmware test hardware on firmware `8C4A103C HP 29.24.02 5052` was observed with `GTUSBMODE=40/41` switching between `0e8d:7127/7126`. In each observed composition control/AT/SMS shared one ACM endpoint (historical hints ttyACM3/ttyACM1), which is direct evidence for central port arbitration rather than independent pollers.
-- Repeated a router maker's firmware reports say USSD could not be made to work on tested FM350. This remains firmware/test-scope evidence, not a vendor-wide specification.
-- A community `fm350_antenna_scan.sh` PoC uses `AT+GTRXPATHEN=<rat>,1/2/4/8` to isolate RX paths, reads `CESQ` / `GTCCINFO`, and restores mask `15` via an exit trap. Because it actually disables receive paths, Zoo classifies it as an Expert session-affecting diagnostic.
-- Community HSPA parser work, later edited by a router maker's firmware, uses `CESQ` with RSCP `raw-120` and Ec/No `raw/2-24`; it was still explicitly awaiting wider field verification.
-- The Telegram FCC challenge/response recipe matches other scripts's independent `GTFCCLOCKGEN` / `GTFCCLOCKVER` implementation.
+- На прошивке `8C4A103C HP 29.24.02 5052` смена `GTUSBMODE=40/41` переключала `0e8d:7127/7126`. Управление, AT и SMS делили один порт ACM (ранее ttyACM3/ttyACM1). Запросы нужно ставить в общую очередь.
+- По нескольким сообщениям разработчиков прошивки роутера, USSD на проверенных FM350 не заработал. Вывод ограничен условиями испытаний.
+- Скрипт `fm350_antenna_scan.sh` выбирает цепи приёма через `AT+GTRXPATHEN=<rat>,1/2/4/8`, читает `CESQ` и `GTCCINFO`, при выходе восстанавливает маску `15`. Отключение цепей влияет на сеанс, поэтому это диагностика для специалистов.
+- В обработчике HSPA для `CESQ` используются формулы RSCP `raw-120` и Ec/No `raw/2-24`. После доработки авторами прошивки требуется дополнительная проверка.
+- Обмен FCC из Telegram совпадает с реализацией `GTFCCLOCKGEN` и `GTFCCLOCKVER` в сторонних скриптах.
 
-See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for message IDs and confidence labels.
+[Номера сообщений и оценка достоверности](../TELEGRAM-FIELD-NOTES.md).
 
 <!-- 4pda-field-2026-10-15:start -->
 ## Что сообщают о модели на 4PDA
@@ -191,23 +165,21 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for message IDs and confi
 <!-- 4pda-field-2026-10-15:end -->
 
 
-## Field incidents
+## Случаи из практики
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### fm350-radio-dead-after-cfun
 
-**Observation:** FM350 retained AT replies but CSQ=99,99 and radio stayed dead after CFUN=1,1; only physical USB power-cycle revived it.
+**Наблюдение:** После CFUN=1,1 модем отвечал на AT, но показывал CSQ=99,99. Радиомодуль заработал только после физического отключения и возврата питания USB.
 
-- **Scope:** models=FM350-GL; usb_ids=0e8d:7126, 0e8d:7127
-- **Type / confidence:** `recovery-hazard` / `external-field-report`
-- **Regression contracts:** live AT does not imply healthy radio; no blind repeated CFUN for CSQ=99,99
-- **Safety:** USB hard power only after port capability proven, external power and operator approval.
+- **Условия:** models=FM350-GL; usb_ids=0e8d:7126, 0e8d:7127
+- **Тип и достоверность:** `recovery-hazard` / `external-field-report`
+- **Что проверить:** Ответ AT не подтверждает исправность радиомодуля. При CSQ=99,99 не повторять CFUN вслепую.
+- **Ограничения:** Отключение питания USB допустимо после проверки возможностей порта, внешнего питания и подтверждения оператора.
 
-### Composition and boot-mode recipes (reference only)
+### Режимы USB и загрузки (для справки)
 
-Exact operation stages, exit checks and prerequisites: [composition matrix](../COMPOSITION-AND-BOOT-MODES.md).
+[Условия, этапы и проверка результата](../COMPOSITION-AND-BOOT-MODES.md).
 
-- **`fm350-usb-gtusbmode-40-41`** — `COMPOSITION_MUTATION`; USB FM350/RW350, MediaTek control, observed 0e8d:7126/7127 → USB RNDIS (not PCIe MBIM); explicit approval required; Upstream 7127 profile states +GTUSBMODE: 41; not enough evidence for a universal numeric mode switch table.
-
-
+- **`fm350-usb-gtusbmode-40-41`** — `COMPOSITION_MUTATION`. USB FM350/RW350, MediaTek, 0e8d:7126/7127 → USB RNDIS. PCIe MBIM рассматривается отдельно. Требуется явное подтверждение. В профиле 7127 указано +GTUSBMODE: 41. Единой таблицы значений нет.

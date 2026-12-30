@@ -1,31 +1,31 @@
-# iPhone USB tethering
+# iPhone в режиме USB-модема
 
-> **Status:** `external-reference-unvalidated` · Apple, USB hotspot.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](iphone-tether.en.md)
 
-Host-managed usbmuxd/trust/DHCP; never use AT modem control or recovery.
+> **Статус:** `external-reference-unvalidated` · Apple, точка доступа по USB.
 
-## Identity and owner
+Роутер использует usbmuxd, подтверждение доверия и DHCP. Команды AT и восстановление сотового модема неприменимы.
 
-- Model aliases: `iphone usb tether`.
-- USB/PCI IDs are **candidates**, not physical identity or proof of supported transport.
-- Resolve with sysfs topology, USB interface descriptors, driver binding, identity from authorised control owner and firmware.
-- Any composition, APDU, reset or bootloader operations are reference-only until validated on a matching physical device.
+## Определение модели и управление
 
-## Related reference
+- Другое название — `iphone usb tether`.
+- Идентификаторы USB/PCI помогают **сузить выбор**. Они не доказывают, что это конкретное устройство и нужный способ подключения поддерживается.
+- Сверьте схему подключения в sysfs, дескрипторы интерфейсов USB, привязку драйвера, данные управляющего процесса и версию прошивки.
+- До проверки на соответствующем устройстве смена интерфейсов, обмен APDU, сброс и работа с загрузчиком описаны только для справки.
 
-- [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
+## См. также
 
-## Field incidents
+- [Интерфейсы USB и режимы загрузки](../COMPOSITION-AND-BOOT-MODES.md)
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+## Случаи из практики
+
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### iphone-usb-tether
 
-**Observation:** iPhone USB tether mode uses usbmuxd, trust authorization and hotspot DHCP; not a cellular AT modem.
+**Наблюдение:** При раздаче интернета с iPhone по USB нужны usbmuxd, разрешение доверять устройству и DHCP точки доступа.
 
-- **Scope:** models=iPhone USB tether
-- **Type / confidence:** `host-network` / `external-field-report`
-- **Regression contracts:** no AT, SIM, CFUN or modem USB reset on iPhone tether; trust flow is a user action
-- **Safety:** Do not classify missing modem tty as hardware error.
-
-
+- **Условия:** models=iPhone USB tether
+- **Тип и достоверность:** `host-network` / `external-field-report`
+- **Что проверить:** Не выполнять операции AT, SIM, CFUN или сброс USB-модема. Доверие подтверждает пользователь.
+- **Ограничения:** Отсутствие tty модема здесь не означает неисправность.

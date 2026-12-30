@@ -1,28 +1,23 @@
-# MSM8916 4G stick running OpenWrt (HMUF02-V05, UFI003 and the like) over a USB gadget
+# Модемы 4G на MSM8916 с OpenWrt и USB Gadget (HMUF02-V05, UFI003 и аналогичные)
 
-Source: public issue #23 (2026-12-14) with the router's diagnostic report (OpenWrt 25.12.6 on mediatek/filogic,
-MedveModem r50) and the stick's firmware named in it (an msm8916-openwrt build). Field report from a real device.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](msm8916-openwrt-stick.en.md)
 
-## What the router sees
+Источник — публичное обращение №23 от 14.12.2026 с диагностикой роутера (OpenWrt 25.12.6, mediatek/filogic, MedveModem r50) и указанием прошивки модема msm8916-openwrt. Данные с реального устройства.
 
-- USB `1d6b:0104`, manufacturer «Linux», product «USB Gadget»: the stick's own Linux exposes a configfs gadget.
-- NCM only in the mode reported (`cdc_ncm` on interfaces 02/03, a CDC ACM pair 00/01 without a driver): `usb0`, no
-  AT port, no QMI/MBIM, no ModemManager. The stick's firmware also offers ECM (`cdc_ether`) and RNDIS instead.
-- The stick routes and NATs itself and serves DHCP; its modem, APN and SIM are set in its own LuCI at the gateway.
+## Что видит роутер
 
-## How we treat it (r57)
+- USB `1d6b:0104`, производитель Linux, устройство USB Gadget. Встроенный Linux создаёт его через configfs.
+- В отчёте только NCM (`cdc_ncm` на интерфейсах 02/03, пара CDC ACM 00/01 без драйвера). Есть `usb0`, нет AT-порта, QMI/MBIM и ModemManager. Прошивка также предлагает ECM (`cdc_ether`) и RNDIS.
+- Модем самостоятельно выполняет маршрутизацию и NAT, раздаёт адреса по DHCP. Модем, APN и SIM настраивают в его собственной LuCI по адресу шлюза.
 
-- Profile `usb-gadget-router` (vendor 1d6b) and `usb-gadget-router-0525` (0525, the g_ether gadget): router mode
-  only, owner `hilink`, a `proto dhcp` interface on its network device.
-- `roles.c`: `cdc_ncm` counts as a router's data path only under such a profile (NCM is a modem's data path as often);
-  before r57 the stick was `generic-ncm` and got no interface («no-session», «no supported session path»).
-- Tests: `test_discovery.test_an_openwrt_stick_over_a_usb_gadget_is_a_router`,
+## Поддержка с r57
+
+- Профили `usb-gadget-router` (производитель 1d6b) и `usb-gadget-router-0525` (0525, g_ether) работают только в режиме роутера. Управляет `hilink`, на сетевом устройстве создаётся интерфейс `proto dhcp`.
+- В `roles.c` драйвер `cdc_ncm` считается каналом данных роутера только для таких профилей. NCM бывает и у обычных модемов. До r57 выбирался `generic-ncm`, интерфейс не создавался («no-session», «no supported session path»).
+- Тесты — `test_discovery.test_an_openwrt_stick_over_a_usb_gadget_is_a_router`,
   `test_daemon.test_an_openwrt_stick_over_ncm_gets_a_dhcp_interface`.
 
-## Colleagues
+## Другие проекты
 
-- another modem manager takes an OpenWrt router on USB as an uplink by the same vendor IDs (0525, 1d6b) and reads
-  the neighbour's telemetry from its CGI (`the working notes`, «Gadget-роутер по USB»). Not done
-  here: the stick's signal stays in its own LuCI.
-- The same MSM8916 stick on its stock firmware in USB modem mode is a different device (05c6:90b4, AT$QCNSP), and
-  OpenWrt on the stick itself sees the modem over remoteproc (same delta file).
+- В другом менеджере роутер OpenWrt на USB распознаётся по тем же ID производителя (0525, 1d6b). Телеметрия читается через его CGI (`the working notes`, «Gadget-роутер по USB»). В MedveModem такой функции нет. Сигнал виден в LuCI самого модема.
+- На штатной прошивке в режиме USB-модема тот же MSM8916 определяется иначе (05c6:90b4, AT$QCNSP). Внутри устройства OpenWrt видит модем через remoteproc (тот же файл различий).

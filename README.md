@@ -198,6 +198,8 @@ MedveModem вырос на опыте людей, которые годами н
 
 ## In English
 
+[Modem Zoo · Models, ports and AT commands](docs/modem-zoo/README.en.md)
+
 **USB modems on an OpenWrt router that find their own way back online.**
 
 MedveModem recognises the modem, creates its interface, finds the APN from the SIM, and connects. It checks that the internet really works, repairs the link

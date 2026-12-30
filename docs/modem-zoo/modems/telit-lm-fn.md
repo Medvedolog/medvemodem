@@ -1,31 +1,31 @@
 # Telit LM960 / LN960 / FN990
 
-> **Status:** `external-reference-unvalidated` · Telit, Qualcomm 4G/5G.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](telit-lm-fn.en.md)
 
-CA/status via Telit AT dialect; USSD may require disruptive RAT switch.
+> **Статус:** `external-reference-unvalidated` · Telit, Qualcomm 4G/5G.
 
-## Identity and owner
+Агрегация и состояние читаются командами Telit. Для USSD может потребоваться смена технологии с прерыванием связи.
 
-- Model aliases: `lm960`, `ln960`, `fn990`.
-- USB/PCI IDs are **candidates**, not physical identity or proof of supported transport.
-- Resolve with sysfs topology, USB interface descriptors, driver binding, identity from authorised control owner and firmware.
-- Any composition, APDU, reset or bootloader operations are reference-only until validated on a matching physical device.
+## Определение модели и управление
 
-## Related reference
+- Другие названия — `lm960`, `ln960`, `fn990`.
+- Идентификаторы USB/PCI помогают **сузить выбор**. Они не доказывают, что это конкретное устройство и нужный способ подключения поддерживается.
+- Сверьте схему подключения в sysfs, дескрипторы интерфейсов USB, привязку драйвера, данные управляющего процесса и версию прошивки.
+- До проверки на соответствующем устройстве смена интерфейсов, обмен APDU, сброс и работа с загрузчиком описаны только для справки.
 
-- [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
+## См. также
 
-## Field incidents
+- [Интерфейсы USB и режимы загрузки](../COMPOSITION-AND-BOOT-MODES.md)
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+## Случаи из практики
+
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### telit-lm960-metrics
 
-**Observation:** For LM960 QMI channel owned by dialer, signal/CA may come from AT (#CAINFOEXT/#BND); USSD may require switching to 3G, disrupting service.
+**Наблюдение:** На LM960 при занятом программой подключения канале QMI сигнал и агрегация доступны через AT (#CAINFOEXT/#BND). Переход на 3G ради USSD может прервать связь.
 
-- **Scope:** models=LM960, FN990, LN960
-- **Type / confidence:** `at-owner` / `external-field-report`
-- **Regression contracts:** only use AT telemetry through the control owner; USSD must not cause implicit RAT switch
-- **Safety:** Telit LN960 personality does not prove Foxconn T77 vendor dialect.
-
-
+- **Условия:** models=LM960, FN990, LN960
+- **Тип и достоверность:** `at-owner` / `external-field-report`
+- **Что проверить:** Получать телеметрию AT через управляющий процесс. Не менять технологию скрыто при отправке USSD.
+- **Ограничения:** Профиль Telit LN960 не подтверждает совместимость с командами Foxconn T77.

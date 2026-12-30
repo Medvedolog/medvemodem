@@ -1,30 +1,31 @@
 # MikroTik R11e-LTE
 
-> **Status:** `external-reference-unvalidated` · MikroTik, LTE.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](mikrotik-r11e.en.md)
 
-AT on ttyACM0 can reboot device; never probe without verified profile.
+> **Статус:** `external-reference-unvalidated` · MikroTik, LTE.
 
-## Identity and owner
+AT на ttyACM0 может перезагрузить устройство. Без проверенного профиля опрос запрещён.
 
-- Model aliases: `r11e-lte`.
-- USB/PCI IDs are **candidates**, not physical identity or proof of supported transport.
-- Resolve with sysfs topology, USB interface descriptors, driver binding, identity from authorised control owner and firmware.
-- Any composition, APDU, reset or bootloader operations are reference-only until validated on a matching physical device.
+## Определение модели и управление
 
-## Related reference
+- Другое название — `r11e-lte`.
+- Идентификаторы USB/PCI помогают **сузить выбор**. Они не доказывают, что это конкретное устройство и нужный способ подключения поддерживается.
+- Сверьте схему подключения в sysfs, дескрипторы интерфейсов USB, привязку драйвера, данные управляющего процесса и версию прошивки.
+- До проверки на соответствующем устройстве смена интерфейсов, обмен APDU, сброс и работа с загрузчиком описаны только для справки.
 
-- [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
+## См. также
 
-## Field incidents
+- [Интерфейсы USB и режимы загрузки](../COMPOSITION-AND-BOOT-MODES.md)
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+## Случаи из практики
+
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### mikrotik-r11e-at-reset
 
-**Observation:** MikroTik R11e-LTE may reset on ANY AT to ttyACM0; a field report unbinds this port via noatports.sh.
+**Наблюдение:** MikroTik R11e-LTE может перезапуститься от любой AT-команды на ttyACM0. По отчёту этот порт отвязывают через noatports.sh.
 
-- **Scope:** model=R11e-LTE; usb_ids=2cd2:0001
-- **Type / confidence:** `never-at` / `external-field-report`
-- **Regression contracts:** zero AT probes on ttyACM0, including ATI; keep diagnostics independent of forbidden tty
-- **Safety:** Never use read-only AT as a discovery test on this interface.
-
+- **Условия:** model=R11e-LTE; usb_ids=2cd2:0001
+- **Тип и достоверность:** `never-at` / `external-field-report`
+- **Что проверить:** Исключить все запросы AT на ttyACM0, включая ATI. Диагностика не должна зависеть от этого порта.
+- **Ограничения:** Даже команды чтения AT запрещено использовать для обнаружения через этот интерфейс.

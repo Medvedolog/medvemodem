@@ -1,129 +1,131 @@
-# Quectel EC25 / EG25 / EP06 / EM12 LTE family
+# Семейство Quectel EC25 / EG25 / EP06 / EM12 LTE
 
-> **Status:** `multi-source-reference`.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](quectel-lte-ec25-ep06-em12.en.md)
 
-These generations share a recognizable Quectel command vocabulary, but **not one universal mask table or mode encoding**. Zoo therefore documents the common grammar and the important per-model differences.
+> **Статус:** `multi-source-reference`.
 
-## Live EP06-E router report — 19 November 2026
+У этих поколений похожие команды Quectel, но **маски и коды режимов различаются**. Ниже описаны общий синтаксис и различия моделей.
 
-Observed on a physical EP06-E, **firmware `EP06ELAR04A06M4G`**, OpenWrt 25.12.6 / Linux 6.12.112, Rockchip armv8 (`aarch64_generic`), MedveModem r8. The diagnostic profile export was privacy-redacted.
+## Проверка EP06-E на роутере 19.11.2026
 
-| Role | Discovered USB function | Kernel node / active path |
+Физический EP06-E, **прошивка `EP06ELAR04A06M4G`**, OpenWrt 25.12.6 / Linux 6.12.112, Rockchip armv8 (`aarch64_generic`), MedveModem r8. Личные данные удалены из отчёта.
+
+| Назначение | Обнаруженная функция USB | Узел ядра или активный путь |
 | --- | --- | --- |
-| DIAG / unknown | `2-1:1.0`, `option` | `/dev/ttyUSB3` (ModemManager ignores it; do **not** treat as AT) |
+| DIAG или неизвестно | `2-1:1.0`, `option` | `/dev/ttyUSB3` (ModemManager игнорирует, **не использовать как AT**) |
 | GNSS | `2-1:1.1`, `option` | `/dev/ttyUSB4` |
-| AT / possibly PPP | `2-1:1.2`, `option` | `/dev/ttyUSB5`; `pppd` previously occupied it |
-| AT preferred by MM | `2-1:1.3`, `option` | `/dev/ttyUSB6` |
-| QMI control and data | `2-1:1.4`, `qmi_wwan` | `/dev/cdc-wdm1` and `wwan1` |
+| AT, возможно PPP | `2-1:1.2`, `option` | `/dev/ttyUSB5`, ранее занят процессом `pppd` |
+| Предпочтительный AT-порт MM | `2-1:1.3`, `option` | `/dev/ttyUSB6` |
+| Управление и данные QMI | `2-1:1.4`, `qmi_wwan` | `/dev/cdc-wdm1` и `wwan1` |
 
-**Verified current behaviour:** the `quectel-ep06` profile is an exact match; ModemManager `quectel` plugin owns control, AT and session. The `mm5` netifd interface is connected to MTS RUS over LTE; the profile report contains `connection.backend: "auto"` and **not** `"native"`. Current signal: LTE RSRP −82 dBm, RSRQ −12 dB and SINR 3.4 dB; IPv4 data and an independent reachability probe through `wwan1` both work. The modem is a backup-ready uplink, not the router's active Ethernet WAN.
+**Что подтверждено.** Точное совпадение профиля `quectel-ep06`. Модуль `quectel` в ModemManager управляет модемом, AT и сеансом. Интерфейс `mm5` в netifd подключён к МТС RUS через LTE. В отчёте `connection.backend: "auto"`, а не `"native"`. RSRP −82 дБм, RSRQ −12 дБ, SINR 3,4 дБ. Работают IPv4 и независимая проверка через `wwan1`. Модем готов как резерв, активный WAN — Ethernet.
 
-At **09:08:40** the LuCI operator briefly froze this modem, inhibiting MM and disconnecting `mm5`; at **09:08:42** the operator unfroze it and released inhibition. MM reacquired the device and netifd reconnected it at **09:08:59**. This is a freeze/unfreeze event, **not evidence of a successful native QMI handover**; no native `uqmi` session or `AT+QNWLOCK` response is contained in the report.
+В **09:08:40** пользователь приостановил управление в LuCI. MM освободил модем, `mm5` отключился. В **09:08:42** паузу сняли. MM вернул управление, в **09:08:59** netifd установил соединение. Это **не подтверждает переход на прямой QMI**. В отчёте нет сеанса `uqmi` или ответа `AT+QNWLOCK`.
 
-**Implications for MedveModem:**
+**Выводы для MedveModem:**
 
-- The hardware is **native-QMI eligible by topology** (`qmi_wwan` plus actual `cdc-wdm1` and matching `wwan1`). The r8 LuCI owner-selection and save-confirmation defects are application problems, not missing USB driver support.
-- **The precise reason the r8 Save choice was not persisted is not observable from this report** (no browser RPC trace/UCI commit event); the `backend=auto` readback is dispositive only that native was not saved at capture. Source-level post-r8 toast/UCI-readback/owner-poll fixes exist in `main` but have not been deployed in a new release or tested here.
-- The firmware was connected using MM and its QMI control port; `mm5` also used `pppd` during an earlier episode when `qmi_wwan` was being installed. Do not infer transport protocol exclusively from the presence of `qmi_wwan`; check the actual netifd proto and control ownership.
-- An earlier driver bind and ModemManager object churn temporarily disrupted the connection, but the modem later stabilised; **avoid automatic USB rebind/reset**.
-- EP06 overrides the generic Quectel QModem-first owner policy with **MM first**, native QMI or QModem only by explicit selection. Never run direct AT or `uqmi` while MM still owns the port.
-- **Still untested:** successful `backend=native`, native data session, QNWLOCK dialect readback, LTE cell list/lock/rollback, AT temperature and antenna reports after a properly controlled handover.
+- **Состав интерфейсов подходит для прямого QMI** — `qmi_wwan`, `cdc-wdm1` и соответствующий `wwan1`. Ошибки выбора менеджера и подтверждения сохранения в LuCI r8 относятся к приложению.
+- **По отчёту нельзя установить причину потери выбора при сохранении в r8.** Нет записи RPC браузера и фиксации UCI. Значение `backend=auto` показывает лишь, что к моменту сбора прямой режим не сохранился. Исправления уведомлений, чтения UCI и опроса менеджера после r8 были в `main`, но на момент отчёта не выпущены и здесь не проверялись.
+- Подключение установлено через MM и его порт QMI. Ранее `mm5` использовал `pppd` при установке `qmi_wwan`. Наличия `qmi_wwan` недостаточно для определения протокола. Проверьте протокол netifd и владельца управления.
+- Привязка драйвера и пересоздание объектов MM временно нарушали связь. Позже работа стабилизировалась. **Не перепривязывать и не сбрасывать USB автоматически.**
+- У EP06 приоритет имеет **ModemManager**. Прямой QMI или QModem выбирают вручную. Пока портом владеет MM, прямые AT и `uqmi` запрещены.
+- **Что ещё не проверено:** Успешное включение `backend=native`, прямой сеанс, чтение QNWLOCK, список сот LTE, привязка и откат, температура и антенные показатели через AT после контролируемой передачи управления.
 
 
-## Historical and current evidence
+## Ранние и текущие наблюдения
 
 ### EP06
 
-other scripts's imported composition table records `2c7c:0306` with historical hints:
+В таблице сторонних скриптов для `2c7c:0306` приведены следующие порты.
 
 - AT: `ttyUSB2`;
 - SMS: `ttyUSB3`.
 
-They are only historical observations.
+Это лишь примеры старых подключений.
 
-a field report's live EP06-E profile establishes:
+Из профиля EP06-E известны следующие особенности.
 
 - WCDMA B1/B5/B8;
-- no GSM radio;
-- `nwscanmode 0` = Auto;
+- Радиомодуля GSM нет.
+- `nwscanmode 0` — автоматический выбор.
 - `nwscanmode 2` = WCDMA;
 - `nwscanmode 3` = LTE.
 
 ### EM12-G
 
-Current profile uses `QCFG="band"` with its own larger LTE mask and writes it as:
+В текущем профиле `QCFG="band"` используется с более длинной маской LTE в следующей форме.
 
 `AT+QCFG="band",0,<lte-mask>,0,1`
 
-That form must not be blindly copied to every Quectel generation.
+Не копируйте эту форму без проверки на другие поколения Quectel.
 
 ### EC25 / EG25
 
-They belong to the same broad QENG/QCFG telemetry tradition, but field layouts and available CA/band functions differ by firmware. Use family knowledge as a candidate set, not as a proof of support.
+Команды QENG/QCFG похожи, но состав полей, агрегация и управление диапазонами зависят от прошивки. Для каждой модели нужна проверка.
 
-## EP06-E parser and ownership boundaries (19 November 2026)
+## Обработка ответов и доступ к EP06-E · 19.11.2026
 
-- `AT+QTEMP` is now queried beside `AT+QCAINFO` **only** for the exact `quectel-ep06` profile through an engine-owned AT port. The returned sensor array may contain three or four signed values; the highest valid temperature becomes `heat.modem_c`. Missing sensors (`255`, `-140`, `-32768`), errors and nonnumeric values do not become temperatures. The production parser has nine host-compiled fixtures.
-- Existing `QCAINFO` parsing distinguishes configured/deactivated LTE SCC (`state=1`) from activated (`state=2`). A response containing only `OK` does **not** prove the modem lacks CA.
-- On EP06-E `QENG=\"servingcell\"` SINR is already in dB, and the LTE bandwidth index converts `0..5` to `1.4/3/5/10/15/20 MHz`. Neighbour entries put RSRQ before RSRP. The two physical receive chains are not the same as the four positions in `QRSRP`.
-- Since Alpha 1 r8, native EP06-E includes **QNWLOCK read/write/rollback in the actual engine**. `common/4g` is `count,EARFCN,PCI,...`, while `common/lte` is `action,EARFCN,PCI,status` (action 2 means EARFCN+PCI). Both forms are probed read-only; a malformed/pending/ambiguous state disables writing. Full multi-cell snapshots are kept for rollback, and an exclusive engine-owned AT lease plus link guard are mandatory. The feature is **not** accessible while ModemManager/QModem owns AT, and live EP06-E firmware validation is still outstanding.
-- ModemManager remains the automatic owner on the known working EP06-E configuration. While it owns the modem, no direct AT polling (including temperature) is attempted; use MM-owned telemetry, and treat optional AT-only fields as unavailable. Changing ownership is a manual opt-in with connectivity risk.
-- EP06-E SIM-slot reports are to be verified via the current owner's QMI UIM interface. Never infer that `AT+QUIMSLOT?` works from other Quectel generations.
+- Запрос `AT+QTEMP` выполняется вместе с `AT+QCAINFO` **только** при точном профиле `quectel-ep06` через AT-порт под управлением службы. Из трёх или четырёх знаковых значений берут наибольшую допустимую температуру для `heat.modem_c`. Отсутствующие датчики (`255`, `-140`, `-32768`), ошибки и нечисловые поля отбрасываются. Для обработчика есть девять тестовых примеров, собираемых на компьютере.
+- Обработчик `QCAINFO` различает настроенную, но неактивную дополнительную несущую LTE (`state=1`) и активную (`state=2`). Один ответ `OK` **не доказывает отсутствия агрегации**.
+- У EP06-E в `QENG=\"servingcell\"` SINR уже дан в дБ. Индексы ширины LTE `0..5` соответствуют `1.4/3/5/10/15/20 MHz`. Для соседей RSRQ идёт перед RSRP. Четыре позиции `QRSRP` не следует путать с двумя физическими приёмными цепями.
+- С Alpha 1 r8 при прямом управлении EP06-E служба **читает, записывает и откатывает QNWLOCK**. Формат `common/4g` — `count,EARFCN,PCI,...`, формат `common/lte` — `action,EARFCN,PCI,status` (действие 2 означает EARFCN+PCI). Оба варианта сначала проверяются чтением. При ошибке, ожидании ответа или неоднозначности запись блокируется. Для отката сохраняют все соты. Обязательны исключительный доступ службы к AT и контроль связи. Пока AT управляет ModemManager или QModem, функция **недоступна**. Испытания на реальной прошивке EP06-E ещё нужны.
+- В известной рабочей конфигурации EP06-E автоматически выбирается ModemManager. Пока он управляет модемом, прямого опроса AT нет, включая температуру. Используются данные MM, дополнительные поля AT недоступны. Сменить управление можно вручную с риском разрыва связи.
+- Слоты SIM на EP06-E проверяют через QMI UIM текущего менеджера. Поддержку `AT+QUIMSLOT?` нельзя выводить из поведения других Quectel.
 
-## Native QMI (EP06-E)
+## Прямой QMI на EP06-E
 
-The EP06-E profile explicitly offers MedveModem native QMI when `qmi_wwan` exposes the control node and network device. This is a **manual opt-in**, not a change to the automatic QModem/ModemManager preference. Use the existing ownership handover and netifd QMI path; never share QMI control with ModemManager. Changing backend can disrupt an active connection and must keep recovery access available. Verify the resulting interface and bearer after switching; this profile declaration is not a field-test result.
+Когда `qmi_wwan` предоставляет узел управления и сетевое устройство, профиль предлагает прямой QMI MedveModem. **Только ручной выбор** с передачей управления и подключением через netifd QMI. Не делить управление QMI с ModemManager. Смена может прервать связь. Сохраните запасной доступ, затем проверьте интерфейс и сеанс. Наличие профиля не заменяет проверку на устройстве.
 
-## Telemetry
+## Телеметрия
 
-Commonly useful commands include `QENG`, `QCAINFO`, `QNWINFO`, `QRSRP` and `QTEMP`. Even identical command names can return different field layouts, so parsers should be tied to model/firmware evidence.
+Полезны `QENG`, `QCAINFO`, `QNWINFO`, `QRSRP` и `QTEMP`. Состав полей зависит от модели и прошивки даже при одинаковых названиях команд.
 
 ## SMS / USSD
 
-other scripts contributes useful generic Quectel SMS/PDU/storage experience, while our a field report evidence gives an important model-specific negative result:
+Сторонние скрипты описывают SMS, PDU и хранилища Quectel. В отчётах есть важное ограничение по моделям.
 
-**EP06-E / EG06-E USSD is field-recorded as not working**: the modem accepts `AT+CUSD` but no network result arrives. This is deliberately **not** generalized to EP06-A.
+**На EP06-E и EG06-E USSD не заработал.** Модем принимал `AT+CUSD`, но ответ сети не приходил. Вывод **не распространяется на EP06-A**.
 
-## Known AT command corpus
+## Известные AT-команды
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+QENG="servingcell"` | cell.telemetry | **READ** | Serving-cell detail; exact response fields differ across EC/EP/EM firmware. | a field report common Quectel profiles |
-| `AT+QENG="neighbourcell"` | cell.telemetry | **READ** | Neighbour-cell scan/report. | a field report/QModem |
-| `AT+QCAINFO` | radio.ca | **READ** | Carrier aggregation state and component carriers. | a field report/QModem |
-| `AT+QNWINFO` | radio.serving | **READ** | RAT/band/channel/operator summary. | a field report/QModem |
-| `AT+QRSRP` | radio.signal | **READ** | Per-branch LTE RSRP on supported firmware. | a field report |
-| `AT+QTEMP` | hardware.temperature | **READ** | Temperature sensors on supported Quectel firmware. | a field report/QModem |
-| `AT+QCFG="band"` | radio.band | **READ** | Read Quectel legacy band masks. | a field report EP06/EM12 |
-| `AT+QCFG="band",<gw-mask>,<lte-mask>,<td-mask>[,<effect>]` | radio.band | **MUTATING** | Write legacy Quectel band masks. Exact argument count/semantics are firmware-specific. | a field report common Quectel profiles |
-| `AT+QCFG="band",0,<lte-mask>,0,1` | radio.band | **MUTATING** | EM12-G form used by current another modem manager profile to replace LTE mask. | a field report EM12-G profile |
-| `AT+QCFG="nwscanmode"` | radio.mode | **READ** | Read legacy network scan mode. | a field report/QModem |
-| `AT+QCFG="nwscanmode",0` | radio.mode | **MUTATING** | Auto mode on EP06-E field profile. | a field report EP06-E |
-| `AT+QCFG="nwscanmode",2` | radio.mode | **MUTATING** | WCDMA-only on EP06-E field profile. | a field report EP06-E |
-| `AT+QCFG="nwscanmode",3` | radio.mode | **MUTATING** | LTE-only on EP06-E field profile. | a field report EP06-E |
-| `AT+QCFG="usbnet"` | transport.composition | **READ** | Read USB network mode. | a field report/QModem |
-| `AT+QCFG="usbnet",<mode>` | transport.composition | **HIGH** | Change USB network mode; exact mode values are model/firmware-specific. | QModem/a field report safety model |
-| `AT+QCCID` | sim.iccid | **READ** | ICCID on many Quectel LTE firmwares. | a field report common Quectel |
-| `AT+CUSD=1,<code>[,<dcs>]` | ussd | **MUTATING** | Generic USSD request. EP06-E/EG06-E are field-recorded as not returning a network response despite command acceptance; do not generalize to EP06-A. | a field report quirks |
-| `AT+CUSD=2` | ussd | **MUTATING** | Cancel USSD session. | generic AT / a field report USSD service |
+| `AT+QENG="servingcell"` | cell.telemetry | **READ** | Обслуживающая сота. Поля ответа различаются у прошивок EC, EP и EM. | Общие профили Quectel из отчёта |
+| `AT+QENG="neighbourcell"` | cell.telemetry | **READ** | Поиск соседних сот. | Отчёт и QModem |
+| `AT+QCAINFO` | radio.ca | **READ** | Состояние агрегации и составляющие несущие. | Отчёт и QModem |
+| `AT+QNWINFO` | radio.serving | **READ** | Технология связи, диапазон, канал и оператор. | Отчёт и QModem |
+| `AT+QRSRP` | radio.signal | **READ** | RSRP по цепям LTE при поддержке прошивкой. | Отчёт пользователя |
+| `AT+QTEMP` | hardware.temperature | **READ** | Датчики температуры при поддержке прошивкой Quectel. | Отчёт и QModem |
+| `AT+QCFG="band"` | radio.band | **READ** | Чтение масок диапазонов ранних моделей Quectel. | Отчёт по EP06/EM12 |
+| `AT+QCFG="band",<gw-mask>,<lte-mask>,<td-mask>[,<effect>]` | radio.band | **MUTATING** | Запись масок ранних моделей Quectel. Число и назначение аргументов зависят от прошивки. | Общие профили Quectel из отчёта |
+| `AT+QCFG="band",0,<lte-mask>,0,1` | radio.band | **MUTATING** | Вариант замены маски LTE на EM12-G из профиля другого менеджера. | Профиль EM12-G из отчёта |
+| `AT+QCFG="nwscanmode"` | radio.mode | **READ** | Чтение режима поиска сети на ранних моделях. | Отчёт и QModem |
+| `AT+QCFG="nwscanmode",0` | radio.mode | **MUTATING** | Автовыбор в профиле EP06-E. | Отчёт по EP06-E |
+| `AT+QCFG="nwscanmode",2` | radio.mode | **MUTATING** | Только WCDMA в профиле EP06-E. | Отчёт по EP06-E |
+| `AT+QCFG="nwscanmode",3` | radio.mode | **MUTATING** | Только LTE в профиле EP06-E. | Отчёт по EP06-E |
+| `AT+QCFG="usbnet"` | transport.composition | **READ** | Текущий сетевой режим USB. | Отчёт и QModem |
+| `AT+QCFG="usbnet",<mode>` | transport.composition | **HIGH** | Смена сетевого режима USB. Коды зависят от модели и прошивки. | Ограничения QModem и отчёт |
+| `AT+QCCID` | sim.iccid | **READ** | ICCID на многих прошивках Quectel LTE. | Общие данные по Quectel |
+| `AT+CUSD=1,<code>[,<dcs>]` | ussd | **MUTATING** | Запрос USSD. У EP06-E и EG06-E модем принимал команду, но ответа сети не было. Для EP06-A нужна отдельная проверка. | Особенности из отчёта |
+| `AT+CUSD=2` | ussd | **MUTATING** | Завершение сеанса USSD. | Стандартные AT-команды и отчёт о службе USSD |
 
 
-## Main trap
+## Главное ограничение
 
-“Quectel command exists” is not enough. For this family, mask width, parameter count, LTE/WCDMA availability and apply semantics vary enough that command syntax must remain model/firmware-scoped.
+Для каждой модели и прошивки Quectel уточняйте разрядность масок, число аргументов, доступность LTE/WCDMA и порядок применения команд.
 
-## Telegram field evidence — EP06 USSD conflict
+## Telegram · Противоречивые данные об USSD на EP06
 
-A Telegram field script reports working USSD through **ModemManager / `mmcli --3gpp-ussd-*`** on an unspecified EP06 in a QMI setup. This conflicts with the existing EP06-E/EG06-E field evidence where raw `AT+CUSD` produced no useful network response.
+По отчёту из Telegram на EP06 с QMI работал USSD через **ModemManager и `mmcli --3gpp-ussd-*`**. При прямом запросе `AT+CUSD` на EP06-E/EG06-E полезного ответа сети не было.
 
-Zoo deliberately keeps both observations:
+Оба наблюдения важны.
 
-- the negative result is specifically EP06-E/EG06-E and raw-AT oriented;
-- the positive report does not identify EP06 variant/firmware and uses the MM owner path.
+- Отрицательный результат относится к конкретным EP06-E/EG06-E с прямыми AT-командами.
+- В успешном случае использовали MM без указания модификации и прошивки EP06.
 
-Until reproduced on identified hardware, USSD here is **variant/control-path dependent**, not a family-wide boolean. The reusable architectural lesson is to use the owner's API when ModemManager already owns the modem rather than opening the AT port in parallel.
+До повторной проверки привязывайте поддержку USSD **к модификации и способу управления**. Если модемом управляет ModemManager, используйте его API без параллельного открытия AT-порта.
 
-See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
+См. [наблюдения из Telegram](../TELEGRAM-FIELD-NOTES.md).
 
 <!-- 4pda-field-2026-10-15:start -->
 ## Что сообщают о модели на 4PDA
@@ -135,5 +137,3 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
 - **`4PDA-994474-8569`** (запись): После смены EP06 на MBIM `AT+QCFG="usbnet",2` модем перестал отвечать через YAT, а MikroTik не увидел интерфейс передачи данных. **MedveModem:** При смене режима учитывать изменение состава USB-устройств и доступности AT-порта. Для восстановления учитывать физическое подключение USB. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=994474).
 
 <!-- 4pda-field-2026-10-15:end -->
-
-

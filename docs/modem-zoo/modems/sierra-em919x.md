@@ -1,30 +1,31 @@
 # Sierra EM9190 / EM9191 / EM9291
 
-> **Status:** `external-reference-unvalidated` · Sierra Wireless, Qualcomm 5G.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](sierra-em919x.en.md)
 
-QMI/MBIM, AT!GSTATUS truncation and eSIM CCHO risk; restrict engineering commands by model.
+> **Статус:** `external-reference-unvalidated` · Sierra Wireless, Qualcomm 5G.
 
-## Identity and owner
+Учитывайте QMI/MBIM, обрезанные ответы AT!GSTATUS и риск зависания при CCHO для eSIM. Инженерные команды разрешать отдельно по моделям.
 
-- Model aliases: `em9190`, `em9191`, `em9291`.
-- USB/PCI IDs are **candidates**, not physical identity or proof of supported transport.
-- Resolve with sysfs topology, USB interface descriptors, driver binding, identity from authorised control owner and firmware.
-- Any composition, APDU, reset or bootloader operations are reference-only until validated on a matching physical device.
+## Определение модели и управление
 
-## Related reference
+- Другие названия — `em9190`, `em9191`, `em9291`.
+- Идентификаторы USB/PCI помогают **сузить выбор**. Они не доказывают, что это конкретное устройство и нужный способ подключения поддерживается.
+- Сверьте схему подключения в sysfs, дескрипторы интерфейсов USB, привязку драйвера, данные управляющего процесса и версию прошивки.
+- До проверки на соответствующем устройстве смена интерфейсов, обмен APDU, сброс и работа с загрузчиком описаны только для справки.
 
-- [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
+## См. также
 
-## Field incidents
+- [Интерфейсы USB и режимы загрузки](../COMPOSITION-AND-BOOT-MODES.md)
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+## Случаи из практики
+
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### sierra-ccho-sim-hang
 
-**Observation:** A CCHO probe on EM9190 tty hung SIM until card reinsertion. Port enumeration is not a safe APDU transport probe.
+**Наблюдение:** На EM9190 после запроса CCHO через tty SIM зависла до переустановки карты. Нельзя искать канал APDU простым перебором портов.
 
-- **Scope:** models=EM9190; usb_ids=1199:90d3
-- **Type / confidence:** `esim-hazard` / `external-field-report`
-- **Regression contracts:** no blind CCHO sweep across Sierra tty candidates; model allowlist and owner lease required for APDU
-- **Safety:** No automatic eSIM-port probing on Sierra.
-
+- **Условия:** models=EM9190; usb_ids=1199:90d3
+- **Тип и достоверность:** `esim-hazard` / `external-field-report`
+- **Что проверить:** Не рассылать CCHO по портам Sierra. Для APDU нужны разрешённая модель и исключительный доступ.
+- **Ограничения:** Автоматический поиск порта eSIM на Sierra запрещён.

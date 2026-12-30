@@ -310,7 +310,7 @@ Profiles declare validated capabilities; the core coordinates owners, leases, co
 
 ## Data sources
 
-Hardware knowledge comes from the modem zoo ([modem-zoo](modem-zoo/README.md)), field reports from real routers and
+Hardware knowledge comes from the modem zoo ([modem-zoo](modem-zoo/README.en.md)), field reports from real routers and
 vendors' AT manuals. These inform hardware profiles, port detection, recovery techniques, metrics parsing,
 radio controls, HiLink support and multi-modem behaviour. Other projects are studied for behaviour only; no code is copied.
 

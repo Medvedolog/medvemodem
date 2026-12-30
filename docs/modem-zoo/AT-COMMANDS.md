@@ -1,343 +1,345 @@
-# Modem Zoo — AT command corpus
+# Модемный зоопарк · AT-команды
 
-**A documented command is not an approved command.** Zoo keeps read-only, mutating, persistent, destructive, firmware-specific and dangerous commands so field knowledge is not lost.
+[← Модемный зоопарк](README.md) · **Русский** · [English](AT-COMMANDS.en.md)
 
-For larger vendor/script dumps see [Extended QModem/other scripts AT reference](AT-REFERENCE.md).
+**Присутствие команды в справочнике не означает, что её можно выполнять.** Здесь собраны запросы, команды изменения настроек и опасные операции, включая зависящие от прошивки.
 
-## Risk legend
+Дополнительные шаблоны приведены в [справочнике команд QModem и других проектов](AT-REFERENCE.md).
 
-- **READ** — query/diagnostic/challenge;
-- **MUTATING** — changes runtime/session/radio state;
-- **EXPERIMENTAL** — incomplete or indirectly confirmed;
-- **HIGH** — persistent/re-enumerating/reset/bootloader operation;
-- **DESTRUCTIVE** — EFS/NV/transport operation with difficult recovery;
-- **UNSUPPORTED OBSERVED** — syntax/capability may be advertised but field evidence says the requested service does not work.
+## Обозначения риска
 
-## Foxconn T99W640 / Dell DW5934e / SDX72: research annex
+- **READ** — запрос данных, диагностика или запрос проверочного значения.
+- **MUTATING** — меняет состояние модема, сеанса или радиомодуля.
+- **EXPERIMENTAL** — данных мало или подтверждение только косвенное.
+- **HIGH** — запись постоянных настроек, повторное обнаружение устройства, сброс или переход в загрузчик.
+- **DESTRUCTIVE** — операции с EFS, NV или интерфейсами, после которых сложно восстановить устройство.
+- **UNSUPPORTED OBSERVED** — модем может объявлять о поддержке команды, хотя на практике услуга недоступна.
 
-**Not the SDX55 dialect.** The owner's firmware analysis (v2.4, 2026-11-18) distinguishes ENG read-only live tests from Retail static reverse engineering. Detailed [T99W640 AT + 34 ftm + QCDM/NV/EFS inventory](modems/foxconn-t99w640-at-diag.md). **No commands below are auto-polled or enabled as write capabilities** under the experimental ModemManager-owned USB MBIM profile.
+## Foxconn T99W640 / Dell DW5934e / SDX72 · Результаты исследования
 
-| Command | Type | Risk / firmware rule |
+**Команды отличаются от SDX55.** В исследовании владельца (версия 2.4 от 18.11.2026) запросы чтения проверяли на инженерной прошивке ENG. Для серийной Retail изучали только код. См. [AT, 34 подкоманды ftm и диагностику QCDM/NV/EFS](modems/foxconn-t99w640-at-diag.md). **В экспериментальном профиле USB MBIM под управлением ModemManager эти команды не используются для фонового опроса или записи.**
+
+| Команда | Тип | Риск и ограничения прошивки |
 | --- | --- | --- |
-| `AT+TEMP?`, `AT$QCTEMP` | telemetry | **READ** ENG: four AP thermal sensors versus CP sensor. |
-| `AT+CA_INFO?` | radio.ca | **READ** ENG: PCC and SCC bands/MHz. |
-| `AT$QCSQ`, `AT$QCRSRP`, `AT$QCRSRQ` | radio.signal | **READ** ENG: serving signal, per-Rx RSRP/RSRQ. Do not use crashing VZW aliases. |
-| `AT+RSSI=LTE,ALL` | radio.signal | **READ-LIKE** parameterized antenna query, while `AT+RSSI?` fails with argument error. |
-| `AT+LTE_LOCK?` | cell.lock | **READ** ENG: current LTE lock. |
-| `AT+LTE_LOCK=<PCI>,<EARFCN>` | cell.lock | **MUTATING / UNTESTED** write; PCI FIRST; up to eight pairs. Not enabled. |
-| Bare `AT+LTE_LOCK` | cell.lock | **MUTATING** removal of an existing lock, not a query. |
-| `AT+NR5G_LOCK?` | cell.lock | **READ** ENG; NR write family has `band,scs,dl_arfcn,pci_count,pci...`; not enabled. |
-| `AT+SLMODE?` | radio.mode | **READ** ENG; writes take temporary/persistent flag plus enumeration 0..7 (not SDX55 mode mask). |
-| `AT+SLBAND?`, `AT+BAND_PREF?` | radio.band | **READ** ENG; `SLBAND` writes distinguish disable=1 / enable=2. |
-| `AT+CA_ENABLE?` | radio.ca | **READ**; a write of **0 ENABLES**, 1..255 DISABLES aggregation. |
-| `AT+FCC_LOCK?` | security | **READ** but may omit terminating `OK`; internal flag is not host QMI FCC authorization. |
-| `AT+ODIS?` | OEM | **READ**; bare `AT+ODIS` **RESETS** profile to defaults. |
-| `AT+VZWRSRP?`, `AT+VZWRSRQ?` | radio.signal | **KNOWN CRASH** on tested ENG, CP MHI SSR; do not query. |
-| `AT+ULCA`, `AT+DPR=rm_all` | CA / SAR | **MUTATING / DESTRUCTIVE** even without usual write form. |
-| `ftm check_...` | factory | **REFERENCE ONLY** over vendor QMI command 0x555D, not a standard AT channel; 34 subcommands documented. No enabled factory path. |
-| QCDM / DIAG | diagnostic | **REFERENCE ONLY**: separate HDLC binary channel; no background probe, NV/EFS writes or activation. |
+| `AT+TEMP?`, `AT$QCTEMP` | telemetry | **READ** На ENG доступны четыре термодатчика AP и датчик CP. |
+| `AT+CA_INFO?` | radio.ca | **READ** На ENG показывает диапазоны и ширину полосы PCC и SCC в МГц. |
+| `AT$QCSQ`, `AT$QCRSRP`, `AT$QCRSRQ` | radio.signal | **READ** На ENG показывает сигнал обслуживающей соты и RSRP/RSRQ по приёмным цепям. Варианты VZW вызывают сбой. |
+| `AT+RSSI=LTE,ALL` | radio.signal | **READ-LIKE** Запрос по антенне с параметрами. На `AT+RSSI?` модем отвечает ошибкой аргумента. |
+| `AT+LTE_LOCK?` | cell.lock | **READ** На ENG показывает текущую привязку к соте LTE. |
+| `AT+LTE_LOCK=<PCI>,<EARFCN>` | cell.lock | **MUTATING / UNTESTED** Запись до восьми пар. Первым указывают PCI. Функция отключена. |
+| `AT+LTE_LOCK` без параметров | cell.lock | **MUTATING** Снимает привязку. Это команда изменения. |
+| `AT+NR5G_LOCK?` | cell.lock | **READ** На ENG. Формат записи NR — `band,scs,dl_arfcn,pci_count,pci...`. Запись отключена. |
+| `AT+SLMODE?` | radio.mode | **READ** На ENG при записи указывают срок действия и код режима 0–7. Маска SDX55 здесь неприменима. |
+| `AT+SLBAND?`, `AT+BAND_PREF?` | radio.band | **READ** На ENG запись `SLBAND` различает отключение (1) и включение (2). |
+| `AT+CA_ENABLE?` | radio.ca | **READ** При записи **0 включает агрегацию**, значения 1–255 отключают её. |
+| `AT+FCC_LOCK?` | security | **READ** В конце ответа может отсутствовать `OK`. Внутренний флаг не подтверждает авторизацию FCC по QMI со стороны роутера. |
+| `AT+ODIS?` | OEM | **READ** Команда `AT+ODIS` без параметров **сбрасывает настройки профиля**. |
+| `AT+VZWRSRP?`, `AT+VZWRSRQ?` | radio.signal | **KNOWN CRASH** На проверенной ENG вызывает аварийный перезапуск CP (MHI SSR). Не запрашивать. |
+| `AT+ULCA`, `AT+DPR=rm_all` | CA / SAR | **MUTATING / DESTRUCTIVE** Опасно даже без обычного синтаксиса записи. |
+| `ftm check_...` | factory | **REFERENCE ONLY** 34 подкоманды через фирменную команду QMI 0x555D вне обычного AT-канала. Заводской доступ отключён. |
+| QCDM / DIAG | diagnostic | **REFERENCE ONLY** Отдельный двоичный канал HDLC. Фоновый опрос, запись NV/EFS и активация отключены. |
 
-## Foxconn T99W175 / SDX55 command corpus
+## Команды Foxconn T99W175 / SDX55
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT^TEMP?` | telemetry | **READ** | Read TSENS/PA/Skin temperatures. | a field report T99W175 USB profiles |
-| `AT^DEBUG?` | telemetry | **READ** | Serving/secondary LTE/NR cell, signal and CA diagnostics. | a field report T99W175 USB profiles |
-| `AT+CGMI` | identity | **READ** | Manufacturer. | a field report profiles |
-| `AT+CGMM` | identity | **READ** | Model. | a field report profiles |
-| `AT+CGMR` | identity | **READ** | Firmware revision. | a field report profiles |
-| `AT+CGSN` | identity | **READ** | IMEI. | a field report profiles |
-| `AT+CIMI` | sim | **READ** | IMSI. | a field report profiles |
-| `AT+ICCID` | sim | **READ** | ICCID. | a field report profiles |
-| `AT^BAND_PREF?` | radio.band | **READ** | Read enabled/disabled WCDMA/LTE/NR5G band sets. | a field report _qualcomm_sdx55_common |
-| `AT^BAND_PREF` | radio.band | **MUTATING** | Reset band masks to defaults across RATs; dangerous as an implicit pre-step because it changes other RAT masks. | a field report _qualcomm_sdx55_common |
-| `AT^BAND_PREF=LTE,2,<bands>` | radio.band | **MUTATING** | Replace LTE enabled-band set. | a field report _qualcomm_sdx55_common |
-| `AT^BAND_PREF=WCDMA,2,<bands>` | radio.band | **MUTATING** | Replace WCDMA enabled-band set. | a field report _qualcomm_sdx55_common |
-| `AT^BAND_PREF=NR5G,2,<bands>` | radio.band | **MUTATING** | Replace NR5G enabled-band set. | a field report _qualcomm_sdx55_common |
-| `AT^SLMODE?` | radio.mode | **READ** | Read RAT mode. | a field report _qualcomm_sdx55_common |
-| `AT^SLMODE=1,<mask>` | radio.mode | **MUTATING** | Set RAT mask; T99W175 semantics use 1=WCDMA, 2=LTE, 4=NR5G bits. | a field report _qualcomm_sdx55_common |
-| `AT^LTE_LOCK?` | cell.lock | **READ** | Read LTE cell lock. | a field report _qualcomm_sdx55_common |
-| `AT^LTE_LOCK=<PCI>,<EARFCN>` | cell.lock | **MUTATING** | Set LTE cell lock. Argument order is PCI first, EARFCN second. Requires modem restart to take effect. | a field report _qualcomm_sdx55_common |
-| `AT^LTE_LOCK` | cell.lock | **MUTATING** | Clear LTE cell lock. | a field report _qualcomm_sdx55_common |
-| `AT^WCDMA_LOCK?` | cell.lock | **READ** | Read WCDMA lock state. | a field report _qualcomm_sdx55_common |
-| `AT^WCDMA_LOCK` | cell.lock | **MUTATING** | Clear WCDMA lock. | a field report _qualcomm_sdx55_common |
-| `AT^NR5G_LOCK?` | cell.lock | **READ** | Read NR5G lock state. | a field report _qualcomm_sdx55_common |
-| `AT^NR5G_LOCK=<PCI>,<NR-ARFCN>` | cell.lock | **EXPERIMENTAL** | Proposed/set form used by another modem manager by symmetry with LTE; write form was explicitly noted there as lacking a live forum dump and must remain unverified. | a field report _qualcomm_sdx55_common |
-| `AT^NR5G_LOCK` | cell.lock | **MUTATING** | Clear NR5G lock. | a field report _qualcomm_sdx55_common |
-| `AT^CA_ENABLE?` | radio.ca | **READ** | Read CA enable flag. | a field report _qualcomm_sdx55_common |
-| `AT+CFUN=1,1` | reset | **MUTATING** | Restart modem; also required after some cell-lock changes. | a field report and other scripts |
-| `AT^CUSTOMER?` | firmware.personality | **READ** | Read customer/personality. | 4PDA T99W175 field documentation |
-| `AT^CUSTOMER=<n>` | firmware.personality | **HIGH** | Change OEM/customer personality; may alter VID:PID, available compositions and firmware behavior. | 4PDA T99W175 field documentation |
-| `AT+USBSWITCH=00B3` | transport.composition | **HIGH** | Select MBIM composition on documented firmware/customer combinations. | 4PDA T99W175 field documentation |
-| `AT+USBSWITCH=00B7` | transport.composition | **HIGH** | Select QMI/RMNET composition on documented firmware/customer combinations. | 4PDA T99W175 field documentation |
-| `AT+USBSWITCH=9025` | transport.composition | **HIGH** | Select Qualcomm QMI/RMNET composition with DIAG/ADB/MODEM/NMEA on documented firmware. | 4PDA T99W175 field documentation |
-| `AT+USBSWITCH=90D5` | transport.composition | **HIGH** | Select Qualcomm MBIM composition on documented firmware. | 4PDA T99W175 field documentation |
-| `AT^SETCONFIG=0` | transport.composition | **HIGH** | Newer-firmware MBIM selector reported by community documentation. | 4PDA T99W175 field documentation |
-| `AT^SETCONFIG=1` | transport.composition | **HIGH** | Newer-firmware QMI selector reported by community documentation. | 4PDA T99W175 field documentation |
-| `AT^EFS="/policyman/carrier_policy.xml",0` | efs.policy | **DESTRUCTIVE** | Delete carrier policy file. Recovery may require firmware restore/reflash. | other scripts/t99w175 observation + 4PDA |
-| `AT^EFS="/policyman/policies.xml",0` | efs.policy | **DESTRUCTIVE** | Delete policies.xml if present. | other scripts/t99w175 observation + 4PDA |
-| `AT^EFS="/policyman/lte_feature_restrictions.xml",0` | efs.policy | **DESTRUCTIVE** | Delete LTE feature restriction policy. | 4PDA T99W175 field recipes |
-| `AT^EFS="/policyman/us_fcc_band_restrictions.xml",0` | efs.policy | **DESTRUCTIVE** | Delete FCC band restriction policy. | 4PDA T99W175 field recipes |
-| `AT^EFS="/nv/item_files/modem/lte/rrc/lte_feature_ca.xml",0` | efs.radio | **DESTRUCTIVE** | Delete LTE CA feature file. | 4PDA T99W175 field recipes |
-| `AT^EFS="/nv/item_files/modem/lte/rrc/PC2_WHITELIST.xml",0` | efs.radio | **DESTRUCTIVE** | Delete PC2 whitelist. | 4PDA T99W175 field recipes |
-| `AT^EFS="/nv/item_files/modem/lte/rrc/PC2_WHITELIST.xml_Subscription01",0` | efs.radio | **DESTRUCTIVE** | Delete subscription-specific PC2 whitelist. | 4PDA T99W175 field recipes |
-| `AT^EFS="/nv/item_files/modem/lte/rrc/cap/disable_gap_less_meas",0` | efs.radio | **DESTRUCTIVE** | Delete gap-less measurement disable item. | 4PDA T99W175 field recipes |
-| `AT^EFS="/nv/item_files/modem/lte/common/ca_disable",0` | efs.radio | **DESTRUCTIVE** | Delete CA disable item. | 4PDA T99W175 field recipes |
-| `AT^EFS="/nv/item_files/modem/lte/rrc/efs/lte_feature_enable"` | efs.radio | **READ** | Read LTE feature-enable item. | 4PDA T99W175 field recipes |
-| `AT^EFS="/nv/item_files/modem/lte/rrc/efs/lte_feature_enable_Subscription01"` | efs.radio | **READ** | Read subscription-specific LTE feature-enable item. | 4PDA T99W175 field recipes |
-| `AT^EFS="/nv/item_files/modem/lte/rrc/efs/lte_feature_enable",32,"FF,..."` | efs.radio | **DESTRUCTIVE** | Overwrite 32-byte LTE feature-enable payload with FF pattern; exact effect is firmware-dependent. | 4PDA T99W175 field recipes |
-| `AT^EFS="/nv/item_files/modem/lte/rrc/efs/lte_feature_enable_Subscription01",32,"FF,..."` | efs.radio | **DESTRUCTIVE** | Overwrite subscription-specific feature-enable payload. | 4PDA T99W175 field recipes |
-| `AT^SBFS=0` | firmware | **HIGH** | Community patch sequence command reported to trigger modem reboot on some firmware. | 4PDA T99W175 field recipes |
-| `AT+FOTA_SWITCH=0` | firmware | **HIGH** | Community patch sequence command affecting FOTA behavior. | 4PDA T99W175 field recipes |
+| `AT^TEMP?` | telemetry | **READ** | Температуры TSENS, PA и корпуса (Skin). | Отчёт о профилях USB T99W175 |
+| `AT^DEBUG?` | telemetry | **READ** | Диагностика основной и дополнительных сот LTE/NR, сигнала и агрегации. | Отчёт о профилях USB T99W175 |
+| `AT+CGMI` | identity | **READ** | Производитель. | Профили из отчёта |
+| `AT+CGMM` | identity | **READ** | Модель. | Профили из отчёта |
+| `AT+CGMR` | identity | **READ** | Версия прошивки. | Профили из отчёта |
+| `AT+CGSN` | identity | **READ** | IMEI. | Профили из отчёта |
+| `AT+CIMI` | sim | **READ** | IMSI. | Профили из отчёта |
+| `AT+ICCID` | sim | **READ** | ICCID. | Профили из отчёта |
+| `AT^BAND_PREF?` | radio.band | **READ** | Включённые и отключённые диапазоны WCDMA, LTE и NR5G. | Отчёт, _qualcomm_sdx55_common |
+| `AT^BAND_PREF` | radio.band | **MUTATING** | Сброс масок диапазонов всех технологий к исходным значениям. Опасно выполнять в качестве скрытого подготовительного шага. | Отчёт, _qualcomm_sdx55_common |
+| `AT^BAND_PREF=LTE,2,<bands>` | radio.band | **MUTATING** | Замена набора разрешённых диапазонов LTE. | Отчёт, _qualcomm_sdx55_common |
+| `AT^BAND_PREF=WCDMA,2,<bands>` | radio.band | **MUTATING** | Замена набора разрешённых диапазонов WCDMA. | Отчёт, _qualcomm_sdx55_common |
+| `AT^BAND_PREF=NR5G,2,<bands>` | radio.band | **MUTATING** | Замена набора разрешённых диапазонов NR5G. | Отчёт, _qualcomm_sdx55_common |
+| `AT^SLMODE?` | radio.mode | **READ** | Текущий режим радиодоступа. | Отчёт, _qualcomm_sdx55_common |
+| `AT^SLMODE=1,<mask>` | radio.mode | **MUTATING** | Маска технологий T99W175. Биты 1, 2 и 4 соответствуют WCDMA, LTE и NR5G. | Отчёт, _qualcomm_sdx55_common |
+| `AT^LTE_LOCK?` | cell.lock | **READ** | Текущая привязка к соте LTE. | Отчёт, _qualcomm_sdx55_common |
+| `AT^LTE_LOCK=<PCI>,<EARFCN>` | cell.lock | **MUTATING** | Привязка к соте LTE. Сначала PCI, затем EARFCN. Изменение вступает в силу после перезапуска модема. | Отчёт, _qualcomm_sdx55_common |
+| `AT^LTE_LOCK` | cell.lock | **MUTATING** | Снятие привязки LTE. | Отчёт, _qualcomm_sdx55_common |
+| `AT^WCDMA_LOCK?` | cell.lock | **READ** | Состояние привязки WCDMA. | Отчёт, _qualcomm_sdx55_common |
+| `AT^WCDMA_LOCK` | cell.lock | **MUTATING** | Снятие привязки WCDMA. | Отчёт, _qualcomm_sdx55_common |
+| `AT^NR5G_LOCK?` | cell.lock | **READ** | Состояние привязки NR5G. | Отчёт, _qualcomm_sdx55_common |
+| `AT^NR5G_LOCK=<PCI>,<NR-ARFCN>` | cell.lock | **EXPERIMENTAL** | В другом менеджере предложен синтаксис по аналогии с LTE. Там прямо указано, что реального журнала обмена с форума нет. Запись не проверена. | Отчёт, _qualcomm_sdx55_common |
+| `AT^NR5G_LOCK` | cell.lock | **MUTATING** | Снятие привязки NR5G. | Отчёт, _qualcomm_sdx55_common |
+| `AT^CA_ENABLE?` | radio.ca | **READ** | Флаг включения агрегации. | Отчёт, _qualcomm_sdx55_common |
+| `AT+CFUN=1,1` | reset | **MUTATING** | Перезапуск модема. Нужен также после некоторых изменений привязки к соте. | Отчёт и сторонние скрипты |
+| `AT^CUSTOMER?` | firmware.personality | **READ** | Текущий профиль заказчика (CUSTOMER). | Материалы 4PDA по T99W175 |
+| `AT^CUSTOMER=<n>` | firmware.personality | **HIGH** | Смена профиля OEM. Могут измениться VID:PID, доступные наборы интерфейсов и поведение прошивки. | Материалы 4PDA по T99W175 |
+| `AT+USBSWITCH=00B3` | transport.composition | **HIGH** | Выбор MBIM для описанных сочетаний прошивки и профиля заказчика. | Материалы 4PDA по T99W175 |
+| `AT+USBSWITCH=00B7` | transport.composition | **HIGH** | Выбор QMI/RMNET для описанных сочетаний прошивки и профиля заказчика. | Материалы 4PDA по T99W175 |
+| `AT+USBSWITCH=9025` | transport.composition | **HIGH** | Выбор Qualcomm QMI/RMNET с DIAG, ADB, MODEM и NMEA на указанной прошивке. | Материалы 4PDA по T99W175 |
+| `AT+USBSWITCH=90D5` | transport.composition | **HIGH** | Выбор Qualcomm MBIM на указанной прошивке. | Материалы 4PDA по T99W175 |
+| `AT^SETCONFIG=0` | transport.composition | **HIGH** | По данным сообщества, выбирает MBIM на более новых прошивках. | Материалы 4PDA по T99W175 |
+| `AT^SETCONFIG=1` | transport.composition | **HIGH** | По данным сообщества, выбирает QMI на более новых прошивках. | Материалы 4PDA по T99W175 |
+| `AT^EFS="/policyman/carrier_policy.xml",0` | efs.policy | **DESTRUCTIVE** | Удаление файла правил оператора. Для восстановления может понадобиться перепрошивка. | Сторонние скрипты, наблюдения по t99w175 и 4PDA |
+| `AT^EFS="/policyman/policies.xml",0` | efs.policy | **DESTRUCTIVE** | Удаление policies.xml при наличии файла. | Сторонние скрипты, наблюдения по t99w175 и 4PDA |
+| `AT^EFS="/policyman/lte_feature_restrictions.xml",0` | efs.policy | **DESTRUCTIVE** | Удаление правил ограничения функций LTE. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/policyman/us_fcc_band_restrictions.xml",0` | efs.policy | **DESTRUCTIVE** | Удаление ограничений FCC на диапазоны. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/nv/item_files/modem/lte/rrc/lte_feature_ca.xml",0` | efs.radio | **DESTRUCTIVE** | Удаление файла функций агрегации LTE. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/nv/item_files/modem/lte/rrc/PC2_WHITELIST.xml",0` | efs.radio | **DESTRUCTIVE** | Удаление списка разрешений PC2. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/nv/item_files/modem/lte/rrc/PC2_WHITELIST.xml_Subscription01",0` | efs.radio | **DESTRUCTIVE** | Удаление списка разрешений PC2 для отдельной подписки. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/nv/item_files/modem/lte/rrc/cap/disable_gap_less_meas",0` | efs.radio | **DESTRUCTIVE** | Удаление параметра запрета измерений без пауз. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/nv/item_files/modem/lte/common/ca_disable",0` | efs.radio | **DESTRUCTIVE** | Удаление параметра запрета агрегации. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/nv/item_files/modem/lte/rrc/efs/lte_feature_enable"` | efs.radio | **READ** | Чтение параметра включения функций LTE. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/nv/item_files/modem/lte/rrc/efs/lte_feature_enable_Subscription01"` | efs.radio | **READ** | Чтение параметра включения функций LTE для отдельной подписки. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/nv/item_files/modem/lte/rrc/efs/lte_feature_enable",32,"FF,..."` | efs.radio | **DESTRUCTIVE** | Перезапись 32 байт настроек функций LTE значениями FF. Последствия зависят от прошивки. | Опыт пользователей T99W175 на 4PDA |
+| `AT^EFS="/nv/item_files/modem/lte/rrc/efs/lte_feature_enable_Subscription01",32,"FF,..."` | efs.radio | **DESTRUCTIVE** | Перезапись настроек функций для отдельной подписки. | Опыт пользователей T99W175 на 4PDA |
+| `AT^SBFS=0` | firmware | **HIGH** | Команда из набора исправлений сообщества. По сообщениям пользователей, на некоторых прошивках перезапускает модем. | Опыт пользователей T99W175 на 4PDA |
+| `AT+FOTA_SWITCH=0` | firmware | **HIGH** | Команда из набора исправлений сообщества, влияющая на обновление по воздуху (FOTA). | Опыт пользователей T99W175 на 4PDA |
 
-### Transport / behavior notes
+### Подключение и особенности работы
 
-- 1e2d:00b3 is documented as MBIM; 1e2d:00b7 as QMI/RMNET.
-- 05c6:90d5 is documented as MBIM; 05c6:9025 as QMI/RMNET.
-- 00b8/00b9 are additional MBIM/QMI-style compositions reported in community composition tables; availability varies by customer/firmware.
-- a field report profiles identify actual transport by bound driver (qmi_wwan/cdc_mbim/cdc_ether), not by PID alone.
-- QMI-over-MBIM is a distinct control technique: qmicli uses --device-open-mbim when the WDM node is bound to cdc_mbim. a field report uses this for QMI extras/eSIM paths and ModemManager's Foxconn FCC unlock does the same.
-- modeminfo exposes Direct QMI vs QMI over MBIM as separate qmi_trap modes. another modem manager configures modeminfo/QMI telemetry separately from the network owner's protocol; document both planes instead of collapsing them into one 'mode'.
-- Telegram live diagnostic for 05c6:9025 / F0.6.0.0.6.GC.004 shows cdc-wdm0 + ttyUSB0..3, qmi_wwan and a connected ModemManager object.
-- other scripts roughly ten T99W175 units in 00B7 with working SMS, but other field reports show composition artifacts/firmware can still yield unresponsive AT ports. Composition label is a candidate, not proof of endpoint health.
-- Field discussion distinguishes duplicate network ownership (qmi-proto competing with ModemManager) from coordinated use of qmicli/MM/COM ports. Arbitration should be per resource and operation.
-- eSIM on SDX55 (T99W175 / MV31-W): lpac's APDU transport follows the cdc-wdm driver, not the session protocol: qmi_wwan -> QMI, cdc_mbim -> MBIM. Under ModemManager the node may still be qmi_wwan.
-- Opening the eUICC over MBIM can remap the active SIM slot to the (often empty) eSIM and drop the working SIM: keep LPAC_APDU_MBIM_SKIP_SLOT_MAPPING=1 and restore the saved slot mapping.
-- Profile downloads on SDX55 fail intermittently on long APDUs (community: several attempts); after a failed download the chip may refuse with euicc_init -1 until the SIM slot is toggled. iccid_already_exists on a retry means the previous attempt installed the profile.
-- After enabling a profile SDX55 firmware may keep the old profile until AT+CFUN=1,1 (no REFRESH handling).
+- Для 1e2d:00b3 указан MBIM, для 1e2d:00b7 — QMI/RMNET.
+- Для 05c6:90d5 указан MBIM, для 05c6:9025 — QMI/RMNET.
+- В таблицах сообщества 00b8 и 00b9 соответствуют дополнительным вариантам MBIM и QMI. Доступность зависит от прошивки и профиля заказчика.
+- В описанных профилях способ подключения определяют по привязанному драйверу (qmi_wwan, cdc_mbim или cdc_ether). Одного PID недостаточно.
+- QMI поверх MBIM — отдельный способ управления. Если узел WDM обслуживает cdc_mbim, qmicli использует --device-open-mbim. Так получают доступ к дополнительным функциям QMI и eSIM. ModemManager использует тот же механизм для разблокировки FCC на Foxconn.
+- В modeminfo прямой QMI и QMI поверх MBIM — разные режимы qmi_trap. В другом менеджере телеметрия modeminfo/QMI настраивается независимо от сетевого протокола. В документации важно различать оба канала.
+- В диагностике из Telegram для 05c6:9025 с F0.6.0.0.6.GC.004 видны cdc-wdm0, ttyUSB0..3, qmi_wwan и подключённый модем в ModemManager.
+- В стороннем проекте SMS работали примерно на десяти T99W175 в режиме 00B7. На других прошивках и при ином составе интерфейсов AT-порты могут не отвечать. Их доступность проверяют отдельно.
+- Конфликт qmi-proto с ModemManager за управление сетью отличается от согласованной работы qmicli, MM и COM-портов. Доступ распределяют по ресурсам и операциям.
+- Для eSIM на SDX55 (T99W175 / MV31-W) lpac выбирает канал APDU по драйверу cdc-wdm. Для qmi_wwan используется QMI, для cdc_mbim — MBIM. ModemManager тоже может работать с qmi_wwan.
+- При открытии eUICC по MBIM возможен переход с рабочей SIM на пустой слот eSIM с потерей связи. Важно сохранить LPAC_APDU_MBIM_SKIP_SLOT_MAPPING=1 и восстановить прежнее соответствие слотов.
+- На SDX55 передача длинных APDU иногда срывает загрузку профиля. Пользователям приходилось повторять попытки. После сбоя возможна ошибка euicc_init -1 вплоть до переключения слота SIM. Ответ iccid_already_exists при повторе означает, что предыдущая установка состоялась.
+- После активации профиля SDX55 может продолжать использовать старый до AT+CFUN=1,1, если прошивка не обрабатывает REFRESH.
 
-## Foxconn T77W968 / Dell DW5821e command corpus
+## Команды Foxconn T77W968 / Dell DW5821e
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+TEMP` | telemetry | **READ** | Read temperature on firmware that supports +TEMP. | a field report 413c81d7 profile |
-| `AT^TEMP?` | telemetry | **READ** | Read PA/TSENS/XO temperature sensors. | a field report 413c81d7 profile |
-| `AT^CA_INFO?;^DEBUG?` | telemetry | **READ** | Combined CA and serving/secondary-cell diagnostics. | a field report 413c81d7 profile |
-| `AT^VERSION?` | identity | **READ** | Read full firmware version. | a field report 413c81d7 profile |
-| `ATI` | identity | **READ** | Generic identity/revision fallback. | a field report 413c81d7 profile |
-| `AT+GSN` | identity | **READ** | IMEI. | a field report 413c81d7 profile |
-| `AT+CIMI` | sim | **READ** | IMSI. | a field report 413c81d7 profile |
-| `AT+ICCID` | sim | **READ** | ICCID. | a field report 413c81d7 profile |
-| `AT^SLMODE?` | radio.mode | **READ** | Read RAT mode. T77W968 encoding differs from SDX55/T99W175. | a field report _foxconn_t77w968 |
-| `AT^SLMODE=1,4` | radio.mode | **MUTATING** | Auto on T77W968. | a field report _foxconn_t77w968 |
-| `AT^SLMODE=1,14` | radio.mode | **MUTATING** | WCDMA-only on T77W968. | a field report _foxconn_t77w968 |
-| `AT^SLMODE=1,30` | radio.mode | **MUTATING** | LTE-only on T77W968. | a field report _foxconn_t77w968 |
-| `AT^SLMODE=1,35` | radio.mode | **MUTATING** | WCDMA+LTE on T77W968. | a field report _foxconn_t77w968 |
-| `AT^SLBAND=?` | radio.band | **READ** | Read supported LTE band set from current firmware. | a field report _foxconn_t77w968 |
-| `AT^SLBAND?` | radio.band | **READ** | Read enabled/disabled WCDMA/LTE bands. | a field report _foxconn_common1 |
-| `AT^SLBAND=LTE,2,<bands>` | radio.band | **MUTATING** | Replace LTE enabled-band set. | a field report _foxconn_common1 |
-| `AT^ULCA?` | radio.ulca | **READ** | Read uplink carrier aggregation state. | a field report _foxconn_t77w968 |
-| `AT^ULCA` | radio.ulca | **MUTATING** | Enable ULCA. No reliable disable form was found in the cited field corpus. | a field report _foxconn_t77w968 |
-| `AT^GETLTECAT?` | radio.capability | **READ** | Read LTE category; cited profile notes Cat.16 on T77W968. | a field report _foxconn_t77w968 notes |
-| `AT^MCFG?` | firmware.profile | **READ** | Read current carrier/customer firmware profile on T77W968 F1.0.0.5.2 field recipe. | a router maker's firmware Telegram field recipe |
-| `AT^MCFG=?` | firmware.profile | **READ** | List available profile IDs before selecting a profile; numeric GC ID is firmware-specific. | a router maker's firmware Telegram field recipe |
-| `AT^MCFG=<profile>` | firmware.profile | **HIGH** | Select firmware/carrier profile. Must use an ID discovered on the exact firmware; never hard-code the field example globally. | a router maker's firmware Telegram field recipe |
-| `AT^SBFS=0` | firmware.policy | **HIGH** | Field recipe operation used to inhibit SIM-driven profile/policy behavior on T77/T99 firmware; firmware semantics are not generalized. | a router maker's firmware Telegram field recipes |
+| `AT+TEMP` | telemetry | **READ** | Температура на прошивках с поддержкой +TEMP. | Профиль 413c81d7 из отчёта |
+| `AT^TEMP?` | telemetry | **READ** | Показания датчиков PA, TSENS и XO. | Профиль 413c81d7 из отчёта |
+| `AT^CA_INFO?;^DEBUG?` | telemetry | **READ** | Диагностика агрегации, основной и дополнительных сот. | Профиль 413c81d7 из отчёта |
+| `AT^VERSION?` | identity | **READ** | Полная версия прошивки. | Профиль 413c81d7 из отчёта |
+| `ATI` | identity | **READ** | Запасной способ узнать модель и версию. | Профиль 413c81d7 из отчёта |
+| `AT+GSN` | identity | **READ** | IMEI. | Профиль 413c81d7 из отчёта |
+| `AT+CIMI` | sim | **READ** | IMSI. | Профиль 413c81d7 из отчёта |
+| `AT+ICCID` | sim | **READ** | ICCID. | Профиль 413c81d7 из отчёта |
+| `AT^SLMODE?` | radio.mode | **READ** | Режим радиодоступа. Коды T77W968 отличаются от SDX55/T99W175. | Отчёт, _foxconn_t77w968 |
+| `AT^SLMODE=1,4` | radio.mode | **MUTATING** | Автоматический выбор на T77W968. | Отчёт, _foxconn_t77w968 |
+| `AT^SLMODE=1,14` | radio.mode | **MUTATING** | Только WCDMA на T77W968. | Отчёт, _foxconn_t77w968 |
+| `AT^SLMODE=1,30` | radio.mode | **MUTATING** | Только LTE на T77W968. | Отчёт, _foxconn_t77w968 |
+| `AT^SLMODE=1,35` | radio.mode | **MUTATING** | WCDMA и LTE на T77W968. | Отчёт, _foxconn_t77w968 |
+| `AT^SLBAND=?` | radio.band | **READ** | Диапазоны LTE, которые поддерживает текущая прошивка. | Отчёт, _foxconn_t77w968 |
+| `AT^SLBAND?` | radio.band | **READ** | Включённые и отключённые диапазоны WCDMA и LTE. | Отчёт, _foxconn_common1 |
+| `AT^SLBAND=LTE,2,<bands>` | radio.band | **MUTATING** | Замена набора разрешённых диапазонов LTE. | Отчёт, _foxconn_common1 |
+| `AT^ULCA?` | radio.ulca | **READ** | Состояние агрегации на передачу (ULCA). | Отчёт, _foxconn_t77w968 |
+| `AT^ULCA` | radio.ulca | **MUTATING** | Включение ULCA. Надёжной команды отключения в источниках нет. | Отчёт, _foxconn_t77w968 |
+| `AT^GETLTECAT?` | radio.capability | **READ** | Категория LTE. Для T77W968 в профиле указана Cat.16. | Примечания к _foxconn_t77w968 |
+| `AT^MCFG?` | firmware.profile | **READ** | Текущий профиль оператора или заказчика на T77W968 с F1.0.0.5.2. | Отчёт из Telegram о прошивке роутера |
+| `AT^MCFG=?` | firmware.profile | **READ** | Список доступных профилей перед выбором. Номер GC зависит от прошивки. | Отчёт из Telegram о прошивке роутера |
+| `AT^MCFG=<profile>` | firmware.profile | **HIGH** | Выбор профиля оператора или прошивки. Идентификатор берут с конкретной версии устройства. Подставлять номер из примера для всех нельзя. | Отчёт из Telegram о прошивке роутера |
+| `AT^SBFS=0` | firmware.policy | **HIGH** | На T77/T99 применялось для запрета смены правил или профиля по SIM. Действие зависит от прошивки. | Примеры из Telegram для прошивки роутера |
 
-### Transport / behavior notes
+### Подключение и особенности работы
 
-- QModem records T77W968 as supporting both QMI and MBIM.
-- a field report's T77W968 profile detects qmi_wwan, cdc_mbim and cdc_ether from the live USB composition.
-- Dell IDs 413c:81d7 / 413c:81e0 and Foxconn IDs 0489:e0b4/e0b5 are treated as the same T77W968 command family in current another modem manager profiles.
-- FCC authentication is required on affected Dell/Foxconn variants; ModemManager hook or direct QMI path must be owner-aware.
-- T77W968 AT^SLMODE numeric values are not compatible with T99W175 SDX55 masks. Reusing SDX55 mode values can silently select the wrong RAT mode.
-- A captured 413c:81d7 boot log shows a real cdc_mbim -> qmi_wwan transition with cdc-wdm0/wwan0 and ttyUSB0..3 torn down/recreated. Live bound driver outranks assumed customer/setmode mapping.
-- Telegram F1.0.0.5.2 recipe documents active RFNV 00028874 replacement from stock 2-ant/4-ant files. Treat as destructive Expert/recovery knowledge; calibration binaries are not mirrored into Zoo.
+- В QModem для T77W968 указаны QMI и MBIM.
+- В изученном профиле T77W968 драйверы qmi_wwan, cdc_mbim и cdc_ether определяются по текущим интерфейсам USB.
+- В другом менеджере Dell 413c:81d7 / 413c:81e0 и Foxconn 0489:e0b4/e0b5 относятся к одному семейству команд T77W968.
+- Некоторым модификациям Dell/Foxconn нужна авторизация FCC. При запуске через ModemManager или напрямую по QMI учитывать, кто управляет устройством.
+- Числовые значения AT^SLMODE на T77W968 несовместимы с масками T99W175 SDX55. Подстановка чужих значений может незаметно изменить технологию связи.
+- В журнале загрузки 413c:81d7 при переходе cdc_mbim → qmi_wwan узлы cdc-wdm0/wwan0 и ttyUSB0..3 исчезли и появились вновь. Фактический драйвер важнее предполагаемой связи CUSTOMER и SETMODE.
+- В Telegram для F1.0.0.5.2 описана замена активного RFNV 00028874 штатными файлами для двух или четырёх антенн. Операция опасна и относится к сервисному восстановлению. Калибровочные файлы здесь не хранятся.
 
-## Quectel RM500/RM502/RM520/RG520 Qualcomm 5G command corpus
+## Команды Quectel RM500/RM502/RM520/RG520 на Qualcomm 5G
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+QENG="servingcell"` | cell.telemetry | **READ** | Serving LTE/NR cell, registration and signal detail. | a field report/QModem |
-| `AT+QENG="neighbourcell"` | cell.telemetry | **READ** | Neighbour-cell report; response layout varies by generation/firmware. | a field report/QModem |
-| `AT+QCAINFO` | radio.ca | **READ** | PCC/SCC aggregation and band/channel information. | a field report/QModem |
-| `AT+QRSRP` | radio.signal | **READ** | Per-branch RSRP where supported. | a field report Quectel templates |
-| `AT+QNWINFO` | radio.serving | **READ** | Current access technology/operator/band/channel summary. | a field report/QModem |
-| `AT+QTEMP` | hardware.temperature | **READ** | Temperature sensor report. | a field report/QModem |
-| `AT+QCFG="usbnet"` | transport.composition | **READ** | Read current USB network composition/mode. | a field report/QModem |
-| `AT+QCFG="usbnet",<mode>` | transport.composition | **HIGH** | Change USB network mode; may re-enumerate and change visible control/data interfaces. | QModem + a field report hazard policy |
-| `AT+QCFG="usbcfg",...` | transport.composition | **HIGH** | Change USB function composition. Wrong values can make the router lose required ports. | a field report DANGEROUS_AT |
-| `AT+QCFG="data_interface",...` | transport.composition | **HIGH** | Change data-interface selection between USB/PCIe-related paths. | a field report DANGEROUS_AT |
-| `AT+QCFG="pcie/mode",...` | transport.pcie | **HIGH** | Change PCIe operating mode; can move the modem away from the currently usable host path. | a field report DANGEROUS_AT |
-| `AT+QPCIE="adb",1` | transport.pcie | **DESTRUCTIVE** | Field-reported on PCIe RM520N to disable all USB ports persistently; cited recovery required EDL/reflash. | a field report field hazard notes |
-| `AT+QFASTBOOT` | bootloader | **HIGH** | Enter fastboot/bootloader path; router may lose the modem until recovery/reboot. | a field report DANGEROUS_AT |
-| `AT+QPRTPARA=3` | nv.parameters | **DESTRUCTIVE** | Parameter reset operation; retained as hazardous historical knowledge. | a field report DANGEROUS_AT |
-| `AT+QNWPREFCFG="mode_pref"` | radio.mode | **READ** | Read RAT preference on 5G Quectel generations. | QModem/a field report |
-| `AT+QNWPREFCFG="mode_pref",<mode>` | radio.mode | **MUTATING** | Set RAT preference. | QModem/a field report |
-| `AT+QNWPREFCFG="<band-item>"` | radio.band | **READ** | Read LTE/NR band preference item selected by firmware family. | QModem |
-| `AT+QNWPREFCFG="<band-item>",<mask>` | radio.band | **MUTATING** | Change LTE/NR band preference mask. | QModem |
-| `AT+QNWLOCK="<type>"` | cell.lock | **READ** | Read Quectel cell-lock state for the requested lock type. | QModem/a field report |
-| `AT+QNWLOCK="<type>",<args>` | cell.lock | **MUTATING** | Apply cell lock; exact arguments are generation/RAT-specific. | QModem/a field report |
-| `AT+QNWLOCK="<type>",0` | cell.lock | **MUTATING** | Clear matching cell lock. | QModem |
-| `AT+QUIMSLOT?` | sim.switch | **READ** | Read active SIM slot where firmware implements Quectel slot control. | QModem/a field report |
-| `AT+QUIMSLOT=<slot>` | sim.switch | **MUTATING** | Switch SIM slot; capability is model/firmware-dependent. | QModem |
-| `AT+QMBNCFG="List"` | carrier.mbn | **READ** | List carrier MBN profiles. | a field report Quectel templates |
-| `AT+CNMI=2,1,0,0,0` | sms.urc | **MUTATING** | Enable +CMTI SMS notifications; QModem RM520N-GL evidence says reapply after reboot. | QModem RM520N-GL record |
-| `AT+CFUN=1,1` | reset | **MUTATING** | Restart modem; used after some persistent configuration operations. | common Quectel practice / source profiles |
+| `AT+QENG="servingcell"` | cell.telemetry | **READ** | Обслуживающая сота LTE/NR, регистрация и сигнал. | Отчёт и QModem |
+| `AT+QENG="neighbourcell"` | cell.telemetry | **READ** | Соседние соты. Формат ответа зависит от поколения и прошивки. | Отчёт и QModem |
+| `AT+QCAINFO` | radio.ca | **READ** | Агрегация PCC/SCC, диапазоны и каналы. | Отчёт и QModem |
+| `AT+QRSRP` | radio.signal | **READ** | RSRP по приёмным цепям при наличии поддержки. | Шаблоны Quectel из отчёта |
+| `AT+QNWINFO` | radio.serving | **READ** | Текущая технология, оператор, диапазон и канал. | Отчёт и QModem |
+| `AT+QTEMP` | hardware.temperature | **READ** | Показания термодатчиков. | Отчёт и QModem |
+| `AT+QCFG="usbnet"` | transport.composition | **READ** | Текущий сетевой режим USB. | Отчёт и QModem |
+| `AT+QCFG="usbnet",<mode>` | transport.composition | **HIGH** | Смена режима USB. При повторном обнаружении могут измениться интерфейсы управления и передачи данных. | QModem и оценка риска из отчёта |
+| `AT+QCFG="usbcfg",...` | transport.composition | **HIGH** | Изменение набора функций USB. При ошибке роутер может потерять доступ к нужным портам. | Отчёт, DANGEROUS_AT |
+| `AT+QCFG="data_interface",...` | transport.composition | **HIGH** | Выбор интерфейса данных для USB или PCIe. | Отчёт, DANGEROUS_AT |
+| `AT+QCFG="pcie/mode",...` | transport.pcie | **HIGH** | Смена режима PCIe может сделать модем недоступным через текущее подключение. | Отчёт, DANGEROUS_AT |
+| `AT+QPCIE="adb",1` | transport.pcie | **DESTRUCTIVE** | На RM520N с PCIe сообщали о стойком отключении всех портов USB. Для восстановления понадобились EDL и перепрошивка. | Отчёт об опасных операциях |
+| `AT+QFASTBOOT` | bootloader | **HIGH** | Переход в загрузчик fastboot. Роутер может потерять модем до восстановления или перезапуска. | Отчёт, DANGEROUS_AT |
+| `AT+QPRTPARA=3` | nv.parameters | **DESTRUCTIVE** | Сброс параметров. Опасная операция приведена для справки. | Отчёт, DANGEROUS_AT |
+| `AT+QNWPREFCFG="mode_pref"` | radio.mode | **READ** | Приоритет технологий связи на моделях Quectel с 5G. | QModem и отчёт |
+| `AT+QNWPREFCFG="mode_pref",<mode>` | radio.mode | **MUTATING** | Настройка приоритета технологий связи. | QModem и отчёт |
+| `AT+QNWPREFCFG="<band-item>"` | radio.band | **READ** | Чтение предпочтительных диапазонов LTE/NR для данного семейства прошивок. | QModem |
+| `AT+QNWPREFCFG="<band-item>",<mask>` | radio.band | **MUTATING** | Изменение маски предпочтительных диапазонов LTE/NR. | QModem |
+| `AT+QNWLOCK="<type>"` | cell.lock | **READ** | Проверка выбранного типа привязки к соте Quectel. | QModem и отчёт |
+| `AT+QNWLOCK="<type>",<args>` | cell.lock | **MUTATING** | Привязка к соте. Параметры зависят от поколения и технологии связи. | QModem и отчёт |
+| `AT+QNWLOCK="<type>",0` | cell.lock | **MUTATING** | Снятие соответствующей привязки к соте. | QModem |
+| `AT+QUIMSLOT?` | sim.switch | **READ** | Активный слот SIM при поддержке управления слотами Quectel. | QModem и отчёт |
+| `AT+QUIMSLOT=<slot>` | sim.switch | **MUTATING** | Переключение SIM. Поддержка зависит от модели и прошивки. | QModem |
+| `AT+QMBNCFG="List"` | carrier.mbn | **READ** | Список профилей MBN оператора. | Шаблоны Quectel из отчёта |
+| `AT+CNMI=2,1,0,0,0` | sms.urc | **MUTATING** | Включение уведомлений +CMTI о SMS. По данным QModem для RM520N-GL, после перезапуска настройку повторяют. | Запись QModem для RM520N-GL |
+| `AT+CFUN=1,1` | reset | **MUTATING** | Перезапуск модема после некоторых изменений постоянных настроек. | Практика Quectel и исходные профили |
 
-### Transport / behavior notes
+### Подключение и особенности работы
 
-- QModem records RM520N USB with QMI, GobiNet, ECM, MBIM, RNDIS and NCM; PCIe variants with QMI, GobiNet and MBIM.
-- a field report RM520N-GLAP PCIe/MHI profile reuses the USB RM520N AT radio profile; the endpoint changes to /dev/wwan<N>at<M> but the AT semantics do not.
-- RM520N-GL QModem evidence marks cell lock non-persistent across reboot.
-- RM520N-GL QModem evidence records +CMTI SMS URCs after AT+CNMI=2,1,0,0,0; setup must be reapplied after reboot.
-- Composition/PCIe commands are knowledge, not safe presets. Model + firmware + current bus must be established before any write.
-- Ordering-code evidence matters: RM520NGLAP-M20-SGASA is PCIe-only in Quectel support references, while RM520NGLAA variants are the USB/PCIe-capable branch. Do not infer USB capability from RM520N-GL name alone.
-- Quectel support states QNWLOCK common/5g does not support NSA locking and describes QNWLOCK as a test-only command not recommended for commercial use.
-- RM520NGLAAR01A07M4G release-note text reproduced on Quectel's forum describes restrictions on normal registration in RUS/IRN and warns against downgrade; scope this to affected firmware, not the whole family.
+- В QModem для RM520N с USB указаны QMI, GobiNet, ECM, MBIM, RNDIS и NCM. Для PCIe — QMI, GobiNet и MBIM.
+- В профиле RM520N-GLAP PCIe/MHI используются радиокоманды USB-версии RM520N. Меняется только порт управления — /dev/wwan<N>at<M>.
+- По данным QModem, на RM520N-GL привязка к соте сбрасывается при перезагрузке.
+- Для RM520N-GL в QModem указаны уведомления +CMTI после AT+CNMI=2,1,0,0,0. После перезагрузки настройку повторяют.
+- Команды изменения интерфейсов и PCIe приведены для справки. До записи определите модель, прошивку и используемую шину.
+- По данным поддержки Quectel, RM520NGLAP-M20-SGASA работает только по PCIe, а серия RM520NGLAA поддерживает USB и PCIe. Названия RM520N-GL недостаточно для проверки совместимости с USB.
+- По данным Quectel, QNWLOCK common/5g не поддерживает привязку NSA. Производитель рекомендует QNWLOCK только для испытаний.
+- В примечаниях к RM520NGLAAR01A07M4G на форуме Quectel указаны ограничения обычной регистрации в RUS/IRN и предупреждение об откате. Это относится к конкретной прошивке.
 
-## Quectel EC25 / EG25 / EP06 / EM12 LTE command corpus
+## Команды Quectel EC25 / EG25 / EP06 / EM12 LTE
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+QENG="servingcell"` | cell.telemetry | **READ** | Serving-cell detail; exact response fields differ across EC/EP/EM firmware. | a field report common Quectel profiles |
-| `AT+QENG="neighbourcell"` | cell.telemetry | **READ** | Neighbour-cell scan/report. | a field report/QModem |
-| `AT+QCAINFO` | radio.ca | **READ** | Carrier aggregation state and component carriers. | a field report/QModem |
-| `AT+QNWINFO` | radio.serving | **READ** | RAT/band/channel/operator summary. | a field report/QModem |
-| `AT+QRSRP` | radio.signal | **READ** | Per-branch LTE RSRP on supported firmware. | a field report |
-| `AT+QTEMP` | hardware.temperature | **READ** | Temperature sensors on supported Quectel firmware. | a field report/QModem |
-| `AT+QCFG="band"` | radio.band | **READ** | Read Quectel legacy band masks. | a field report EP06/EM12 |
-| `AT+QCFG="band",<gw-mask>,<lte-mask>,<td-mask>[,<effect>]` | radio.band | **MUTATING** | Write legacy Quectel band masks. Exact argument count/semantics are firmware-specific. | a field report common Quectel profiles |
-| `AT+QCFG="band",0,<lte-mask>,0,1` | radio.band | **MUTATING** | EM12-G form used by current another modem manager profile to replace LTE mask. | a field report EM12-G profile |
-| `AT+QCFG="nwscanmode"` | radio.mode | **READ** | Read legacy network scan mode. | a field report/QModem |
-| `AT+QCFG="nwscanmode",0` | radio.mode | **MUTATING** | Auto mode on EP06-E field profile. | a field report EP06-E |
-| `AT+QCFG="nwscanmode",2` | radio.mode | **MUTATING** | WCDMA-only on EP06-E field profile. | a field report EP06-E |
-| `AT+QCFG="nwscanmode",3` | radio.mode | **MUTATING** | LTE-only on EP06-E field profile. | a field report EP06-E |
-| `AT+QCFG="usbnet"` | transport.composition | **READ** | Read USB network mode. | a field report/QModem |
-| `AT+QCFG="usbnet",<mode>` | transport.composition | **HIGH** | Change USB network mode; exact mode values are model/firmware-specific. | QModem/a field report safety model |
-| `AT+QCCID` | sim.iccid | **READ** | ICCID on many Quectel LTE firmwares. | a field report common Quectel |
-| `AT+CUSD=1,<code>[,<dcs>]` | ussd | **MUTATING** | Generic USSD request. EP06-E/EG06-E are field-recorded as not returning a network response despite command acceptance; do not generalize to EP06-A. | a field report quirks |
-| `AT+CUSD=2` | ussd | **MUTATING** | Cancel USSD session. | generic AT / a field report USSD service |
+| `AT+QENG="servingcell"` | cell.telemetry | **READ** | Обслуживающая сота. Поля ответа различаются у прошивок EC, EP и EM. | Общие профили Quectel из отчёта |
+| `AT+QENG="neighbourcell"` | cell.telemetry | **READ** | Поиск соседних сот. | Отчёт и QModem |
+| `AT+QCAINFO` | radio.ca | **READ** | Состояние агрегации и составляющие несущие. | Отчёт и QModem |
+| `AT+QNWINFO` | radio.serving | **READ** | Технология связи, диапазон, канал и оператор. | Отчёт и QModem |
+| `AT+QRSRP` | radio.signal | **READ** | RSRP по цепям LTE при поддержке прошивкой. | Отчёт пользователя |
+| `AT+QTEMP` | hardware.temperature | **READ** | Датчики температуры при поддержке прошивкой Quectel. | Отчёт и QModem |
+| `AT+QCFG="band"` | radio.band | **READ** | Чтение масок диапазонов ранних моделей Quectel. | Отчёт по EP06/EM12 |
+| `AT+QCFG="band",<gw-mask>,<lte-mask>,<td-mask>[,<effect>]` | radio.band | **MUTATING** | Запись масок ранних моделей Quectel. Число и назначение аргументов зависят от прошивки. | Общие профили Quectel из отчёта |
+| `AT+QCFG="band",0,<lte-mask>,0,1` | radio.band | **MUTATING** | Вариант замены маски LTE на EM12-G из профиля другого менеджера. | Профиль EM12-G из отчёта |
+| `AT+QCFG="nwscanmode"` | radio.mode | **READ** | Чтение режима поиска сети на ранних моделях. | Отчёт и QModem |
+| `AT+QCFG="nwscanmode",0` | radio.mode | **MUTATING** | Автовыбор в профиле EP06-E. | Отчёт по EP06-E |
+| `AT+QCFG="nwscanmode",2` | radio.mode | **MUTATING** | Только WCDMA в профиле EP06-E. | Отчёт по EP06-E |
+| `AT+QCFG="nwscanmode",3` | radio.mode | **MUTATING** | Только LTE в профиле EP06-E. | Отчёт по EP06-E |
+| `AT+QCFG="usbnet"` | transport.composition | **READ** | Текущий сетевой режим USB. | Отчёт и QModem |
+| `AT+QCFG="usbnet",<mode>` | transport.composition | **HIGH** | Смена сетевого режима USB. Коды зависят от модели и прошивки. | Ограничения QModem и отчёт |
+| `AT+QCCID` | sim.iccid | **READ** | ICCID на многих прошивках Quectel LTE. | Общие данные по Quectel |
+| `AT+CUSD=1,<code>[,<dcs>]` | ussd | **MUTATING** | Запрос USSD. У EP06-E и EG06-E модем принимал команду, но ответа сети не было. Для EP06-A нужна отдельная проверка. | Особенности из отчёта |
+| `AT+CUSD=2` | ussd | **MUTATING** | Завершение сеанса USSD. | Стандартные AT-команды и отчёт о службе USSD |
 
-### Transport / behavior notes
+### Подключение и особенности работы
 
-- other scripts's historical EP06 2c7c:0306 record carries ttyUSB2 AT and ttyUSB3 SMS hints; these are observations, not stable roles.
-- EP06-E field evidence: no GSM radio; nwscanmode 0=Auto, 2=WCDMA, 3=LTE.
-- EM12-G uses a different/larger LTE band mask than EP06-E and a QCFG=band write form with the final apply flag.
-- Shared Quectel command names do not imply identical masks, field positions or supported modes across EC25/EP06/EM12.
-- EP06-E/EG06-E USSD unsupported observation is deliberately scoped to those E variants.
-- Telegram reports working ModemManager/mmcli USSD on an unspecified EP06 in QMI mode, conflicting with the existing EP06-E/EG06-E raw-CUSD negative field evidence. Keep capability variant/control-path dependent.
+- В старом скрипте для EP06 2c7c:0306 указаны ttyUSB2 для AT и ttyUSB3 для SMS. Номера портов могут меняться.
+- У проверенного EP06-E нет GSM. В nwscanmode 0 означает автовыбор, 2 — WCDMA, 3 — LTE.
+- У EM12-G маска LTE длиннее, чем у EP06-E. При записи QCFG=band последним указывается флаг применения.
+- У EC25, EP06 и EM12 одноимённые команды могут различаться масками, порядком полей и доступными режимами.
+- Отсутствие ответа USSD отмечено именно для модификаций EP06-E и EG06-E.
+- В Telegram сообщили об успешном USSD через ModemManager/mmcli на EP06 в режиме QMI без указания модификации. Прямой CUSD на EP06-E/EG06-E ответа не дал. Важны и вариант модема, и способ управления.
 
-## Fibocom FM350 / RW350 MediaTek command corpus
+## Команды Fibocom FM350 / RW350 на MediaTek
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+GTACT?` | radio.mode_band | **READ** | Read RAT/preference/band selection. | a field report/QModem |
-| `AT+GTACT=?` | radio.capability | **READ** | Read accepted RAT and UMTS/LTE/NR band values; used to distinguish 5G-capable and GL-16/RW350 4G-only variants sharing IDs. | a field report FM350 |
-| `AT+GTACT=<rat>[,<pref1>,<pref2>[,<bands>]]` | radio.mode_band | **MUTATING** | Change RAT and/or bands. Field tests show active PDP may become dead while IP remains assigned; reconnect is required. | a field report FM350 |
-| `AT+GTCCINFO?` | cell.telemetry | **READ** | Serving and neighbour-cell/carry information for FM350 family. | a field report/QModem |
-| `AT+GTCAINFO?` | radio.ca | **READ** | Carrier aggregation: PCC:<band>,<pci>,<earfcn>,<dl_bw>,[<ul_bw>,]<dl_mimo>,...,<rsrp> and SCC<n>:<state>,<ul_cfg>,<band>,<pci>,<earfcn>,<dl_bw>,... (state 2 = in use). Band coded 100+B (103 = B3), 5000+n or 500+n (5078 = n78); widths in 200 kHz steps (50 = 10 MHz). RRC idle: no PCC. The PCC field count differs between firmwares (an extra ul_bw); the first four fields agree. MedveModem reads it with the metrics (r90), under QModem through its send_at. | QModem Fibocom wrappers |
-| `AT+ECELL` | cell.telemetry | **READ** | Serving cell: the timing advance (TA), cell id, RAT and other radio fields. TA is a coarse round-trip step, not an exact distance; its use is in watching TA and the radio values change over time while an antenna is turned (Alpha 2). Our bench, 2026-11-16 (modems/fibocom-fm350.md): per cell RAT, cell id, TAC, MCC, MNC, PCI, RSRP and RSRQ indexes, RSRP and RSRQ in quarter dB, TA (empty in idle), three more fields, EARFCN. | a router maker's firmware modeminfo FM350 poll set (an outside audit, 2026-11-14) |
-| `AT+GTPKGVER?` | device.firmware | **READ** | The firmware package version, a field of its own beside the revision (AT+CGMR); never used to identify the modem. The parser waits for a real FM350 answer. | a router maker's firmware modeminfo FM350 poll set (an outside audit, 2026-11-14) |
-| `AT+ETHERMAL?` | hardware.temperature | **READ** | Temperature/thermal report used in current FM350 template. | a field report FM350 templates |
-| `AT+GTUSBMODE?` | transport.composition | **READ** | Read USB composition. Tested FM350 USB reports modes 40/41. | a field report/QModem |
-| `AT+GTUSBMODE=<mode>` | transport.composition | **HIGH** | Change Fibocom USB composition; model-generation-specific and can re-enumerate. | QModem Fibocom wrappers |
-| `AT+GTDUALSIM?` | sim.switch | **READ** | Read active SIM slot on tested FM350. | a field report/QModem |
-| `AT+GTDUALSIM=<slot>` | sim.switch | **MUTATING** | Switch SIM slot where supported. | QModem/a field report |
-| `AT+SIMTYPE?` | sim.type | **READ** | Distinguish physical USIM/eSIM on tested FM350 slot implementation. | a field report quirks/simslot |
-| `AT+ICCID` | sim.iccid | **READ** | Read ICCID. | a field report/QModem |
-| `AT+GTPKGVER?` | identity.firmware | **READ** | Read Fibocom firmware package version. | a field report FM350 templates |
-| `AT+CUSD=?` | ussd | **READ** | Firmware advertises CUSD capability on tested FM350, but that does not imply working supplementary services. | a field report field test |
-| `AT+CUSD=1,<code>[,<dcs>]` | ussd | **UNSUPPORTED OBSERVED** | Exhaustively field-tested on 0e8d:7126/7127 without useful response; retained to document the failure mode. | a field report quirks |
-| `AT+GTFCCLOCKGEN` | radio.fcc | **READ** | Request Fibocom FCC unlock challenge in other scripts hostless path. | other scripts create_hostless.sh |
-| `AT+GTFCCLOCKVER=<response>` | radio.fcc | **MUTATING** | Submit computed FCC unlock response; other scripts treats +GTFCCLOCKVER: 1 as success. | other scripts create_hostless.sh |
-| `AT+GTRXPATHEN=<rat>,<mask>` | radio.antenna-path | **EXPERIMENTAL** | Enable selected FM350 RX paths for per-antenna diagnostics; Telegram PoC uses masks 1/2/4/8 and must restore 15 (all paths). | Telegram field attachment fm350_antenna_scan.sh |
-| `AT+CESQ` | radio.signal | **READ** | Extended signal query used by the FM350 HSPA parser and per-RX-path diagnostic; community parser maps HSPA RSCP/EcNo from CESQ raw fields. | Telegram field parser + antenna-scan attachments |
-| `AT+CCHO="A0000005591010FFFFFFFF8900000100"` | sim.euicc | **READ** | Open a logical channel to the eUICC ISD-R. FM350-GL answers the bare channel number ("1") without the +CCHO: prefix. Only one tty of the modem accepts it and its number changes on re-enumeration; the other AT ports answer AT but swallow CCHO without any reply. A probe must close the channel it opened. | a field report esim.sh / esim-apdu-bridge.sh (v3.2.2) |
-| `AT+CGLA=<channel>,<length>,"<apdu>"` | sim.euicc | **MUTATING** | Send one APDU on the open logical channel. <length> counts the hex characters of the APDU (27.007); FM350 does not answer a byte count. An empty answer is a lost exchange (port taken, re-enumeration), not an empty card response. | a field report esim.sh / esim-apdu-bridge.sh (v3.2.2) |
-| `AT+CCHC=<channel>` | sim.euicc | **MUTATING** | Close a logical channel. The card has a handful of channels; one leaked by a killed operation makes the next CCHO go unanswered on every port, which reads as "no eSIM". Closing channels 1..4 recovers without a power cycle (verified on FM350). | a field report esim.sh / esim-apdu-bridge.sh (v3.2.2) |
-| `AT+GTESIMCFG=0,0,0` | sim.euicc | **HIGH** | Listed as "Unlock ESIM" in QModem's Fibocom command menu. Semantics and persistence are not documented in the reviewed sources; reference only until a vendor manual or hardware test explains it. | QModem at_commands_en.json |
+| `AT+GTACT?` | radio.mode_band | **READ** | Технология связи, приоритеты и выбранные диапазоны. | Отчёт и QModem |
+| `AT+GTACT=?` | radio.capability | **READ** | Допустимые технологии и диапазоны UMTS, LTE и NR. Помогает различить модемы 5G и версии GL-16/RW350 только с 4G при одинаковых идентификаторах. | Отчёт по FM350 |
+| `AT+GTACT=<rat>[,<pref1>,<pref2>[,<bands>]]` | radio.mode_band | **MUTATING** | Смена технологии или диапазонов. При сохранении IP-адреса трафик через PDP может остановиться. Требуется переподключение. | Отчёт по FM350 |
+| `AT+GTCCINFO?` | cell.telemetry | **READ** | Обслуживающая и соседние соты, несущие семейства FM350. | Отчёт и QModem |
+| `AT+GTCAINFO?` | radio.ca | **READ** | Агрегация. Формат `PCC:<band>,<pci>,<earfcn>,<dl_bw>,[<ul_bw>,]<dl_mimo>,...,<rsrp>` и `SCC<n>:<state>,<ul_cfg>,<band>,<pci>,<earfcn>,<dl_bw>,...`. Состояние 2 означает использование. Диапазон кодируется как 100+B (103 = B3), 5000+n или 500+n (5078 = n78). Шаг ширины 200 кГц (50 = 10 МГц). При простое RRC нет PCC. Поле ul_bw зависит от прошивки, первые четыре поля совпадают. С r90 MedveModem читает данные вместе с метриками, в QModem через send_at. | Функции QModem для Fibocom |
+| `AT+ECELL` | cell.telemetry | **READ** | Обслуживающая сота. Опережение передачи TA косвенно отражает задержку сигнала, но не даёт точного расстояния. В Alpha 2 при повороте антенны можно отслеживать изменение TA и сигнала. На стенде 16.11.2026 (modems/fibocom-fm350.md) получили технологию, ID соты, TAC, MCC, MNC, PCI, индексы RSRP и RSRQ, их значения с шагом ¼ дБ, TA (при простое пусто), ещё три поля и EARFCN. | Опрос FM350 в modeminfo прошивки роутера, внешний аудит 14.11.2026 |
+| `AT+GTPKGVER?` | device.firmware | **READ** | Версия пакета прошивки хранится отдельно от ревизии (AT+CGMR). Для идентификации модема её не используют. Обработчику нужен пример реального ответа FM350. | Опрос FM350 в modeminfo прошивки роутера, внешний аудит 14.11.2026 |
+| `AT+ETHERMAL?` | hardware.temperature | **READ** | Показания термодатчиков в шаблоне FM350. | Шаблоны FM350 из отчёта |
+| `AT+GTUSBMODE?` | transport.composition | **READ** | Текущий режим USB. На FM350 наблюдали 40 и 41. | Отчёт и QModem |
+| `AT+GTUSBMODE=<mode>` | transport.composition | **HIGH** | Смена набора интерфейсов Fibocom. Зависит от поколения и может вызвать повторное обнаружение USB. | Функции QModem для Fibocom |
+| `AT+GTDUALSIM?` | sim.switch | **READ** | Активный слот SIM на проверенном FM350. | Отчёт и QModem |
+| `AT+GTDUALSIM=<slot>` | sim.switch | **MUTATING** | Переключение слота SIM при наличии поддержки. | QModem и отчёт |
+| `AT+SIMTYPE?` | sim.type | **READ** | Различение физической USIM и eSIM на проверенном FM350. | Отчёт, quirks/simslot |
+| `AT+ICCID` | sim.iccid | **READ** | Чтение ICCID. | Отчёт и QModem |
+| `AT+GTPKGVER?` | identity.firmware | **READ** | Версия пакета прошивки Fibocom. | Шаблоны FM350 из отчёта |
+| `AT+CUSD=?` | ussd | **READ** | На проверенном FM350 прошивка объявляет поддержку CUSD. Работу дополнительных услуг это не гарантирует. | Испытания пользователя |
+| `AT+CUSD=1,<code>[,<dcs>]` | ussd | **UNSUPPORTED OBSERVED** | На 0e8d:7126/7127 многочисленные проверки не дали полезного ответа. Команда приведена для описания сбоя. | Особенности из отчёта |
+| `AT+GTFCCLOCKGEN` | radio.fcc | **READ** | Запрос проверочного значения для разблокировки FCC в стороннем скрипте Fibocom (режим hostless). | Сторонний скрипт create_hostless.sh |
+| `AT+GTFCCLOCKVER=<response>` | radio.fcc | **MUTATING** | Отправка рассчитанного ответа FCC. Скрипт считает +GTFCCLOCKVER: 1 признаком успеха. | Сторонний скрипт create_hostless.sh |
+| `AT+GTRXPATHEN=<rat>,<mask>` | radio.antenna-path | **EXPERIMENTAL** | Выбор приёмных цепей FM350 для проверки антенн. В примере из Telegram используются маски 1, 2, 4 и 8. Обязательно вернуть 15 (все цепи). | Вложение Telegram fm350_antenna_scan.sh |
+| `AT+CESQ` | radio.signal | **READ** | Расширенные данные сигнала для HSPA и диагностики цепей FM350. В примере сообщества RSCP и EcNo рассчитываются из полей CESQ. | Вложения Telegram с обработчиком и проверкой антенн |
+| `AT+CCHO="A0000005591010FFFFFFFF8900000100"` | sim.euicc | **READ** | Открытие логического канала ISD-R на eUICC. FM350-GL возвращает только номер («1») без +CCHO:. Команду принимает один порт tty, номер которого может меняться. Другие отвечают на AT, но игнорируют CCHO. После проверки закрыть открытый канал. | Отчёт, esim.sh / esim-apdu-bridge.sh (v3.2.2) |
+| `AT+CGLA=<channel>,<length>,"<apdu>"` | sim.euicc | **MUTATING** | Передача одной APDU по открытому каналу. Параметр `<length>` задаёт число шестнадцатеричных символов (27.007). На длину в байтах FM350 не отвечает. Пустой ответ указывает на потерю обмена, например при занятом порте или повторном обнаружении. | Отчёт, esim.sh / esim-apdu-bridge.sh (v3.2.2) |
+| `AT+CCHC=<channel>` | sim.euicc | **MUTATING** | Закрытие логического канала. Их число ограничено. Если прерванная операция оставила канал открытым, CCHO может молчать на всех портах, создавая впечатление отсутствия eSIM. На FM350 закрытие каналов 1–4 восстановило связь без отключения питания. | Отчёт, esim.sh / esim-apdu-bridge.sh (v3.2.2) |
+| `AT+GTESIMCFG=0,0,0` | sim.euicc | **HIGH** | В меню QModem для Fibocom указано «Unlock ESIM». Действие и сохранение результата не описаны. До проверки документации или устройства — только для справки. | QModem at_commands_en.json |
 
-### Transport / behavior notes
+### Подключение и особенности работы
 
-- QModem records FM350/FM350R USB as RNDIS and PCIe variants as MBIM. Treat bus as a first-class part of the profile.
-- a field report field evidence for USB 0e8d:7126/7127 reports only GTUSBMODE 40/41 compositions, both RNDIS, and uses a dedicated fibocom netifd protocol.
-- GTACT band changes can leave L3 configuration looking alive while traffic is dead; reconnect the interface rather than assuming an AT success means a usable session.
-- 0e8d:7127 eUICC is field-confirmed; GTDUALSIM/SIMTYPE are used for slot/type handling.
-- USSD is field-confirmed non-working on the tested 7126/7127 firmware even after encoding/RAT/port permutations.
-- other scripts treats 0e8d:7126/7127 in its hostless/ECM connection path and uses historical fixed comm-port offsets 1/3 plus an FCC challenge-response. QModem/a field report describe the tested USB compositions as RNDIS; preserve the source distinction rather than collapsing the labels.
-- Telegram field evidence shows GTUSBMODE 40/41 mapping to 0e8d:7127/7126 on one a router maker's firmware test firmware, with control/AT/SMS sharing one ACM endpoint per composition. This is strong lease/arbitration evidence, not a stable tty map.
-- A community antenna-scan PoC actively changes GTRXPATHEN and restores mask 15 on exit; it is an Expert diagnostic, not a background metric.
-- eSIM over AT: lpac 2.3.0's native AT driver stalls on FM350-GL (es10b_prepare_download stops at exactly 240 s; the driver's persistent at_expect buffer desynchronizes on long CGLA chains). The only download field-confirmed to finish on FM350 ran lpac with LPAC_APDU=stdio and a bridge sending short CCHO/CGLA/CCHC exchanges.
-- lpac's stdio APDU driver is broken in the v2.3.0 release (a request is treated as a failure before the answer is read; upstream fix 977c324, 2025-11-02, after the release). A stdio bridge needs lpac 2.2.x or a build with that fix.
-- In the fibocom/RNDIS USB composition FM350 has no cdc-wdm node: eUICC access is AT-only. QModem records PCIe FM350 as MBIM; eUICC access over MBIM on PCIe is not field-verified.
-- With an empty eUICC the fibocom dial protocol retries registration every ~70 s and holds the AT port, starving a profile download on the same port; the dialer must be paused for the operation (a profile download also needs uplink to the SM-DP+).
-- The FM350 eUICC is slow on Store-Data: a profile download may need up to 10 minutes.
-- After a profile is enabled FM350 performs the SGP.22 REFRESH itself; no CFUN reset is needed (unlike SDX55-based T99W175).
-- A SIM slot switch re-enumerates the modem and FM350 resets its band mask to all bands: saved bands and APN are re-applied after it.
-- eUICC-capable IDs in field use: 0e8d:7127 (eUICC confirmed on hardware) and 0e8d:7126.
+- По данным QModem, USB-версии FM350/FM350R используют RNDIS, версии PCIe — MBIM. В профиле нужно указывать шину.
+- В отчёте по USB 0e8d:7126/7127 отмечены только GTUSBMODE 40 и 41, оба с RNDIS. В netifd используется отдельный протокол fibocom.
+- После смены диапазонов через GTACT сетевые настройки могут сохраниться при полной остановке трафика. В таком случае требуется переподключить интерфейс, даже если AT-команда вернула успех.
+- На 0e8d:7127 подтверждена eUICC. Для выбора слота и определения типа карты используются GTDUALSIM и SIMTYPE.
+- На проверенных прошивках 7126/7127 USSD не заработал даже при смене кодировки, технологии связи и порта.
+- В старых скриптах 0e8d:7126/7127 обслуживаются как hostless/ECM со смещениями портов 1/3 и проверкой FCC. В QModem и отчёте USB-интерфейсы определены как RNDIS. Термины относятся к разным источникам.
+- В Telegram для одной тестовой прошивки роутера указаны GTUSBMODE 40/41 и соответствующие 0e8d:7127/7126. Управление, AT и SMS делили один порт ACM. Доступ нужно согласовывать, а номера tty определять заново.
+- В примере сообщества проверка антенн меняет GTRXPATHEN и при выходе возвращает маску 15. Это ручная диагностика для специалистов. В фоновый опрос её включать нельзя.
+- На FM350-GL встроенный AT-драйвер lpac 2.3.0 зависал на es10b_prepare_download ровно через 240 с. Буфер at_expect терял синхронизацию в длинных цепочках CGLA. Загрузку удалось завершить с LPAC_APDU=stdio и мостом для коротких обменов CCHO/CGLA/CCHC.
+- В lpac 2.3.0 драйвер stdio для APDU сообщает об ошибке до чтения ответа. Исправление 977c324 вышло 02.11.2025 после релиза. Мосту нужен lpac 2.2.x или сборка с исправлением.
+- В режиме USB fibocom/RNDIS у FM350 отсутствует cdc-wdm, поэтому eUICC доступна только через AT. Для PCIe в QModem указан MBIM. Доступ к eUICC через него ещё не проверяли.
+- При пустой eUICC протокол fibocom повторяет регистрацию примерно раз в 70 с и занимает AT-порт, мешая загрузке профиля. На время операции подключение приостанавливают. Доступ к SM-DP+ должен сохраниться через другой канал.
+- FM350 медленно выполняет Store-Data на eUICC. Загрузка профиля может занять до 10 минут.
+- После включения профиля FM350 самостоятельно выполняет REFRESH по SGP.22. Сброс CFUN, необходимый для T99W175 на SDX55, здесь не требуется.
+- При смене слота SIM модем определяется заново. FM350 разрешает все диапазоны, поэтому сохранённую маску и APN применяют повторно.
+- С eUICC встречаются 0e8d:7127 (проверено на устройстве) и 0e8d:7126.
 
-## Fibocom L850 / L860 Intel XMM command corpus
+## Команды Fibocom L850 / L860 на Intel XMM
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+XACT?` | radio.mode_band | **READ** | Read XMM RAT/preference/band selection. | a field report XMM profiles |
-| `AT+XACT=?` | radio.capability | **READ** | Read supported XMM modes/bands. | a field report XMM templates |
-| `AT+XACT=<rat>,<pref1>,<pref2>,<bands>` | radio.mode_band | **MUTATING** | Change RAT/band selection. Current profile preserves the existing band tail because a shorter form can reset choices. | a field report L850/L860 |
-| `AT+XLEC?` | radio.ca | **READ** | LTE aggregation/component-carrier report. | a field report XMM |
-| `AT+XMCI=1` | cell.telemetry | **MUTATING** | Enable/request XMM cell information. Kept separate from passive polling because it changes reporting behavior on some stacks. | a field report XMM / a router maker's firmware ownership lessons |
-| `AT+RSRP?` | radio.signal | **READ** | Per-branch RSRP. | a field report XMM templates |
-| `AT+RSRQ?` | radio.signal | **READ** | Per-branch RSRQ. | a field report XMM templates |
-| `AT+XCCINFO?` | cell.telemetry | **READ** | XMM cell information query where firmware supports it. | a field report XMM profiles |
-| `at@errc:pcell_scell_measurement_info()` | radio.diagnostic | **READ** | Intel engineering measurement view of primary/secondary cells/antenna branches. | a field report XMM templates |
-| `at@nvm:cal_usbmode.num?` | transport.composition | **READ** | Read XMM USB composition NVM value. | a field report XMM |
-| `AT+GTUSBMODE=0` | transport.composition | **HIGH** | Legacy Fibocom composition switch attempt; L860 fw 18600/18601 may reject it. | a field report modemswitch |
-| `at@nvm:cal_usbmode.num=0` | transport.composition | **HIGH** | Set USB composition NVM on L860 firmware where GTUSBMODE was removed. | a field report modemswitch |
-| `at@store_nvm(cal_usbmode)` | nv.parameters | **HIGH** | Persist cal_usbmode; without this store, the selected mode is lost on reboot. | a field report modemswitch |
-| `at@sic:freq_lock(0,3,<band>,1,<earfcn>,<pci>)` | cell.lock | **HIGH** | Write-only LTE cell/frequency lock. Requires flight-mode/reset sequence. | a field report L850/L860 |
-| `at@sic:freq_lock(0,3,255,0,4294967295,65535)` | cell.lock | **MUTATING** | Clear XMM frequency/cell lock using firmware sentinel values. | a field report L850/L860 |
-| `AT+CFUN=4` | radio.power | **MUTATING** | Flight mode used before XMM freq_lock changes. | a field report L850/L860 |
-| `AT+CFUN=15` | reset | **HIGH** | Intel full reset used after freq_lock; may re-enumerate USB. | a field report L850/L860 |
-| `AT+CFUN=1` | reset | **HIGH** | Normal radio enable, but field evidence on L860-GL-16 fw 18601 shows it can leave endless network search when used to finish freq_lock; use context-specific recipe. | a field report field report |
-| `AT+GTDUALSIM?` | sim.switch | **READ** | Fibocom SIM-slot query on supported XMM variants. | a field report templates |
-| `AT@nvm:dyn_uta_3.data[2]?` | sms.diagnostic | **READ** | Read the NVM byte whose bit 2 (mask 0x04) a field report tied to SMS reception: 2 = no SMS, 6 = SMS received (fw 18500.5001.00.05.27.30, CustPack 001.035). | 4PDA field report 2026-12-13 |
-| `AT@nvm:dyn_uta_3.data[2]=6` | sms.repair | **HIGH** | Set bit 2 to restore SMS reception; lost at a power cycle without the store below. Manual only, never automatic. | 4PDA field report 2026-12-13 |
-| `AT@store_nvm(dyn_uta_3)` | sms.repair | **HIGH** | Persist dyn_uta_3 («Committed to NVM flash... OK»); the value then survives a power cycle. | 4PDA field report 2026-12-13 |
+| `AT+XACT?` | radio.mode_band | **READ** | Технология связи, приоритеты и диапазоны XMM. | Профили XMM из отчёта |
+| `AT+XACT=?` | radio.capability | **READ** | Доступные режимы и диапазоны XMM. | Шаблоны XMM из отчёта |
+| `AT+XACT=<rat>,<pref1>,<pref2>,<bands>` | radio.mode_band | **MUTATING** | Изменение технологии и диапазонов. Профиль сохраняет последнюю часть списка диапазонов, поскольку короткая запись способна сбросить выбор. | Отчёт по L850/L860 |
+| `AT+XLEC?` | radio.ca | **READ** | Агрегация LTE и составляющие несущие. | Отчёт по XMM |
+| `AT+XMCI=1` | cell.telemetry | **MUTATING** | Включение или запрос информации о сотах XMM. На некоторых системах меняет порядок выдачи данных, поэтому выполняется отдельно от пассивного опроса. | Опыт управления XMM на прошивке роутера |
+| `AT+RSRP?` | radio.signal | **READ** | RSRP по приёмным цепям. | Шаблоны XMM из отчёта |
+| `AT+RSRQ?` | radio.signal | **READ** | RSRQ по приёмным цепям. | Шаблоны XMM из отчёта |
+| `AT+XCCINFO?` | cell.telemetry | **READ** | Сведения о сотах XMM при поддержке прошивкой. | Профили XMM из отчёта |
+| `at@errc:pcell_scell_measurement_info()` | radio.diagnostic | **READ** | Инженерные измерения Intel по основной и дополнительным сотам и антенным цепям. | Шаблоны XMM из отчёта |
+| `at@nvm:cal_usbmode.num?` | transport.composition | **READ** | Чтение настройки USB из NVM на XMM. | Отчёт по XMM |
+| `AT+GTUSBMODE=0` | transport.composition | **HIGH** | Старый способ смены режима Fibocom. На L860 с прошивками 18600/18601 возможен отказ. | Отчёт, modemswitch |
+| `at@nvm:cal_usbmode.num=0` | transport.composition | **HIGH** | Запись режима USB в NVM на прошивках L860, из которых удалили GTUSBMODE. | Отчёт, modemswitch |
+| `at@store_nvm(cal_usbmode)` | nv.parameters | **HIGH** | Сохранение cal_usbmode. Без сохранения режим сбрасывается при перезагрузке. | Отчёт, modemswitch |
+| `at@sic:freq_lock(0,3,<band>,1,<earfcn>,<pci>)` | cell.lock | **HIGH** | Привязка LTE к частоте или соте. Доступна только запись. Нужен переход в авиарежим и последующий сброс. | Отчёт по L850/L860 |
+| `at@sic:freq_lock(0,3,255,0,4294967295,65535)` | cell.lock | **MUTATING** | Снятие привязки XMM к частоте или соте с помощью специальных значений прошивки. | Отчёт по L850/L860 |
+| `AT+CFUN=4` | radio.power | **MUTATING** | Авиарежим перед изменением freq_lock на XMM. | Отчёт по L850/L860 |
+| `AT+CFUN=15` | reset | **HIGH** | Полный сброс Intel после freq_lock. Устройство может заново определиться по USB. | Отчёт по L850/L860 |
+| `AT+CFUN=1` | reset | **HIGH** | Обычное включение радиомодуля. На L860-GL-16 с 18601 после freq_lock может вызвать бесконечный поиск сети. Порядок завершения зависит от версии. | Отчёт об испытаниях |
+| `AT+GTDUALSIM?` | sim.switch | **READ** | Проверка слота SIM на поддерживаемых Fibocom XMM. | Шаблоны из отчёта |
+| `AT@nvm:dyn_uta_3.data[2]?` | sms.diagnostic | **READ** | Чтение байта NVM. На прошивке 18500.5001.00.05.27.30 с CustPack 001.035 пользователь связал бит 2 (маска 0x04) с приёмом SMS. При значении 2 сообщения не приходили, при 6 приходили. | Отчёт 4PDA от 13.12.2026 |
+| `AT@nvm:dyn_uta_3.data[2]=6` | sms.repair | **HIGH** | Установка бита 2 для восстановления приёма SMS. Без сохранения ниже эффект теряется при отключении питания. Только вручную. | Отчёт 4PDA от 13.12.2026 |
+| `AT@store_nvm(dyn_uta_3)` | sms.repair | **HIGH** | Сохранение dyn_uta_3 («Committed to NVM flash... OK»). Значение сохраняется при отключении питания. | Отчёт 4PDA от 13.12.2026 |
 
-### Transport / behavior notes
+### Подключение и особенности работы
 
-- other scripts records 8087:095a and 2cb7:000b as XMM compositions with historical ttyACM0 AT / ttyACM2 SMS hints; 2cb7:0007 is another observed composition.
-- XACT values used by current L850/L860 profile: 1=3G, 2=4G, 4=3G+4G/Auto; 3G bands are plain numbers, LTE bands are 100+band.
-- L860 fw 18600/18601 may require direct NVM cal_usbmode writes because GTUSBMODE was removed.
-- Cell lock is effectively write-only; the profile remembers what it wrote because firmware does not provide a matching read form.
-- The CFUN completion sequence is firmware-sensitive: CFUN=15 is a documented field workaround after freq_lock on affected L860.
-- Telegram kernel/syslog captures for 8087:095a repeatedly show ttyACM and CDC-NCM functions disappearing and returning during initialization; multiple hotplug/setup passes can belong to one physical attachment lifecycle.
-- A live modem-diag capture shows ttyACM0/1/2 plus wwan0/1/2, with only wwan0 active. Multiple USB network functions are not equivalent to multiple usable sessions.
+- В сторонних скриптах 8087:095a и 2cb7:000b отмечены как XMM. В старых записях для AT указан ttyACM0, для SMS — ttyACM2. Встречался также 2cb7:0007.
+- Для L850/L860 в XACT 1 означает 3G, 2 — 4G, 4 — 3G+4G или автовыбор. Диапазоны 3G задаются номером, для LTE к номеру прибавляется 100.
+- На L860 с прошивкой 18600/18601 после удаления GTUSBMODE может потребоваться прямая запись cal_usbmode в NVM.
+- Привязку к соте можно только записать. Профиль запоминает переданное значение, поскольку прошивка не позволяет его прочитать.
+- Завершение через CFUN зависит от прошивки. Для некоторых L860 после freq_lock пользователям помогал CFUN=15.
+- В журналах ядра и системы из Telegram для 8087:095a при запуске неоднократно исчезают и возвращаются ttyACM и CDC-NCM. Одно физическое подключение может вызвать несколько событий подключения и настройки.
+- В выводе modem-diag видны ttyACM0/1/2 и wwan0/1/2, но активен только wwan0. Число сетевых функций USB не равно числу доступных сеансов.
 
-## Quectel RM551E-GL scoped command corpus
+## Команды Quectel RM551E-GL
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+CGMI` | identity | **READ** | Manufacturer identity from the dedicated 2c7c:0122 profile. | a field report RM551E profile |
-| `AT+CGMM` | identity | **READ** | Model identity from the dedicated profile. | a field report RM551E profile |
-| `AT+CGMR` | identity | **READ** | Firmware revision used by the dedicated profile; exact full-build scope still matters for field quirks. | a field report RM551E profile |
-| `AT+QNWINFO` | radio.serving | **READ** | Current RAT/operator/band/channel summary. | a field report RM551E profile |
-| `AT+QCAINFO` | radio.ca | **READ** | Carrier aggregation information. | a field report RM551E profile |
-| `AT+QENG="servingcell"` | cell.telemetry | **READ** | Serving-cell and radio diagnostics. | a field report RM551E profile |
-| `AT+QSPN` | sim.operator | **READ** | Service-provider name in the RM551E telemetry batch. | a field report RM551E profile |
-| `AT+QNWPREFCFG="lte_band"` | radio.band | **READ** | Read LTE band preference list. | a field report _quectel_common2 |
-| `AT+QNWPREFCFG="lte_band",<bands>` | radio.band | **MUTATING** | Set LTE band list. RM551E issue #24 reports immediate live apply; verify by read-back and keep firmware scope. | a field report issue #24 + _quectel_common2 |
-| `AT+QNWPREFCFG="nsa_nr5g_band"` | radio.band | **READ** | Read NSA NR band preference list. | a field report _quectel_common2 |
-| `AT+QNWPREFCFG="nsa_nr5g_band",<bands>` | radio.band | **MUTATING** | Set NSA NR bands. Live 77↔78 changes were field-tested on RM551EGL00AAR02A02M8G without reconnect. | a field report issue #24 |
-| `AT+QNWPREFCFG="nr5g_band"` | radio.band | **READ** | Read SA NR band preference list. | a field report _quectel_common2 |
-| `AT+QNWPREFCFG="nr5g_band",<bands>` | radio.band | **MUTATING** | Set SA NR bands; vendor-family manual says saved automatically, but Zoo retains firmware/model scope. | a field report issue #24 + Quectel family manual |
-| `AT+QNWPREFCFG="mode_pref"` | radio.mode | **READ** | Read RAT preference. | a field report _quectel_common2 |
-| `AT+QNWPREFCFG="mode_pref",<AUTO\|WCDMA\|LTE\|LTE:NR5G\|NR5G>` | radio.mode | **MUTATING** | Set RAT preference using the newer Quectel word values. | a field report _quectel_common2 |
-| `AT+QNWLOCK="common/4g"` | cell.lock | **READ** | Read LTE cell lock where firmware returns the documented form. | a field report _quectel_common2 |
-| `AT+QNWLOCK="common/4g",1,<EARFCN>,<PCI>` | cell.lock | **MUTATING** | Lock one LTE cell; EARFCN and PCI are a required pair in this recipe. | a field report _quectel_common2 |
-| `AT+QNWLOCK="common/4g",0` | cell.lock | **MUTATING** | Clear LTE cell lock. | a field report _quectel_common2 |
-| `AT+QNWLOCK="save_ctrl",1,1` | cell.lock.persistence | **HIGH** | Persist the lock across modem reboot. Persistence makes this an operator-level action. | a field report _quectel_common2 |
-| `AT+CPMS?` | sms.storage | **READ** | Read SMS storage. Issue #28 captured CPMS? stuck in D state during one data freeze; the command is read-only but repeated concurrent AT access is part of the firmware-specific contention evidence. | a field report issue #28 |
+| `AT+CGMI` | identity | **READ** | Производитель из профиля 2c7c:0122. | Отчёт по профилю RM551E |
+| `AT+CGMM` | identity | **READ** | Модель из специального профиля. | Отчёт по профилю RM551E |
+| `AT+CGMR` | identity | **READ** | Ревизия прошивки из профиля. Для анализа особенностей важен полный номер сборки. | Отчёт по профилю RM551E |
+| `AT+QNWINFO` | radio.serving | **READ** | Технология, оператор, диапазон и канал. | Отчёт по профилю RM551E |
+| `AT+QCAINFO` | radio.ca | **READ** | Данные об агрегации несущих. | Отчёт по профилю RM551E |
+| `AT+QENG="servingcell"` | cell.telemetry | **READ** | Диагностика обслуживающей соты и радиосвязи. | Отчёт по профилю RM551E |
+| `AT+QSPN` | sim.operator | **READ** | Имя оператора при опросе RM551E. | Отчёт по профилю RM551E |
+| `AT+QNWPREFCFG="lte_band"` | radio.band | **READ** | Список предпочтительных диапазонов LTE. | Отчёт, _quectel_common2 |
+| `AT+QNWPREFCFG="lte_band",<bands>` | radio.band | **MUTATING** | Выбор диапазонов LTE. В отчёте №24 на RM551E настройка применилась сразу. Проверьте результат чтением и запишите версию прошивки. | Отчёт №24 и _quectel_common2 |
+| `AT+QNWPREFCFG="nsa_nr5g_band"` | radio.band | **READ** | Список диапазонов NR в режиме NSA. | Отчёт, _quectel_common2 |
+| `AT+QNWPREFCFG="nsa_nr5g_band",<bands>` | radio.band | **MUTATING** | Выбор диапазонов NR NSA. На RM551EGL00AAR02A02M8G переходы 77↔78 проверили без переподключения. | Отчёт №24 |
+| `AT+QNWPREFCFG="nr5g_band"` | radio.band | **READ** | Список диапазонов NR в режиме SA. | Отчёт, _quectel_common2 |
+| `AT+QNWPREFCFG="nr5g_band",<bands>` | radio.band | **MUTATING** | Выбор диапазонов NR SA. По руководству настройки сохраняются автоматически. Применимость проверяют для конкретной модели и прошивки. | Отчёт №24 и руководство Quectel |
+| `AT+QNWPREFCFG="mode_pref"` | radio.mode | **READ** | Приоритет технологий связи. | Отчёт, _quectel_common2 |
+| `AT+QNWPREFCFG="mode_pref",<AUTO\|WCDMA\|LTE\|LTE:NR5G\|NR5G>` | radio.mode | **MUTATING** | Выбор технологии с помощью текстовых значений новых моделей Quectel. | Отчёт, _quectel_common2 |
+| `AT+QNWLOCK="common/4g"` | cell.lock | **READ** | Чтение привязки LTE, если прошивка возвращает описанный формат. | Отчёт, _quectel_common2 |
+| `AT+QNWLOCK="common/4g",1,<EARFCN>,<PCI>` | cell.lock | **MUTATING** | Привязка к одной соте LTE. Нужны оба параметра, EARFCN и PCI. | Отчёт, _quectel_common2 |
+| `AT+QNWLOCK="common/4g",0` | cell.lock | **MUTATING** | Снятие привязки LTE. | Отчёт, _quectel_common2 |
+| `AT+QNWLOCK="save_ctrl",1,1` | cell.lock.persistence | **HIGH** | Сохранение привязки после перезагрузки. Требует решения оператора. | Отчёт, _quectel_common2 |
+| `AT+CPMS?` | sms.storage | **READ** | Чтение хранилища SMS. В отчёте №28 при остановке трафика CPMS? завис в состоянии D. Сам запрос только читает данные, но повторные одновременные обращения к AT-порту могут конфликтовать на этой прошивке. | Отчёт №28 |
 
-### Transport / behavior notes
+### Подключение и особенности работы
 
-- QModem records RM551E-GL USB modes QMI/GobiNet/ECM/MBIM/RNDIS/NCM and PCIe modes QMI/GobiNet/MBIM. These are reference rows, not a claim about the live composition.
-- The dedicated a field report USB 2c7c:0122 profile obtains the current VID:PID from the active sysfs modem path and uses profile helpers for protocol resolution; fixed tty numbering is not identity.
-- Issue #24: RM551EGL00AAR02A02M8G applied LTE/NR QNWPREFCFG writes live; read-back was more reliable than trusting an empty successful sms_tool write response.
-- Issue #28: on RM551EGL00AAR02A02M8G_01.001.01.001 over USB/qmiraw, periodic AT polling correlated with a much higher data-session freeze rate. ModemManager was inhibited and the application owned AT ports.
-- Issue #28 also reports a similar failure previously seen on another host over PCIe/MHI, supporting a firmware-level hypothesis but not proving a universal RM551E defect.
-- The shared profile intentionally does not implement common/5g cell lock without confirmed live application. Do not synthesize a 5G lock preset from command discovery alone.
+- QModem перечисляет для RM551E-GL по USB QMI/GobiNet/ECM/MBIM/RNDIS/NCM и по PCIe QMI/GobiNet/MBIM. Фактический набор интерфейсов нужно проверить на устройстве.
+- В профиле USB 2c7c:0122 VID:PID определяют по текущему пути в sysfs, а протокол — функциями профиля. Номера tty не идентифицируют устройство.
+- В отчёте №24 на RM551EGL00AAR02A02M8G настройки LTE/NR через QNWPREFCFG вступали в силу сразу. Повторное чтение надёжнее пустого ответа sms_tool об успехе.
+- В отчёте №28 на RM551EGL00AAR02A02M8G_01.001.01.001 через USB/qmiraw при регулярном опросе AT передача данных зависала значительно чаще. ModemManager был приостановлен, портами управляло приложение.
+- Автор №28 наблюдал похожий сбой на другом устройстве с PCIe/MHI. Возможна ошибка прошивки, но оснований распространять вывод на все RM551E нет.
+- В общем профиле нет привязки common/5g без подтверждения её работы на устройстве. Одного обнаружения команды недостаточно для добавления настройки 5G.
 
-## Extended vendor corpus
+## Дополнительные команды производителей
 
-The tables above are curated family-specific knowledge. The much larger normalized QModem and other scripts corpora remain searchable in [AT-REFERENCE.md](AT-REFERENCE.md). Commands from that appendix are not automatically inherited by every model of the same vendor.
+Здесь приведены сведения по конкретным семействам. Более обширные таблицы QModem и сторонних скриптов доступны в [справочнике](AT-REFERENCE.md). Применимость каждой команды зависит от модели.

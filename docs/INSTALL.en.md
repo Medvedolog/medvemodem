@@ -115,4 +115,4 @@ uci commit medvemodem
 
 ## 5. Troubleshooting an undetected modem
 
-Collect `medvemodem diag quick`, `ubus call medvemodem status`, `logread -e medvemodem`, `logread -e ModemManager` and the exact firmware version. Never publish raw logs with SIM identifiers, credentials or private numbers. For field diagnostics see the bench tools and the [modem zoo](modem-zoo/README.md).
+Collect `medvemodem diag quick`, `ubus call medvemodem status`, `logread -e medvemodem`, `logread -e ModemManager` and the exact firmware version. Never publish raw logs with SIM identifiers, credentials or private numbers. For field diagnostics see the bench tools and the [modem zoo](modem-zoo/README.en.md).

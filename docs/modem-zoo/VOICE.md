@@ -1,37 +1,36 @@
-# Voice calls: what can call, how the neighbours do it (2026-11-10)
+# Голосовые вызовы через модем · 10.11.2026
 
-The owner asked which bench modem can make a voice call and how the neighbours do it. Nothing here is bench-validated:
-it is the vendors' documentation, the neighbours' code (behaviour only) and the field notes. To be checked on the stand.
+[← Модемный зоопарк](README.md) · **Русский** · [English](VOICE.en.md)
 
-## What a call needs
+Какие модемы могут звонить и как это устроено в других проектах? Здесь собраны документация производителей, описания работы программ и отчёты пользователей. На стенде эти сведения пока не проверяли.
 
-1. Voice allowed by the firmware: data-card firmwares often strip it (CS voice off, no IMS profile).
-2. A network for it: 2G/3G circuit-switched, or VoLTE (the operator's IMS profile in the modem).
-3. A sound path, for talking only: USB audio (UAC) or PCM (Quectel), audio over a serial port (SIMCom `AT+CPCMREG`, old
-   Huawei sticks with voice unlocked). Without it a call still connects and rings the other phone, in silence.
+## Что нужно для звонка
 
-`ATD<number>;` (the semicolon makes it a voice call) or ModemManager's `--voice-create-call` places it; `ATH` or
-`mmcli -c N --hangup` ends it. `mmcli -m N` lists a Voice interface when ModemManager can call through the modem.
+1. Поддержка голоса в прошивке. У модемов для передачи данных часто отключена голосовая связь CS или отсутствует профиль IMS.
+2. Подходящая сеть. В 2G/3G вызов идёт с коммутацией каналов, для VoLTE нужен профиль IMS оператора в модеме.
+3. Для разговора нужен звуковой канал. Это может быть USB Audio (UAC), PCM у Quectel или последовательный порт у SIMCom (`AT+CPCMREG`) и старых Huawei с разблокированным голосом. Без него телефон абонента зазвонит, но звука не будет.
 
-## The zoo
+Для набора используют `ATD<number>;` (точка с запятой обозначает голосовой вызов) или `--voice-create-call` в ModemManager. Завершить звонок можно через `ATH` или
+`mmcli -c N --hangup`. Если ModemManager может звонить через модем, в выводе `mmcli -m N` виден интерфейс Voice.
 
-| Model | Calls | Sound | Note |
+## Возможности модемов
+
+| Модель | Звонки | Звук | Примечание |
 |---|---|---|---|
-| Quectel EC25 / EG25 / EC21, EP06, EM12, RM500Q / RM520N | yes (`ATD…;`, VoLTE with IMS) | UAC or PCM | the most voice-capable in the zoo |
-| SIMCom SIM7600 | yes | over a serial port (`AT+CPCMREG`) | |
-| Huawei E171 / E173 / E1550 / E1752 (3G) | only with a voice-unlocked firmware | a serial port | the `chan_dongle` path |
-| ZTE MF192, MF100 (3G) | maybe over 3G, MTS firmware may block | unlikely | to try: `mmcli -m N`, `ATD…;` |
-| Foxconn T99W175, Dell DW5821e, Fibocom FM350 | unlikely (laptop WWAN firmware) | no | |
-| HiLink sticks, UFI / M150-4, MTS 8810FT | no (a router inside) | no | |
+| Quectel EC25 / EG25 / EC21, EP06, EM12, RM500Q / RM520N | Да (`ATD…;`, VoLTE при наличии IMS) | UAC или PCM | Наиболее широкая поддержка голоса в подборке |
+| SIMCom SIM7600 | Да | Через последовательный порт (`AT+CPCMREG`) | |
+| Huawei E171 / E173 / E1550 / E1752 (3G) | Только с разблокированным голосом в прошивке | Последовательный порт | Через `chan_dongle` |
+| ZTE MF192, MF100 (3G) | Возможно по 3G, прошивка МТС может блокировать вызовы | Маловероятно | Для проверки — `mmcli -m N`, `ATD…;` |
+| Foxconn T99W175, Dell DW5821e, Fibocom FM350 | Маловероятно из-за прошивки WWAN для ноутбуков | Нет | |
+| Модемы HiLink, UFI / M150-4, МТС 8810FT | Нет, внутри работает роутер | Нет | |
 
-## The neighbours
+## Как реализовано в других проектах
 
-- another modem manager: no calls; shows a VoLTE on/off flag for one MeiG (2dee:4d57).
-- QModem: stable none; main has experimental VoIP/SIP for AW1000, RM520N, RG500Q (the modem's voice to SIP), not taken.
-- luci-app-sms-tool-js: logs incoming calls (RING, the caller's number); its service holds an AT port.
-- Asterisk `chan_dongle`: old Huawei 3G sticks with voice unlocked, sound over a serial port.
+- В другом менеджере вызовов нет. Для одной модели MeiG (2dee:4d57) показывается состояние VoLTE.
+- В стабильной версии QModem вызовов нет. В main экспериментально передают голос модема в SIP на AW1000, RM520N и RG500Q. В MedveModem это решение не переносили.
+- luci-app-sms-tool-js записывает входящие звонки (RING и номер звонящего). Служба занимает AT-порт.
+- Asterisk с `chan_dongle` работает со старыми модемами Huawei 3G при разблокированном голосе. Звук передаётся по последовательному порту.
 
-## For MedveModem
+## Перспективы MedveModem
 
-Not telephony. A possible later feature: an alert by a missed call (the router calls the owner, hangs up after a few
-rings): no sound needed, works on any modem that takes `ATD…;`. Waits for a bench modem that calls.
+Рассматривается оповещение пропущенным вызовом. Роутер набирает владельца и через несколько гудков завершает звонок. Звуковой канал не нужен, достаточно поддержки `ATD…;`. Идею ещё предстоит проверить на модеме с голосовой связью.

@@ -1,466 +1,463 @@
-# Modem Zoo — Telegram field notes
+# Модемный зоопарк · Наблюдения из Telegram
 
-> Field evidence from two user-provided public Telegram exports dated 2026-10-01.
-> No raw chat bodies are mirrored here. A field report is not MedveModem hardware verification.
+[← Модемный зоопарк](README.md) · **Русский** · [English](TELEGRAM-FIELD-NOTES.en.md)
 
-The exports contain 34,739 messages. Automated indexing selected 1,090 technically relevant
-messages for search/provenance; only the observations below were promoted into the curated Zoo layer.
+> В основе подборки две предоставленные пользователем выгрузки открытых чатов Telegram от 01.10.2026.
+> Переписку целиком не публикуем. Наблюдения пользователей требуют отдельной проверки на стенде MedveModem.
 
-## Confidence model
+Из 34 739 сообщений для поиска и сверки источников автоматически отобрали 1 090 технических записей. В справочник вошли только перечисленные ниже наблюдения.
 
-- live-diagnostic / live-kernel-log — captured device or kernel state;
-- developer-field-report — explicit maintainer/developer observation on real hardware;
-- multi-report / multi-device — repeated observations, still scoped by firmware/hardware;
-- community-recipe — useful field method requiring independent validation;
-- contradictory — evidence disagrees; Zoo keeps both sides;
-- externally-corroborated — chat observation independently matched to upstream/vendor material.
+## Как оценивать данные
 
-## Privacy / provenance
+- live-diagnostic / live-kernel-log — снимок состояния устройства или журнал ядра.
+- developer-field-report — наблюдение разработчика на реальном устройстве.
+- multi-report / multi-device — повторные наблюдения на конкретных прошивках и оборудовании.
+- community-recipe — способ, предложенный сообществом. Требует независимой проверки.
+- contradictory — противоречивые данные. Приводим обе версии.
+- externally-corroborated — есть независимое подтверждение в материалах проекта или производителя.
 
-- ordinary participants are not named in curated evidence;
-- public project handles may be retained when technically relevant;
-- message id/date/attachment are kept as provenance pointers;
-- opaque firmware/calibration binaries from chats are not copied into the repository.
+## Источники и конфиденциальность
 
-## Cross-family architecture lessons
+- Имена участников обсуждений не приводятся.
+- Названия публичных проектов могут сохраняться, если важны для понимания.
+- Для поиска первоисточника указаны номер сообщения, дата и вложение.
+- Файлы прошивок и калибровок неизвестного происхождения в репозиторий не копируются.
+
+## Общие выводы для разных семейств
 
 ### owner-conflict-qmi-proto-vs-mm
 
-**Confidence:** `developer-interpretation-with-counterexample` · **Risk:** `operational`
+**Достоверность:** `developer-interpretation-with-counterexample` · **Риск:** `operational`
 
-One other scripts attributes a broken image to concurrent qmi-proto and ModemManager ownership, while a later report notes a router maker's firmware can use qmicli, MM and COM ports together when roles are coordinated.
+В одном проекте сбой образа связали с одновременным управлением через qmi-proto и ModemManager. Позже на прошивке роутера показали совместную работу qmicli, MM и COM-портов при согласованных ролях.
 
-**Details:**
-- Best interpretation: duplicate network/control ownership is the problem, not the mere presence of qmicli and MM.
+**Подробности:**
+- Вероятная причина — два процесса одновременно управляют одной сетью или ресурсом. Само наличие qmicli и MM этому не мешает.
 
-**MedveModem implications:**
-- Arbitration must be per resource/operation, not per executable name.
+**Выводы для MedveModem:**
+- Согласовывать доступ к конкретному ресурсу для каждой операции независимо от имени программы.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 940556, 2025-12-05, other scripts
-- tg-lte-modemy-2026-10-01 msg 1420878, 2026-06-12, other scripts
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 940556, 2025-12-05, сторонние скрипты
+- tg-lte-modemy-2026-10-01 · сообщение 1420878, 2026-06-12, сторонние скрипты
 
 ### mmcli-ussd-qmi-field-test
 
-**Confidence:** `community-multi-model-test` · **Risk:** `reference`
+**Достоверность:** `community-multi-model-test` · **Риск:** `reference`
 
-A community script reports working USSD through ModemManager mmcli 3GPP USSD methods on EP06, T77W968 and T99W175 in QMI setups.
+В скрипте сообщества USSD работал через методы 3GPP USSD в ModemManager (mmcli) на EP06, T77W968 и T99W175 с QMI.
 
-**Details:**
-- The literal script uses mmcli -m any, unsuitable for MedveModem multi-modem semantics; the useful evidence is the MM-owned USSD path.
+**Подробности:**
+- В примере используется mmcli -m any. Для нескольких модемов нужен явный выбор устройства. Важна сама возможность отправки через MM.
 
-**MedveModem implications:**
-- Prefer owner API when MM owns the modem rather than opening raw AT concurrently.
+**Выводы для MedveModem:**
+- Если модемом управляет MM, использовать его API без параллельного открытия AT-порта.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 1340412, 2026-05-06, ITDog Chat
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 1340412, 2026-05-06, ITDog Chat
 
 ## Foxconn T99W175 / SDX55
 
 ### t99-9025-live-qmi-mm
 
-**Confidence:** `live-diagnostic` · **Risk:** `read`
+**Достоверность:** `live-diagnostic` · **Риск:** `read`
 
-A live T99W175 snapshot at 05c6:9025 shows cdc-wdm0, ttyUSB0..3, qmi_wwan, ModemManager connected state and DELL/Snapdragon X55 identity on F0.6.0.0.6.GC.004.
+В диагностике T99W175 с 05c6:9025 видны cdc-wdm0, ttyUSB0..3, qmi_wwan, подключение в ModemManager и идентификатор DELL/Snapdragon X55. Прошивка F0.6.0.0.6.GC.004.
 
-**Details:**
-- Concrete evidence that QMI data/control and MM device management can coexist in a coordinated stack.
+**Подробности:**
+- Пример совместной работы управления устройством через MM и канала QMI для данных и команд.
 
-**MedveModem implications:**
-- Resolve owner/protocol from bound driver + MM object + physical topology.
+**Выводы для MedveModem:**
+- Определять менеджер и протокол по драйверу, объекту MM и схеме физического подключения.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 891880, 2026-09-08
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 891880, 2026-09-08
 
 ### t99-00b7-sms-multi-device
 
-**Confidence:** `multi-device-developer-field-report` · **Risk:** `reference`
+**Достоверность:** `multi-device-developer-field-report` · **Риск:** `reference`
 
-other scripts roughly ten T99W175 units operated in 00B7 with SMS working on all of them.
+В стороннем проекте работали около десяти T99W175 в режиме 00B7. Все принимали SMS.
 
-**Details:**
-- Stronger than a single anecdote but not every firmware/customer combination is identified.
+**Подробности:**
+- Результат повторялся, но известны не все версии прошивок и профили заказчика.
 
-**MedveModem implications:**
-- Treat 00B7 as a strong SMS-capable candidate, not an unconditional capability.
+**Выводы для MedveModem:**
+- Для 00B7 поддержка SMS вероятна. Нужна проверка на конкретном устройстве.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 1379725, 2026-05-22, other scripts
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 1379725, 2026-05-22, сторонние скрипты
 
 ### t99-composition-port-variance
 
-**Confidence:** `contradictory-field-reports` · **Risk:** `high-mutating-reenumeration`
+**Достоверность:** `contradictory-field-reports` · **Риск:** `high-mutating-reenumeration`
 
-T99 composition labels do not guarantee the same serial behavior across firmware: one report had 00B3 with usable ttyUSB and 90D5 without serial ports; another F0.6.0.0.6 unit gained 00B7 functions but AT ports remained unresponsive.
+На T99 режим 00B3 давал рабочие ttyUSB, а при 90D5 последовательных портов не было. На другом модеме с F0.6.0.0.6 появились функции 00B7, но AT-порты не отвечали.
 
-**Details:**
-- The second case used imported composition artifacts, so mismatch is plausible.
+**Подробности:**
+- Во втором случае использовались перенесённые настройки интерфейсов. Возможна несовместимость.
 
-**MedveModem implications:**
-- After composition change verify endpoints and a proven AT response instead of trusting the label.
+**Выводы для MedveModem:**
+- После смены режима проверить наличие портов и получить корректный ответ на известный AT-запрос.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 45948, 2024-12-05
-- tg-modemy-2026-10-01 msg 512881, 2026-02-26
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 45948, 2024-12-05
+- tg-modemy-2026-10-01 · сообщение 512881, 2026-02-26
 
 ### t99-single-at-port-contention
 
-**Confidence:** `developer-diagnosis-with-live-repro` · **Risk:** `operational`
+**Достоверность:** `developer-diagnosis-with-live-repro` · **Риск:** `operational`
 
-A live 05c6:9025 session shows interleaved/corrupted AT replies when atinout shares the T99W175 command port with other consumers; a router maker's firmware attributes this to the family exposing one COM/AT path and concurrent readers.
+На 05c6:9025 ответы AT смешивались и искажались при совместном использовании порта T99W175 программой atinout и другими процессами. По объяснению разработчиков прошивки роутера несколько процессов читали один COM/AT-порт.
 
-**Details:**
-- Repeated AT^CA_INFO? requests returned echoes/fragments of other commands, intermittent ERROR, and eventually correct CA output.
-- a router maker's firmware recommends using the stack's serialized sms_tool path instead of raw concurrent atinout access.
+**Подробности:**
+- При повторах AT^CA_INFO? приходили эхо и фрагменты чужих команд, иногда ERROR и лишь затем правильные данные об агрегации.
+- Разработчики прошивки рекомендуют ставить запросы в очередь через sms_tool вместо одновременной работы через atinout.
 
-**MedveModem implications:**
-- T99 status, SMS, diagnostics and Expert AT must share one broker/lease rather than open the tty independently.
-- A syntactically corrupted reply is evidence of ownership/contention, not necessarily modem firmware failure.
+**Выводы для MedveModem:**
+- Опрос T99, SMS, диагностика и ручные AT-команды должны получать доступ к tty через единый диспетчер.
+- Искажённый ответ может быть следствием конкуренции за порт. Сначала исключить конфликт, затем проверять прошивку.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 879080, 2026-09-01
-- tg-modemy-2026-10-01 msg 879486, 2026-09-01, a router maker's firmware
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 879080, 2026-09-01
+- tg-modemy-2026-10-01 · сообщение 879486, 2026-09-01, прошивка роутера
 
 ### t99-cpms-post-flash-sms-kick
 
-**Confidence:** `repeated-developer-field-report` · **Risk:** `mutating-session`
+**Достоверность:** `repeated-developer-field-report` · **Риск:** `mutating-session`
 
-a router maker's firmware documents a firmware-scoped T99W175 SMS quirk: from at least F0.6.0.0.6, briefly selecting SIM storage with CPMS=SM and returning to ME makes smstools3 SMS reception work persistently until the next firmware update.
+На T99W175 как минимум с F0.6.0.0.6 кратковременный выбор памяти SIM через CPMS=SM и возврат к ME восстанавливал приём SMS в smstools3 до следующего обновления прошивки.
 
-**Details:**
-- smstools3 continuously selects ME storage, so the field recipe only needs a one-shot AT+CPMS="SM","SM","SM"; the daemon returns storage to ME.
-- The report says the effect survives reboot, power loss, composition changes and customer changes, but should remain scoped to tested firmware.
+**Подробности:**
+- smstools3 сам выбирает ME. В описанном случае хватило однократной AT+CPMS="SM","SM","SM", после которой служба вернула ME.
+- По отчёту эффект сохранялся после перезагрузки, отключения питания, смены интерфейсов и профиля заказчика. Проверены только указанные прошивки.
 
-**MedveModem implications:**
-- Represent this as a one-shot, firmware-scoped SMS backend initialization with verification, not a generic periodic AT preset.
-- CPMS changes must use the same AT lease as the SMS daemon.
+**Выводы для MedveModem:**
+- Если применять, то однократно при инициализации SMS на проверенной прошивке с контролем результата. Периодический запуск исключить.
+- Согласовывать доступ к AT для CPMS со службой SMS.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 256020, 2025-09-01, a router maker's firmware
-- tg-modemy-2026-10-01 msg 256216, 2025-09-02, a router maker's firmware
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 256020, 2025-09-01, прошивка роутера
+- tg-modemy-2026-10-01 · сообщение 256216, 2025-09-02, прошивка роутера
 
 ## Foxconn T77W968 / DW5821e
 
 ### t77-f1052-gc-rfnv-recipe
 
-**Confidence:** `developer-community-recipe` · **Risk:** `destructive`
+**Достоверность:** `developer-community-recipe` · **Риск:** `destructive`
 
-A a router maker's firmware recipe scoped to T77W968 F1.0.0.5.2 documents GC profile selection, SBFS policy handling and replacing active RFNV 00028874 with stock 2-antenna/4-antenna variants.
+Для T77W968 с F1.0.0.5.2 описаны выбор профиля GC, работа с правилами SBFS и замена активного RFNV 00028874 штатными файлами для двух или четырёх антенн.
 
-**Details:**
-- MCFG? reads current profile and MCFG=? lists profile IDs; the GC numeric selector must be discovered on-device.
-- fx.zip contains 00028874_2ant and 00028874_4ant reference blobs; Zoo records existence but does not mirror calibration binaries.
+**Подробности:**
+- MCFG? показывает текущий профиль, MCFG=? — список идентификаторов. Номер GC определяют на самом устройстве.
+- В fx.zip есть 00028874_2ant и 00028874_4ant. Калибровочные файлы здесь не публикуются.
 
-**MedveModem implications:**
-- RFNV manipulation is recovery/expert knowledge, never automatic init.
+**Выводы для MedveModem:**
+- Изменение RFNV допустимо только при сервисном восстановлении. Автоматический запуск запрещён.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 176593, 2025-06-01, attachment fx.zip, a router maker's firmware
-- tg-lte-modemy-2026-10-01 msg 563905, 2025-07-09, other scripts
-- tg-lte-modemy-2026-10-01 msg 565030, 2025-07-09, other scripts
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 176593, 2025-06-01, вложение fx.zip, прошивка роутера
+- tg-lte-modemy-2026-10-01 · сообщение 563905, 2025-07-09, сторонние скрипты
+- tg-lte-modemy-2026-10-01 · сообщение 565030, 2025-07-09, сторонние скрипты
 
 ### t77-hotplug-resource-ownership
 
-**Confidence:** `developer-field-description` · **Risk:** `operational`
+**Достоверность:** `developer-field-description` · **Риск:** `operational`
 
-other scripts hotplug logic that reauthorizes USB, binds serial functions, stops/restarts smstools3 around replug, and changes T77 interface binding by customer mode.
+При подключении сторонние скрипты повторно авторизуют USB, привязывают последовательные порты, останавливают и запускают smstools3. Привязка интерфейсов T77 зависит от CUSTOMER.
 
-**Details:**
-- smstools3 restart is explicitly used to avoid an unreleased COM port.
-- Customer 2 may unbind extra cdc-wdm and bind it as serial; customer 1 may be shifted to QMI for ModemManager.
+**Подробности:**
+- Перезапуск smstools3 нужен для освобождения COM-порта.
+- При CUSTOMER 2 дополнительный cdc-wdm иногда перепривязывают как последовательный порт. При CUSTOMER 1 возможен переход на QMI для ModemManager.
 
-**MedveModem implications:**
-- Serial consumers need central lease/release around re-enumeration.
+**Выводы для MedveModem:**
+- При повторном обнаружении выдачу и освобождение портов нужно координировать централизованно.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 620280, 2025-08-02, other scripts
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 620280, 2025-08-02, сторонние скрипты
 
 ### t77-live-mbim-to-qmi-transition
 
-**Confidence:** `live-kernel-log` · **Risk:** `operational`
+**Достоверность:** `live-kernel-log` · **Риск:** `operational`
 
-A captured 413c:81d7 boot trace shows the same T77W968 first bound as cdc_mbim and then rebound as qmi_wwan while ttyUSB0..3 were recreated.
+Журнал загрузки 413c:81d7 показывает, как один T77W968 сначала получил cdc_mbim, затем qmi_wwan, а ttyUSB0..3 создались заново.
 
-**Details:**
-- cdc_mbim first exposes cdc-wdm0/wwan0; a few seconds later it unregisters, qmi_wwan binds the same control/data role, and serial endpoints return.
-- another modem manager recognizes t77w968 after the transition and ModemManager receives add/remove/add events.
+**Подробности:**
+- Сначала cdc_mbim создаёт cdc-wdm0/wwan0. Через несколько секунд он отключается, его роль принимает qmi_wwan и возвращаются последовательные порты.
+- Другой менеджер распознаёт t77w968 после перехода. ModemManager получает события добавления, удаления и повторного добавления.
 
-**MedveModem implications:**
-- Live driver/control plane outranks PID/customer lore.
-- Transport switch must invalidate stale endpoints and advance attachment generation.
+**Выводы для MedveModem:**
+- Фактические драйвер и канал управления важнее предположений по PID и CUSTOMER.
+- При смене подключения сбросить старые пути и увеличить счётчик подключений.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 276503, 2025-09-22, attachment syslog.log.txt
-- tg-modemy-2026-10-01 msg 169516, 2025-05-21, a router maker's firmware
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 276503, 2025-09-22, вложение syslog.log.txt
+- tg-modemy-2026-10-01 · сообщение 169516, 2025-05-21, прошивка роутера
 
 ### t77-customer2-setmode2-serial
 
-**Confidence:** `multi-report` · **Risk:** `high-mutating-reenumeration`
+**Достоверность:** `multi-report` · **Риск:** `high-mutating-reenumeration`
 
-Multiple reports describe T77 customer 2 with setmode 0 hiding serial ports while setmode 2 exposes serial functions on some USB setups.
+По нескольким отчётам на T77 с CUSTOMER 2 режим setmode 0 скрывает последовательные порты, а setmode 2 на некоторых устройствах USB делает их доступными.
 
-**Details:**
-- External USB customer2/setmode2 worked with other scripts as 1bc7:1910 in one report, while an internal M.2 path appeared as 1bc7:9905 and still lacked normal MM visibility.
+**Подробности:**
+- Внешний USB с customer2/setmode2 работал в сторонних скриптах как 1bc7:1910. Во внутреннем M.2 устройство определялось как 1bc7:9905 и по-прежнему не распознавалось штатно в MM.
 
-**MedveModem implications:**
-- Customer/setmode behavior is board/bus/firmware-specific, not a universal composition table.
+**Выводы для MedveModem:**
+- Поведение CUSTOMER и SETMODE зависит от платы, шины и прошивки.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 615630, 2025-07-31
-- tg-lte-modemy-2026-10-01 msg 615728, 2025-07-31
-- tg-lte-modemy-2026-10-01 msg 944457, 2025-12-06
-- tg-lte-modemy-2026-10-01 msg 876356, 2025-11-14, other scripts
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 615630, 2025-07-31
+- tg-lte-modemy-2026-10-01 · сообщение 615728, 2025-07-31
+- tg-lte-modemy-2026-10-01 · сообщение 944457, 2025-12-06
+- tg-lte-modemy-2026-10-01 · сообщение 876356, 2025-11-14, сторонние скрипты
 
 ### t77-f2-two-antenna-uncertain
 
-**Confidence:** `anecdotal-experimental` · **Risk:** `high`
+**Достоверность:** `anecdotal-experimental` · **Риск:** `high`
 
-A two-antenna T77W968 with F2.0xx firmware was reported with identical active, 2-ant and 4-ant 00028874 blobs and only 2CC observed; downgrade and RFNV replacement effectiveness were explicitly uncertain.
+На двухантенном T77W968 с F2.0xx файлы 00028874 для двух и четырёх антенн совпадали с активным. Наблюдалась агрегация лишь двух несущих (2CC). Польза отката и замены RFNV не доказана.
 
-**Details:**
-- The source itself marks the downgrade failure and possible replacement path as uncertain.
+**Подробности:**
+- Автор не уверен в причине неудачи отката и возможности замены.
 
-**MedveModem implications:**
-- Investigation lead only, not a supported recipe.
+**Выводы для MedveModem:**
+- Только направление для исследования. Рабочее решение не подтверждено.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 1433681, 2026-06-18, other scripts
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 1433681, 2026-06-18, сторонние скрипты
 
 ### t77-reset-network-interface-loss
 
-**Confidence:** `single-field-repro` · **Risk:** `operational`
+**Достоверность:** `single-field-repro` · **Риск:** `operational`
 
-A T77W968 field report reproduced loss of the network interface after AT^RESET while modem telemetry still showed a registered cell.
+На T77W968 удалось повторить потерю сетевого интерфейса после AT^RESET. По телеметрии регистрация в соте сохранялась.
 
-**Details:**
-- The report began with a working interface that later disappeared; manually issuing AT^RESET reproduced modem reboot followed by the missing network interface.
-- This is one device/report and does not establish a family-wide firmware defect.
+**Подробности:**
+- Изначально интерфейс работал, затем исчез. Ручной AT^RESET снова привёл к перезагрузке модема и исчезновению интерфейса.
+- Это наблюдение на одном модеме. Данных о дефекте всего семейства нет.
 
-**MedveModem implications:**
-- Reset success is not equivalent to session recovery: after re-enumeration re-resolve WDM/netdev/owner and require post-reset network success criteria.
-- UI radio telemetry must not be used as proof that the data plane is restored.
+**Выводы для MedveModem:**
+- После сброса заново определить WDM, сетевое устройство и менеджер. Восстановление подтвердить проверкой сети.
+- Показания радиомодуля в интерфейсе не подтверждают передачу данных.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 813600, 2026-07-20
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 813600, 2026-07-20
 
 ## Fibocom FM350 / RW350
 
 ### fm350-gtusbmode-dual-composition
 
-**Confidence:** `developer-field-report` · **Risk:** `operational`
+**Достоверность:** `developer-field-report` · **Риск:** `operational`
 
-a router maker's firmware test hardware on firmware 8C4A103C HP 29.24.02 5052 was observed in GTUSBMODE 40/41 with VID:PID 0e8d:7127/7126 and one shared ACM port serving control/AT/SMS in each composition.
+На тестовом устройстве с 8C4A103C HP 29.24.02 5052 режимам GTUSBMODE 40/41 соответствовали 0e8d:7127/7126. В каждом режиме управление, AT и SMS делили один ACM-порт.
 
-**Details:**
-- Historical hints: 7126 -> ttyACM1; 7127 -> ttyACM3.
-- The same physical command port serving telemetry and SMS creates a real contention case; tty numbers remain attachment-specific.
+**Подробности:**
+- В старых записях 7126 соответствует ttyACM1, а 7127 — ttyACM3.
+- Телеметрия и SMS могут конкурировать за один порт. Номера tty зависят от подключения.
 
-**MedveModem implications:**
-- Use a central port lease/broker.
-- Composition change must invalidate role mappings.
+**Выводы для MedveModem:**
+- Выдавать доступ к порту через единый диспетчер.
+- После смены режима определять назначение портов заново.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 161431, 2025-05-13, a router maker's firmware
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 161431, 2025-05-13, прошивка роутера
 
 ### fm350-ussd-negative-field
 
-**Confidence:** `repeated-developer-field-report` · **Risk:** `reference`
+**Достоверность:** `repeated-developer-field-report` · **Риск:** `reference`
 
-a router maker's firmware repeatedly reported that USSD could not be made to work on tested FM350 units, independently of the a router maker's firmware UI stack.
+Разработчики прошивки роутера несколько раз сообщали о неработающем USSD на проверенных FM350 независимо от интерфейса настройки.
 
-**Details:**
-- Repeated six days apart; still firmware/test-scope evidence, not a vendor-wide specification.
+**Подробности:**
+- Случай повторился через шесть дней. Вывод ограничен проверенными устройствами и прошивками.
 
-**MedveModem implications:**
-- Do not infer working USSD from AT+CUSD test capability alone.
+**Выводы для MedveModem:**
+- Поддержка тестового запроса AT+CUSD не гарантирует работу USSD.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 170192, 2025-05-22, a router maker's firmware
-- tg-modemy-2026-10-01 msg 173638, 2025-05-28, a router maker's firmware
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 170192, 2025-05-22, прошивка роутера
+- tg-modemy-2026-10-01 · сообщение 173638, 2025-05-28, прошивка роутера
 
 ### fm350-fcc-challenge-response
 
-**Confidence:** `multi-source-reference` · **Risk:** `high-mutating-persistent`
+**Достоверность:** `multi-source-reference` · **Риск:** `high-mutating-persistent`
 
-The chats contain the same FM350 FCC challenge/response flow independently implemented by other scripts: GTFCCLOCKGEN challenge, derived response, then GTFCCLOCKVER.
+В чатах и независимых скриптах описан одинаковый обмен FCC для FM350 — запрос GTFCCLOCKGEN, расчёт ответа и проверка GTFCCLOCKVER.
 
-**Details:**
-- Telegram gives vendor hash 3df8c719 and SHA-256 based derivation.
-- A follow-up field message gives AT+GTFCCLOCKMODE=0 as a persistent FCC-lock disable operation followed by modem reboot/replug; Zoo classifies this separately from the ordinary challenge/response unlock.
+**Подробности:**
+- В Telegram указаны значение производителя 3df8c719 и расчёт на основе SHA-256.
+- В последующем сообщении AT+GTFCCLOCKMODE=0 с перезапуском или переподключением описана как постоянное снятие блокировки FCC. Это отдельная операция, отличная от обычной проверки ответа.
 
-**MedveModem implications:**
-- Model FCC unlock as an owner-aware semantic capability, never background polling.
+**Выводы для MedveModem:**
+- Разблокировка FCC требует согласования с управляющим процессом. Исключить из фонового опроса.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 1070102, 2026-01-29
-- tg-lte-modemy-2026-10-01 msg 1070113, 2026-01-29
-- other scripts: create_hostless.sh / GTFCCLOCKGEN + GTFCCLOCKVER
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 1070102, 2026-01-29
+- tg-lte-modemy-2026-10-01 · сообщение 1070113, 2026-01-29
+- Сторонние скрипты, create_hostless.sh / GTFCCLOCKGEN + GTFCCLOCKVER
 
 ### fm350-rxpath-antenna-scan
 
-**Confidence:** `experimental-community-recipe` · **Risk:** `session-affecting`
+**Достоверность:** `experimental-community-recipe` · **Риск:** `session-affecting`
 
-A shared proof-of-concept measures FM350 receive paths separately by changing GTRXPATHEN masks and reading CESQ/GTCCINFO.
+В экспериментальном скрипте цепи приёма FM350 измеряют по отдельности, меняя маски GTRXPATHEN и читая CESQ/GTCCINFO.
 
-**Details:**
-- Masks 1/2/4/8 select individual RX paths; 15 restores all paths.
-- The script uses an EXIT/INT/TERM trap to restore 15.
-- This actively disables other RX paths and is not passive telemetry.
+**Подробности:**
+- Маски 1/2/4/8 выбирают отдельные цепи, 15 возвращает все.
+- Скрипт восстанавливает 15 через обработчик EXIT/INT/TERM.
+- Во время замера остальные цепи отключаются. Это активное вмешательство.
 
-**MedveModem implications:**
-- Expert-only diagnostic behind an exclusive lease with guaranteed restore/finally.
+**Выводы для MedveModem:**
+- Только ручная диагностика с исключительным доступом и гарантированным восстановлением при выходе.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 810694, 2026-07-18, attachment fm350_antenna_scan.sh
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 810694, 2026-07-18, вложение fm350_antenna_scan.sh
 
 ### fm350-hspa-cesq-parser
 
-**Confidence:** `community-patch-reviewed-by-maintainer` · **Risk:** `read`
+**Достоверность:** `community-patch-reviewed-by-maintainer` · **Риск:** `read`
 
-A community modeminfo patch adds FM350 HSPA parsing from CESQ; a router maker's firmware later published a modified version and requested field verification.
+В доработке modeminfo добавлен расчёт показателей HSPA для FM350 из CESQ. Разработчики прошивки опубликовали изменённую версию и запросили проверку на устройствах.
 
-**Details:**
-- Reviewed formulas: RSCP = raw - 120; Ec/No = raw/2 - 24.
-- The parser explicitly prefers CESQ over CSQ for this path.
+**Подробности:**
+- Изученные формулы — RSCP = raw - 120 и Ec/No = raw/2 - 24.
+- Для этого режима обработчик предпочитает CESQ вместо CSQ.
 
-**MedveModem implications:**
-- Keep signal formulas RAT/firmware scoped and fixture-test with captured responses.
+**Выводы для MedveModem:**
+- Учитывать технологию и прошивку. Проверять формулы на сохранённых ответах.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 819585, 2026-07-24, attachment FM350.txt.txt
-- tg-modemy-2026-10-01 msg 819626, 2026-07-24, attachment FM350_v2.txt
-- tg-modemy-2026-10-01 msg 820158, 2026-07-25, attachment INTEL_FM350, a router maker's firmware
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 819585, 2026-07-24, вложение FM350.txt.txt
+- tg-modemy-2026-10-01 · сообщение 819626, 2026-07-24, вложение FM350_v2.txt
+- tg-modemy-2026-10-01 · сообщение 820158, 2026-07-25, вложение INTEL_FM350, прошивка роутера
 
 ## Fibocom L850 / L860 (Intel XMM)
 
 ### xmm-reenumeration-retry-is-normal
 
-**Confidence:** `developer-report-plus-live-logs` · **Risk:** `operational`
+**Достоверность:** `developer-report-plus-live-logs` · **Риск:** `operational`
 
-Fibocom XMM initialization may cause several disconnect/reconnect cycles; another modem manager treats each appearance as another setup opportunity rather than a new physical modem.
+При запуске Fibocom XMM возможна серия отключений и подключений. Другой менеджер при каждом появлении повторяет настройку существующего модема.
 
-**Details:**
-- Captured L850 logs show repeated setup, cdc_ncm unregister/register, ttyACM recreation and netifd retries before connectivity.
+**Подробности:**
+- В журналах L850 до установления связи повторялись настройка, отключение и подключение cdc_ncm, создание ttyACM и попытки netifd.
 
-**MedveModem implications:**
-- Uevents are hints; topology/sysfs identity plus attachment generation define truth.
-- Debounce/rescan must tolerate event storms and transient endpoint loss.
+**Выводы для MedveModem:**
+- События ядра служат подсказкой. Устройство определяют по топологии, sysfs и номеру подключения.
+- Объединять частые события и повторять поиск при временной потере портов.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 213195, 2025-07-18, a router maker's firmware
-- tg-modemy-2026-10-01 msg 212984, 2025-07-17, attachment laatlog.txt
-- tg-modemy-2026-10-01 msg 451738, 2026-01-23, attachment log.txt
-- tg-modemy-2026-10-01 msg 771607, 2026-06-22, attachment syslog (1).log (2).txt
-- tg-modemy-2026-10-01 msg 876075, 2026-08-30, attachment syslog.log (1).txt
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 213195, 2025-07-18, прошивка роутера
+- tg-modemy-2026-10-01 · сообщение 212984, 2025-07-17, вложение laatlog.txt
+- tg-modemy-2026-10-01 · сообщение 451738, 2026-01-23, вложение log.txt
+- tg-modemy-2026-10-01 · сообщение 771607, 2026-06-22, вложение syslog (1).log (2).txt
+- tg-modemy-2026-10-01 · сообщение 876075, 2026-08-30, вложение syslog.log (1).txt
 
 ### xmm-8087-095a-live-topology
 
-**Confidence:** `live-diagnostic` · **Risk:** `read`
+**Достоверность:** `live-diagnostic` · **Риск:** `read`
 
-A live 8087:095a diagnostic shows ttyACM0/1/2 and three CDC-NCM network functions, with wwan0 active and wwan1/wwan2 down.
+На 8087:095a видны ttyACM0/1/2 и три интерфейса CDC-NCM. Активен wwan0, а wwan1 и wwan2 отключены.
 
-**Details:**
-- Only wwan0 had link/IP in the capture.
+**Подробности:**
+- Только у wwan0 были соединение и IP-адрес.
 
-**MedveModem implications:**
-- Do not treat every network function as an independent usable session.
+**Выводы для MedveModem:**
+- Проверять доступность сеанса для каждого интерфейса отдельно.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 732799, 2026-06-04, attachment modem-diag-20260604-020034.txt
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 732799, 2026-06-04, вложение modem-diag-20260604-020034.txt
 
 ### xmm-primary-lock-pci-wildcard
 
-**Confidence:** `community-multi-day-field-recipe` · **Risk:** `high-mutating`
+**Достоверность:** `community-multi-day-field-recipe` · **Риск:** `high-mutating`
 
-An L860-GL-16 report found that locking B7/EARFCN with a literal PCI left only the primary carrier and no usable internet, while PCI 65535 kept B7 primary and allowed secondary carriers to return; the state was observed stable for three days.
+На L860-GL-16 при фиксации B7/EARFCN с конкретным PCI осталась одна несущая и пропал интернет. При PCI 65535 сохранилась основная B7 и вернулись дополнительные. Связь была стабильна три дня.
 
-**Details:**
-- Reported working form: at@sic:freq_lock(0,3,107,1,3048,65535).
-- The same EARFCN with PCI 361 kept the primary but did not restore the expected secondary aggregation in that setup.
-- The follow-up says to complete the lock with AT+CFUN=15 and describes enable=0 as the unlock form.
+**Подробности:**
+- По отчёту сработала форма at@sic:freq_lock(0,3,107,1,3048,65535).
+- При том же EARFCN и PCI 361 основная несущая осталась, дополнительные не вернулись.
+- В уточнении упомянут AT+CFUN=15 для завершения и enable=0 для снятия привязки.
 
-**MedveModem implications:**
-- Treat PCI 65535 as field-observed wildcard behavior, not a universal Intel specification.
-- Cell-lock jobs need post-lock attach/traffic/CA validation and explicit rollback; command success alone is insufficient.
+**Выводы для MedveModem:**
+- В этом случае PCI 65535 означал любой PCI. Для всех устройств Intel это не подтверждено.
+- После привязки проверять регистрацию, трафик и агрегацию. Предусмотреть явный откат даже при успешном ответе команды.
 
-**Evidence:**
-- tg-modemy-2026-10-01 msg 85237, 2025-02-04
-- tg-modemy-2026-10-01 msg 85340, 2025-02-04
+**Источники:**
+- tg-modemy-2026-10-01 · сообщение 85237, 2025-02-04
+- tg-modemy-2026-10-01 · сообщение 85340, 2025-02-04
 
 ## Quectel RM520N / RM5xx
 
 ### rm520-glap-glaa-bus-split
 
-**Confidence:** `externally-corroborated-field-report` · **Risk:** `reference`
+**Достоверность:** `externally-corroborated-field-report` · **Риск:** `reference`
 
-Telegram distinguishes RM520NGLAP-M20-SGASA as PCIe-only and RM520NGLAA-M20-SGASA as USB/PCIe-capable; Quectel forum support independently confirms GLAP PCIe-only/eFuse variants cannot be converted to USB by AT command.
+По данным Telegram, RM520NGLAP-M20-SGASA работает только через PCIe, а RM520NGLAA-M20-SGASA поддерживает USB и PCIe. Поддержка Quectel подтвердила, что на вариантах GLAP с ограничением PCIe через eFuse нельзя включить USB командой AT.
 
-**Details:**
-- Do not infer USB capability from the RM520N-GL marketing name alone.
+**Подробности:**
+- Маркетингового названия RM520N-GL недостаточно для определения поддержки USB.
 
-**MedveModem implications:**
-- Exact ordering code belongs in identity/capability evidence.
+**Выводы для MedveModem:**
+- Записывать полный артикул устройства.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 857941, 2025-11-07
-- quectel-forum-rm520: Modify RM520NGLAP to have USB; RM520N-GL with PCIe interface only
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 857941, 2025-11-07
+- Форум Quectel, quectel-forum-rm520 — обсуждения включения USB на RM520NGLAP и RM520N-GL только с PCIe
 
 ### rm520-rus-irn-firmware-restriction
 
-**Confidence:** `externally-corroborated` · **Risk:** `high`
+**Достоверность:** `externally-corroborated` · **Риск:** `high`
 
-Telegram warns about regional registration restrictions on newer RM520N-GL firmware; a Quectel forum post reproduces R01A07M4G release-note language restricting normal registration in RUS and IRN and warning against downgrade.
+В Telegram сообщают о региональных ограничениях новых прошивок RM520N-GL. На форуме Quectel приведены примечания R01A07M4G об ограничении обычной регистрации в RUS и IRN и рисках отката.
 
-**Details:**
-- Scope this to affected firmware such as RM520NGLAAR01A07M4G, not the whole family.
-- Zoo does not promote community bypass recipes.
+**Подробности:**
+- Учитывать только затронутые версии, например RM520NGLAAR01A07M4G.
+- Способы обхода из обсуждений не включаются в рекомендации.
 
-**MedveModem implications:**
-- Firmware version is part of operational identity and regional compatibility.
+**Выводы для MedveModem:**
+- Версия прошивки важна для определения региональной совместимости.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 857941, 2025-11-07
-- tg-lte-modemy-2026-10-01 msg 857973, 2025-11-07
-- quectel-forum-rm520: RM520N-GL sim-card can't register / R01A07M4G release-note excerpt
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 857941, 2025-11-07
+- tg-lte-modemy-2026-10-01 · сообщение 857973, 2025-11-07
+- Форум Quectel, quectel-forum-rm520 — проблемы регистрации SIM на RM520N-GL и выдержка из примечаний R01A07M4G
 
 ### rm520-qnwlock-test-only
 
-**Confidence:** `vendor-forum-reference` · **Risk:** `experimental-mutating`
+**Достоверность:** `vendor-forum-reference` · **Риск:** `experimental-mutating`
 
-Quectel support states QNWLOCK common/5g does not support NSA cell locking and repeatedly describes QNWLOCK as a test command not recommended for commercial use.
+Поддержка Quectel указывает, что QNWLOCK common/5g не позволяет привязаться к соте NSA. QNWLOCK предназначена для испытаний и не рекомендуется для коммерческого применения.
 
-**Details:**
-- This reinforces model/firmware-scoped, experimental classification.
+**Подробности:**
+- Функция экспериментальная. Применимость зависит от модели и прошивки.
 
-**MedveModem implications:**
-- A semantic cell-lock feature needs limitation disclosure and post-lock attach validation.
+**Выводы для MedveModem:**
+- При настройке привязки показывать ограничения и проверять регистрацию после изменения.
 
-**Evidence:**
-- quectel-forum-rm520: RM520N - Cell Tower Lock; RM520N-GL NSA Cell Locking
+**Источники:**
+- Форум Quectel, quectel-forum-rm520 — привязка RM520N к базовой станции и режим NSA на RM520N-GL
 
 ## Quectel EC25 / EP06 / EM12
 
 ### ep06-ussd-path-contradiction
 
-**Confidence:** `contradictory` · **Risk:** `reference`
+**Достоверность:** `contradictory` · **Риск:** `reference`
 
-The Telegram claim that USSD works through ModemManager on an unspecified EP06 conflicts with existing EP06-E/EG06-E raw-AT field evidence where CUSD yields no usable network response.
+В Telegram сообщили об успешном USSD через ModemManager на EP06. При прямом запросе CUSD на EP06-E/EG06-E полезного ответа сети не было.
 
-**Details:**
-- Telegram does not specify EP06 regional variant or firmware.
-- Difference may be variant, firmware, RAT/network or control path; current evidence cannot decide.
+**Подробности:**
+- Модификация и версия прошивки EP06 в Telegram не указаны.
+- Причиной различий могут быть модификация, прошивка, технология, сеть или канал управления. Данных недостаточно.
 
-**MedveModem implications:**
-- Represent USSD as variant/control-path evidence, not one family-wide boolean.
+**Выводы для MedveModem:**
+- Хранить результаты по модификациям и способам управления. Общий флаг для всего семейства недостоверен.
 
-**Evidence:**
-- tg-lte-modemy-2026-10-01 msg 1340412, 2026-05-06, ITDog Chat
-- a field report-another modem manager: quirks.sh EP06-E/EG06-E negative USSD evidence
+**Источники:**
+- tg-lte-modemy-2026-10-01 · сообщение 1340412, 2026-05-06, ITDog Chat
+- Отчёт по другому менеджеру, quirks.sh — неудачные проверки USSD на EP06-E/EG06-E
 
-## What this changes architecturally
+## Что это значит для архитектуры
 
-The strongest repeated lesson is not a new AT command. It is that modem state is eventually consistent:
-USB functions re-enumerate, protocol bindings can change, command ports are shared, and external owners
-such as ModemManager/netifd/SMS daemons can hold resources at the same time. The Zoo therefore keeps
-field observations as evidence for identity generations, owner arbitration, leases, worker timeouts and
-post-action verification instead of converting chat recipes directly into automatic init logic.
+После изменения режима состояние модема обновляется поэтапно. Интерфейсы USB появляются заново, драйверы меняются, а за порты могут конкурировать ModemManager, netifd и службы SMS. Поэтому важно различать подключения, согласовывать доступ к ресурсам, ограничивать время операций и проверять результат. Примеры из чатов требуют проверки перед автоматизацией.

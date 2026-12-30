@@ -1,131 +1,133 @@
-# Foxconn T99W640 / Dell DW5934e: SDX72 AT, FTM, QCDM and NV/EFS field reference
+# Foxconn T99W640 / Dell DW5934e · Справочник SDX72 по AT, FTM, QCDM и NV/EFS
 
-**Evidence:** user-supplied 35-page technical study, revision **2.4, 2026-11-18**, compared against Retail F03X000_000_054_A00.054 / FDE2.F0.0.0.1.2 (2025-06-04), with **read-only commands tested on ENG FDE2.F0.0.0.1.2.DF.001**. The dangerous/write forms below are **reverse-engineering observations, not hardware-tested procedures**. This is firmware-dependent research, **not a MedveModem feature contract** or a 100%-complete command inventory. See the parent [T99W640 profile](foxconn-t99w640.md).
+[← Модемный зоопарк](../README.md) · **Русский** · [English](foxconn-t99w640-at-diag.en.md)
 
-## Ownership, architecture and transport (reference pp. 4–5, 11, 26, 34)
+**Источник.** Исследование на 35 страницах, версия **2.4 от 18.11.2026**. Проведено сравнение с Retail F03X000_000_054_A00.054 / FDE2.F0.0.0.1.2 от 04.06.2025. **Запросы чтения проверены на ENG FDE2.F0.0.0.1.2.DF.001**. Опасные операции и запись описаны по результатам анализа кода. **На устройстве их не проверяли.** Перечень зависит от прошивки, может быть неполным и не описывает гарантированные возможности MedveModem. См. [профиль T99W640](foxconn-t99w640.md).
 
-| Endpoint | Where / protocol | Implication |
+## Управление, архитектура и каналы связи (с. 4–5, 11, 26, 34)
+
+| Канал | Интерфейс и протокол | Что учитывать |
 | --- | --- | --- |
-| PCIe MHI: `/dev/wwan0mbim0`; USB: `/dev/cdc-wdm0` | MBIM, vendor QMI-over-MBIM AT gateway (Foxconn service `0xE3`, command `0x555D`, TLV `0x10`, subscriptions/indications) | **Not** a raw serial AT port. Needs correct transport/framing and single owning process; the documented vendor routing is **not implemented** in MedveModem. |
-| PCIe `/dev/wwan0at0`, USB e.g. `/dev/ttyUSB2` | MHI DUN / USB ACM | Retail PCIe may lack `mhi_pipe_32`, so a visible device node is not proof that AT works. Direct AT only when the manager has released the port. |
-| PCIe `/dev/wwan0qcdm0` / `/dev/mhi_DIAG`, USB e.g. `/dev/ttyUSB0` | QCDM binary Async HDLC | Separate from AT, high risk of disrupting data. PCIe DIAG may be initially dormant because the AP's diag-router starts in USB transport mode. **MedveModem does not activate DIAG, write NV/EFS or start FTM.** |
-| Processor AP | ARM64 Linux and `atfwd-daemon` | USB/PCIe composition, GPIO, GNSS, temperature, SDC, FOTA/LwM2M, OEM flags. 41 AP commands + interception of `AT+CFUN` and `AT$QCPWRDN` in the source analysis. |
-| Processor CP | Qualcomm Hexagon | 3GPP/Qualcomm/vendor RF/CA/bands/locks, UIM, NV/EFS, 34-command `ftm` dispatcher. |
+| PCIe MHI: `/dev/wwan0mbim0`; USB: `/dev/cdc-wdm0` | MBIM, фирменный шлюз AT через QMI поверх MBIM (служба Foxconn `0xE3`, команда `0x555D`, TLV `0x10`, подписки и уведомления) | Это не обычный последовательный AT-порт. Нужны правильное формирование кадров и единственный управляющий процесс. Маршрутизация производителя в MedveModem **не реализована**. |
+| PCIe `/dev/wwan0at0`, USB e.g. `/dev/ttyUSB2` | MHI DUN / USB ACM | В Retail на PCIe может отсутствовать `mhi_pipe_32`. Наличие узла устройства не гарантирует работу AT. Прямой доступ возможен только после освобождения порта менеджером. |
+| PCIe `/dev/wwan0qcdm0` / `/dev/mhi_DIAG`, USB e.g. `/dev/ttyUSB0` | Двоичный протокол QCDM, асинхронный HDLC | Отдельный от AT канал с высоким риском нарушения связи. DIAG на PCIe может быть неактивен, если diag-router на AP запускается в режиме USB. **MedveModem не активирует DIAG, не пишет NV/EFS и не запускает FTM.** |
+| Процессор AP | ARM64 Linux и `atfwd-daemon` | USB/PCIe, GPIO, GNSS, температура, SDC, FOTA/LwM2M, флаги OEM. В исследовании найдены 41 команда AP и перехват `AT+CFUN` и `AT$QCPWRDN`. |
+| Процессор CP | Qualcomm Hexagon | Команды 3GPP, Qualcomm и производителя для радио, агрегации, диапазонов и привязок. UIM, NV/EFS, диспетчер `ftm` на 34 команды. |
 
-**Production policy:** the existing USB MBIM profile still prefers **ModemManager** and does not claim the vendor QMI-AT gateway, an accessible serial AT channel, PCIe support, or working AT lock writes. Shared USB PID `05c6:90d5` also identifies other modems; require an accurate model match. Do not automatically probe the AT/DIAG interface, change USB compositions or inhibit/restart ModemManager.
+**Рабочие ограничения.** Профиль USB MBIM предпочитает **ModemManager**. Для него не заявлены шлюз QMI-AT производителя, доступный последовательный AT-порт, поддержка PCIe или запись привязок через AT. USB ID `05c6:90d5` встречается у других модемов. Уточните модель. Запрещены автоматический опрос AT/DIAG, смена USB-интерфейсов, приостановка и перезапуск ModemManager.
 
-## Read-only catalogue (ENG observed; Retail support can differ)
+## Запросы чтения на ENG (поддержка в Retail может отличаться)
 
-The *exact suffix matters*. A bare command is **not** presumed to be a read.
+**Проверяйте окончание команды.** Команда без параметров может менять настройки.
 
-| Topic | Query/form | Reported fields and caveats |
+| Показатель | Запрос или форма | Поля ответа и ограничения |
 | --- | --- | --- |
-| Thermals | `AT+TEMP?` | Four AP temperatures **TSENS**, **PA**, **Skin Sensor**, **Ambient Sensor**, Celsius. `AT+TEMP=?` produces ERROR. Can compare with `AT$QCTEMP` (CP temperature). Do not silently discard the existing false PA thermal fault. |
-| Chip supply, hardware | `AT$QCVOLT`, `AT+BOOT_VER?`, `AT+SECBOOT_STATUS?`, `AT+USBTYPE?` | mV, SBL/UEFI, secure boot, USB speed (UNKNOWN on PCIe). `AT+RFPIN_STATUS?`: W_DISABLE# pin, 1=RF enabled. |
-| Aggregation | `AT+CA_INFO?`, `AT+CA_ENABLE?`, `AT+ULCA?` | PCC + SCC with LTE band and MHz; CA enabled flag. **CA_ENABLE is inverted: value 0 enables CA, 1..255 disables CA**. `AT+ULCA` **without ?** clears a feature-disable file: never use as a read. |
-| LTE/NR locks | `AT+LTE_LOCK?`, `AT+NR5G_LOCK?`, `AT+WCDMA_LOCK?` | Read lock state. LTE takes **PCI first**, EARFCN second; the naked `AT+LTE_LOCK` clears the lock and is not a probe. NR write format in the static analysis is band,SCS,downlink NR-ARFCN,PCI count,PCI entries; do not infer a working write from a query. |
-| Bands / RAT | `AT+SLBAND?`, `AT+BAND_PREF?`, `AT+BAND_PRI?`, `AT+SLMODE?`, `AT+NR5G_MODE?`, `AT+UEBAND?` | Band sets, priority and supported bands. `SLMODE` uses a two-argument mode: first argument 0=temporary/1=NV; second **0..7 enumerated**, not the bitmask used by earlier SDX generations. |
-| Radio / reception | `AT+MIMOCONFIG?`, `AT+MODULATION?`, `AT+DEBUG`, `AT$QCSQ`, `AT$QCRSRP`, `AT$QCRSRQ`, `AT$QCSYSMODE` | PCC/SCC MIMO, DL/UL modulation, cell and Rx0–Rx3, RSSI/RSRP/RSRQ/SINR, active RAT. `AT+RSSI=LTE,ALL` is a read-like **parameterized** request; `AT+RSSI?` by itself gives a parameter error. Mask invalid/absent Rx values; never assume four populated chains. |
-| Antenna / TX | `AT+RX_CHAINS?`, `AT+SWITCHANT?`, `AT+ARD_ENABLE?`, `AT+QTUNER_ENABLE?`, `AT+FDIS_LTEBW?`, `AT+GNSS_BLANK?` | Receive masks/selection, diversity, tuner and LTE bandwidth. `AT+QTUNER?` is **wrong**; correct spelling is `QTUNER_ENABLE`. `AT+TX_PWR?` requires FTM and should not be polled. |
-| Power reduction | `AT+DPR_ACTIVE?`, `AT+DPR=check`, `AT+DPR_ENABLE?`, `AT+DPR_CONTROL_MODE?`, `AT+SMTP=<tech>,<band>` | FCC/CE/ISED SAR mode, AP DPR daemon, per-band TX ceilings. **Never** send `AT+DPR=rm_all`; erases the FoxNV DPR tables. |
-| UIM / eSIM | `AT+SWITCH_SLOT?`, `AT+SIMDECPIN?`, `AT+SBFS?`, `AT+WMS_ROUTE?`, `AT+MCFG?`, `AT+MCFG=?` | SIM1=0 / SIM2-eSIM=1, card detection, MBN auto-selection, incoming SMS routing. ENG has 24 MCFG profiles; Retail static listing has ~30: **do not hard-code indexes** for on-router writes. |
-| IMS / 5G | `AT+IMS_ENABLE?`, `AT+IMSTESTMODE?`, `AT+DSS_ENABLE?`, `AT+NR5G_MODE?` | Some reads may return ERROR even on supported firmware. Several corresponding writes trigger an automatic reboot. |
-| AP owner / security | `AT+CUSTOMER?`, `AT+FEATURE?`, `AT+FCC_LOCK?`, `AT+DIAG_ENABLE?`, `AT+ODIS?`, `AT+PDSHFLG?` | OEM 0/32/33/34/35/36, eSIM/FCC flag, DIAG status, ODIS identity, ramdump flag. `FCC_LOCK?` may return **without trailing OK**; no automatic timeout/retry storm. `DIAG_ENABLE?` may return ERROR under locked SDC. |
-| GNSS | `AT+FGPS?`, `AT+FGPS_OPER_MODE?`, `AT+FGPS_SUPL?`, `AT+FGPS_XTRA?`, `AT+FGPS_PIN_STATUS?` | GPS hardware on/off/status; session commands change operating state and are not background probes. |
-| Baseline 3GPP | `AT+CSQ`, `AT+CEREG?`, `AT+C5GREG?`, `AT+CGATT?`, `AT+CGDCONT?`, `AT+CGPADDR`, `AT+CGCONTRDP`, `AT+CPIN?`, `AT+CSCA?`, `AT+CPMS?`, `AT+CGSMS?` | Generic MM/3GPP fallback, not evidence of native transport availability. Avoid collecting ICCID/IMSI/IMEI unredacted. `AT+COPS=?` is a **30–90 s network scan**, not a cheap probe. |
+| Температура | `AT+TEMP?` | Четыре датчика AP — TSENS, PA, Skin Sensor и Ambient Sensor (°C). На `AT+TEMP=?` приходит ERROR. Для сравнения доступна `AT$QCTEMP` (температура CP). Известное ложное предупреждение о перегреве PA нельзя скрывать без проверки. |
+| Питание чипа и оборудование | `AT$QCVOLT`, `AT+BOOT_VER?`, `AT+SECBOOT_STATUS?`, `AT+USBTYPE?` | Напряжение в мВ, SBL/UEFI, защищённая загрузка, скорость USB (UNKNOWN для PCIe). `AT+RFPIN_STATUS?` — контакт W_DISABLE#, 1 означает включённое радио. |
+| Агрегация | `AT+CA_INFO?`, `AT+CA_ENABLE?`, `AT+ULCA?` | PCC и SCC, диапазон LTE, ширина в МГц, флаг агрегации. **CA_ENABLE имеет обратную логику. 0 включает CA, 1–255 отключают.** `AT+ULCA` **без ?** удаляет файл запрета функции. Не использовать для чтения. |
+| Привязки LTE/NR | `AT+LTE_LOCK?`, `AT+NR5G_LOCK?`, `AT+WCDMA_LOCK?` | В LTE **сначала PCI**, затем EARFCN. Команда `AT+LTE_LOCK` без параметров снимает привязку. По коду формат записи NR включает диапазон, SCS, нисходящий NR-ARFCN, число PCI и список PCI. Работа запроса не подтверждает работоспособность записи. |
+| Диапазоны и технология | `AT+SLBAND?`, `AT+BAND_PREF?`, `AT+BAND_PRI?`, `AT+SLMODE?`, `AT+NR5G_MODE?`, `AT+UEBAND?` | Наборы диапазонов, приоритеты и доступные диапазоны. У `SLMODE` первый аргумент определяет срок действия (0 временно, 1 в NV), второй — **код 0–7**. Маски прежних SDX неприменимы. |
+| Радиосвязь и приём | `AT+MIMOCONFIG?`, `AT+MODULATION?`, `AT+DEBUG`, `AT$QCSQ`, `AT$QCRSRP`, `AT$QCRSRQ`, `AT$QCSYSMODE` | MIMO PCC/SCC, модуляция DL/UL, сота и Rx0–Rx3, RSSI/RSRP/RSRQ/SINR, текущая технология. `AT+RSSI=LTE,ALL` — запрос **с параметрами**, `AT+RSSI?` возвращает ошибку аргумента. Скрывать недействительные и отсутствующие показания Rx. Задействованы не всегда все четыре цепи. |
+| Антенна и передача | `AT+RX_CHAINS?`, `AT+SWITCHANT?`, `AT+ARD_ENABLE?`, `AT+QTUNER_ENABLE?`, `AT+FDIS_LTEBW?`, `AT+GNSS_BLANK?` | Маски и выбор цепей, разнесение, тюнер и ширина полосы LTE. `AT+QTUNER?` — **ошибочное название**, верное — `QTUNER_ENABLE`. `AT+TX_PWR?` требует FTM и не подходит для опроса. |
+| Снижение мощности | `AT+DPR_ACTIVE?`, `AT+DPR=check`, `AT+DPR_ENABLE?`, `AT+DPR_CONTROL_MODE?`, `AT+SMTP=<tech>,<band>` | Режим SAR для FCC/CE/ISED, служба DPR на AP и пределы передачи по диапазонам. **Запрещено** отправлять `AT+DPR=rm_all` — команда стирает таблицы DPR в FoxNV. |
+| UIM / eSIM | `AT+SWITCH_SLOT?`, `AT+SIMDECPIN?`, `AT+SBFS?`, `AT+WMS_ROUTE?`, `AT+MCFG?`, `AT+MCFG=?` | SIM1=0, SIM2/eSIM=1, обнаружение карты, автовыбор MBN и маршрутизация входящих SMS. В ENG 24 профиля MCFG, в коде Retail около 30. **Не задавать индексы заранее** для записи с роутера. |
+| IMS / 5G | `AT+IMS_ENABLE?`, `AT+IMSTESTMODE?`, `AT+DSS_ENABLE?`, `AT+NR5G_MODE?` | Некоторые запросы возвращают ERROR даже при поддержке прошивкой. Ряд команд записи вызывает перезагрузку. |
+| Управление AP и защита | `AT+CUSTOMER?`, `AT+FEATURE?`, `AT+FCC_LOCK?`, `AT+DIAG_ENABLE?`, `AT+ODIS?`, `AT+PDSHFLG?` | OEM 0/32/33/34/35/36, флаги eSIM и FCC, состояния DIAG, ODIS и ramdump. Ответ `FCC_LOCK?` возможен **без завершающего OK**. Не запускать цикл повторов по тайм-ауту. При заблокированном SDC на `DIAG_ENABLE?` возможен ERROR. |
+| GNSS | `AT+FGPS?`, `AT+FGPS_OPER_MODE?`, `AT+FGPS_SUPL?`, `AT+FGPS_XTRA?`, `AT+FGPS_PIN_STATUS?` | Питание и состояние GPS. Команды сеанса меняют режим, для фонового опроса они не подходят. |
+| Базовые команды 3GPP | `AT+CSQ`, `AT+CEREG?`, `AT+C5GREG?`, `AT+CGATT?`, `AT+CGDCONT?`, `AT+CGPADDR`, `AT+CGCONTRDP`, `AT+CPIN?`, `AT+CSCA?`, `AT+CPMS?`, `AT+CGSMS?` | Запасной путь MM/3GPP. Доступность прямого канала не подтверждена. Скрывайте ICCID/IMSI/IMEI. `AT+COPS=?` запускает **поиск сети на 30–90 с**. |
 
-## Cell/band lock semantics (reference pp. 9, 19–21, 23)
+## Привязки к сотам и диапазонам (с. 9, 19–21, 23)
 
-| Operation | Studied syntax | Safety |
+| Операция | Изученный синтаксис | Ограничения |
 | --- | --- | --- |
-| LTE read | `AT+LTE_LOCK?` | Read-only, **only** with `?`. |
-| LTE set | `AT+LTE_LOCK=<PCI>,<EARFCN>[,<PCI>,<EARFCN> ...]` (at most 8 pairs, PCI 0..503) | **Unverified write**, firmware guard and rollback required; PCI precedes EARFCN. |
-| LTE clear | **bare** `AT+LTE_LOCK` | **Mutates** NV `/nv/item_files/modem/lte/rrc/efs/cell_lock_list`. Never offer as a query. |
-| NR read | `AT+NR5G_LOCK?` | Read-only. |
-| NR set | `AT+NR5G_LOCK=<band>,<scs>,<dl_arfcn>,<count>,<pci1>...` | **Unverified write**; SCS 0=15 kHz, 1=30 kHz; count 1..9 and PCI 0..1007. Writes `.../nr5g/RRC/pci_lock_info`. |
-| LTE/NR bands | `AT+SLBAND="<tech>",<1|2>,<bands...>` | 1=disable, **2=enable**; do not confuse with `BAND_PREF` or blindly reset other RATs. |
-| Mode set | `AT+SLMODE=<term>,<pref_mode>` | `term=0` transient / `1` in NV; second argument: 0=auto, 1=3G, 2=LTE, 3=3G+LTE, 4=NR, 5=3G+NR, 6=LTE+NR, 7=all (as reported). Avoid copying SDX55 mask logic. |
+| Чтение LTE | `AT+LTE_LOCK?` | Только чтение **лишь при наличии `?`**. |
+| Запись LTE | `AT+LTE_LOCK=<PCI>,<EARFCN>[,<PCI>,<EARFCN> ...]` (до 8 пар, PCI 0–503) | **Запись не проверена.** Нужны проверка прошивки и откат. PCI перед EARFCN. |
+| Снятие привязки LTE | `AT+LTE_LOCK` **без параметров** | **Меняет** NV `/nv/item_files/modem/lte/rrc/efs/cell_lock_list`. Не использовать как запрос. |
+| Чтение NR | `AT+NR5G_LOCK?` | Только чтение. |
+| Запись NR | `AT+NR5G_LOCK=<band>,<scs>,<dl_arfcn>,<count>,<pci1>...` | **Запись не проверена.** SCS 0 = 15 кГц, 1 = 30 кГц. Количество 1–9, PCI 0–1007. Изменяет `.../nr5g/RRC/pci_lock_info`. |
+| Диапазоны LTE/NR | `AT+SLBAND="<tech>",<1\|2>,<bands...>` | 1 отключает, **2 включает**. Отличается от `BAND_PREF`. Не сбрасывать другие технологии вслепую. |
+| Выбор режима | `AT+SLMODE=<term>,<pref_mode>` | `term=0` временно, `1` в NV. Второй аргумент по данным исследования — 0 авто, 1 3G, 2 LTE, 3 3G+LTE, 4 NR, 5 3G+NR, 6 LTE+NR, 7 все. Логика маски SDX55 не подходит. |
 
-For a future implementation: **detect this exact modem and firmware**, require confirmed control-port ownership and a non-disruptive transport, snapshot the *complete original lock state* and write back only after separate hardware validation. This is not the existing Foxconn SDX55 radio dialect.
+Для реализации нужны **точное определение модели и прошивки**, исключительное управление портом, безопасный канал связи и снимок *всех исходных привязок*. Запись допустима только после отдельных испытаний на оборудовании. Команды Foxconn SDX55 отличаются.
 
-## Non-probe traps and dangerous modes (reference pp. 5–9, 12–16, 19–25)
+## Опасные режимы и команды, непригодные для опроса (с. 5–9, 12–16, 19–25)
 
-| Exact command or family | Risk / rule |
+| Команда или семейство | Риск и ограничение |
 | --- | --- |
-| `AT+VZWRSRP?`, `AT+VZWRSRQ?` | **Known CP MHI SSR crash on ENG**. Retail parser looked similar by static inspection. **Hard blacklist**, including AT console presets/automatic probes; use `AT$QCSQ` and `AT$QCRSRP` instead. |
-| `AT+ODIS` without `?` | **Resets ODIS to factory values** (observed handler). Only `AT+ODIS?` is read; `AT+ODIS=?` is a help query, not useful for reading contents. |
-| `AT+ULCA` bare, `AT+LTE_LOCK` bare | Changes EFS / clears lock; no implicit "test" calls. |
-| `AT+FPIN=4` / `=5` | Changes/restores a **fixed set of 17 GPIOs**, including W_DISABLE#; reported `=?` syntax for modes 0..3 is obsolete. Not a generic GPIO utility. |
-| `AT+USBSWITCH=<PID>` | **Reboots module** and changes its USB composition; 62 reported profiles including 90D5 MBIM and 9091 QMI. **Never auto-switch**, especially while PCIe remains connected. |
-| `AT+CUSTOMER`, `AT+FEATURE`, `AT+DIAG_ENABLE`, `AT+URRXTX`, `AT+SDC_UNLOCK` | OEM/NV/USB/security operations; many need two-step SDC authorization, reload settings or reboot. No automatic SDC unlocking or writes. |
-| `AT+FCC_LOCK=0`, `ftm unlock_fcc` | Change/clear an internal flag, **not a valid substitute for authenticated host-side QMI FCC unlock**. No "one-command universal unlock" claims. |
-| `AT+CA_ENABLE=<value>`, `AT+MCFG=<index>`, `AT+SWITCH_SLOT=<0|1>`, `AT+DPR=rm_all` | CA flag inversion, MBN/SIM operational changes, or destructive DPR erase. Read their own current states first; no profile-driven writes. |
-| `AT+EDL`, `AT+PCIE_EDL`, `AT+FASTBOOT`, `AT+EFS_ERASE`, `AT+ERASE_IMEI`, `AT+CRASH`, `AT+RESET` | Bootloader/EDL/erase/crash/reboot hazards. No "recovery" or diagnostic preset may invoke them automatically. |
-| `AT+NV`, `AT+EFS`, `AT+FOXNV`, `AT+NV_UNLOCK` | Raw NV/EFS; arguments and read/write switches are **not interchangeable**, access may be protected. Keep reference-only, never automatic. |
+| `AT+VZWRSRP?`, `AT+VZWRSRQ?` | **На ENG подтверждён сбой CP MHI SSR.** Обработчик Retail в коде похож. **Полный запрет**, включая шаблоны консоли и автоматический опрос. Альтернативы — `AT$QCSQ` и `AT$QCRSRP`. |
+| `AT+ODIS` без `?` | **Сбрасывает ODIS до заводских значений** по данным анализа. Чтение только через `AT+ODIS?`. Запрос `AT+ODIS=?` выводит справку. |
+| `AT+ULCA` и `AT+LTE_LOCK` без параметров | Меняют EFS или снимают привязку. Пробные вызовы недопустимы. |
+| `AT+FPIN=4` / `=5` | Меняет или восстанавливает **фиксированный набор из 17 GPIO**, включая W_DISABLE#. Описанная форма `=?` для режимов 0–3 устарела. Произвольные GPIO не поддерживаются. |
+| `AT+USBSWITCH=<PID>` | **Перезапускает модуль** и меняет режим USB. Описано 62 профиля, включая 90D5 MBIM и 9091 QMI. **Запрещено автоматическое переключение**, особенно при подключённом PCIe. |
+| `AT+CUSTOMER`, `AT+FEATURE`, `AT+DIAG_ENABLE`, `AT+URRXTX`, `AT+SDC_UNLOCK` | Операции с OEM, NV, USB и защитой. Многие требуют двухэтапной авторизации SDC, повторной загрузки настроек или перезапуска. Автоматическая разблокировка SDC и запись запрещены. |
+| `AT+FCC_LOCK=0`, `ftm unlock_fcc` | Меняют внутренний флаг. **Не заменяют авторизацию FCC через QMI на стороне роутера.** Универсальной команды разблокировки нет. |
+| `AT+CA_ENABLE=<value>`, `AT+MCFG=<index>`, `AT+SWITCH_SLOT=<0\|1>`, `AT+DPR=rm_all` | Обратная логика CA, изменение режима MBN/SIM или стирание DPR. Сначала проверить текущее состояние. Запись по профилю запрещена. |
+| `AT+EDL`, `AT+PCIE_EDL`, `AT+FASTBOOT`, `AT+EFS_ERASE`, `AT+ERASE_IMEI`, `AT+CRASH`, `AT+RESET` | Риск входа в загрузчик или EDL, стирания, сбоя или перезагрузки. Автоматический вызов запрещён даже в диагностике и восстановлении. |
+| `AT+NV`, `AT+EFS`, `AT+FOXNV`, `AT+NV_UNLOCK` | Прямой доступ NV/EFS. Аргументы и переключатели чтения и записи **не взаимозаменяемы**. Возможна защита доступа. Только для справки. |
 
-## Factory `ftm` subcommands (reference pp. 26–27)
+## Заводские подкоманды `ftm` (с. 26–27)
 
-The study enumerates **34** subcommands of a text dispatcher conveyed over the **vendor QMI AT_OVER_MBIM path**, sent as `ftm <subcommand>` **without** an `AT` prefix. This is **not** a serial-console instruction and not a ModemManager API. *Read* means "classified read-only in the ENG study", not enabled on routers.
+Исследование описывает **34** текстовые подкоманды через **фирменный канал QMI AT_OVER_MBIM** в формате `ftm <subcommand>` **без** префикса `AT`. Это не команды последовательной консоли и не API ModemManager. Под чтением понимается классификация на ENG. На роутерах операции не включены.
 
-| # | Subcommand | Classification / reported behaviour |
+| # | Подкоманда | Класс и наблюдаемое поведение |
 | ---: | --- | --- |
-| 1 | `ftm check_customer` | Read OEM ID |
-| 2 | `ftm check_fw_version` | Read SW + MCFG versions |
-| 3 | `ftm check_ati` | Read manufacturer/model/revision identifiers; privacy-mask |
-| 4 | `ftm write_imei` | **Destructive identity modification, prohibited** |
-| 5 | `ftm check_imei` | Read IMEI; privacy-mask |
-| 6 | `ftm check_foxnv_imei` | Read backup IMEI; privacy-mask |
-| 7 | `ftm write_hw_ver` | **Dangerous** HW revision NV write |
-| 8 | `ftm check_hw_ver` | Read HW revision |
-| 9 | `ftm set_ftm_mode` | **Dangerous** CFUN=5 factory radio-off state |
-| 10 | `ftm set_online_mode` | Mutating return to online, not read-only |
-| 11 | `ftm check_cfun` | Read ONLINE/LPM/FTM state |
-| 12 | `ftm enable_sbfs` | Mutating MBN/SIM-auto selection |
-| 13 | `ftm disable_sbfs` | Mutating MBN/SIM-auto selection |
-| 14 | `ftm check_sbfs` | Read MBN auto-selection |
-| 15 | `ftm enable_gpsl5` | Mutating GNSS EFS |
-| 16 | `ftm disable_gpsl5` | Mutating GNSS EFS |
-| 17 | `ftm check_gpsl5` | Read GNSS L5 state |
-| 18 | `ftm enable_force_use_gpsl5` | Mutating GNSS EFS |
-| 19 | `ftm disable_force_use_gpsl5` | Mutating GNSS EFS |
-| 20 | `ftm check_force_use_gpsl5` | Read forced GNSS L5 |
-| 21 | `ftm write_sn` | **Dangerous** device identity NV write |
-| 22 | `ftm check_sn` | Read serial, privacy-mask |
-| 23 | `ftm delete_is_ftm_mode` | **Dangerous** EFS deletion |
-| 24 | `ftm nv_unlock` | **Dangerous** permission change |
-| 25 | `ftm check_nv569` | Read calibration marker |
-| 26 | `ftm unlock_fcc` | Mutating internal FCC flag; **does not replace host QMI authentication** |
-| 27 | `ftm check_feature` | Read eSIM / FCC flags |
-| 28 | `ftm enable_foxnv_backup` | Mutating force-backup of calibration store |
-| 29 | `ftm disable_foxnv_backup` | **Dangerous** disable backup/restore protection |
-| 30 | `ftm check_slot` | Read UIM slot |
-| 31 | `ftm check_cpin` | Read SIM PIN readiness (not the PIN value) |
-| 32 | `ftm check_cimi` | Read IMSI, privacy-mask |
-| 33 | `ftm usbtype` | Read bus speed |
-| 34 | `ftm calnvck` | Read calibration consistency |
+| 1 | `ftm check_customer` | Чтение ID производителя OEM |
+| 2 | `ftm check_fw_version` | Чтение версий ПО и MCFG |
+| 3 | `ftm check_ati` | Чтение производителя, модели и ревизии. Скрывать идентификаторы |
+| 4 | `ftm write_imei` | **Опасное изменение идентификационных данных. Запрещено** |
+| 5 | `ftm check_imei` | Чтение IMEI. Скрывать значение |
+| 6 | `ftm check_foxnv_imei` | Чтение резервного IMEI. Скрывать значение |
+| 7 | `ftm write_hw_ver` | **Опасно.** Запись ревизии оборудования в NV |
+| 8 | `ftm check_hw_ver` | Чтение ревизии оборудования |
+| 9 | `ftm set_ftm_mode` | **Опасно.** Заводской режим CFUN=5 с отключением радио |
+| 10 | `ftm set_online_mode` | Меняет состояние, возвращая рабочий режим |
+| 11 | `ftm check_cfun` | Чтение состояния ONLINE/LPM/FTM |
+| 12 | `ftm enable_sbfs` | Меняет автовыбор MBN/SIM |
+| 13 | `ftm disable_sbfs` | Меняет автовыбор MBN/SIM |
+| 14 | `ftm check_sbfs` | Чтение автовыбора MBN |
+| 15 | `ftm enable_gpsl5` | Меняет GNSS в EFS |
+| 16 | `ftm disable_gpsl5` | Меняет GNSS в EFS |
+| 17 | `ftm check_gpsl5` | Чтение состояния GNSS L5 |
+| 18 | `ftm enable_force_use_gpsl5` | Меняет GNSS в EFS |
+| 19 | `ftm disable_force_use_gpsl5` | Меняет GNSS в EFS |
+| 20 | `ftm check_force_use_gpsl5` | Чтение принудительного режима GNSS L5 |
+| 21 | `ftm write_sn` | **Опасно.** Запись идентификатора устройства в NV |
+| 22 | `ftm check_sn` | Чтение серийного номера. Скрывать значение |
+| 23 | `ftm delete_is_ftm_mode` | **Опасно.** Удаление данных EFS |
+| 24 | `ftm nv_unlock` | **Опасно.** Изменение прав доступа |
+| 25 | `ftm check_nv569` | Чтение признака калибровки |
+| 26 | `ftm unlock_fcc` | Меняет внутренний флаг FCC. **Не заменяет авторизацию QMI на стороне роутера** |
+| 27 | `ftm check_feature` | Чтение флагов eSIM и FCC |
+| 28 | `ftm enable_foxnv_backup` | Принудительное резервное копирование калибровок с изменением состояния |
+| 29 | `ftm disable_foxnv_backup` | **Опасно.** Отключает защиту резервного копирования и восстановления |
+| 30 | `ftm check_slot` | Чтение слота UIM |
+| 31 | `ftm check_cpin` | Проверка готовности SIM PIN без чтения самого кода |
+| 32 | `ftm check_cimi` | Чтение IMSI. Скрывать значение |
+| 33 | `ftm usbtype` | Чтение скорости шины |
+| 34 | `ftm calnvck` | Чтение состояния согласованности калибровок |
 
-## DIAG / QCDM inventory, **reference-only** (reference pp. 34–35)
+## DIAG / QCDM · Только для справки (с. 34–35)
 
-**Framing:** asynchronous HDLC, CRC-16-CCITT (little-endian CRC bytes), escape 0x7e -> 0x7d 0x5e and 0x7d -> 0x7d 0x5d; frame delimiter 0x7e. Study describes a PCIe DIAG wakeup dependency on the AP's diag-router. **No transport implementation or automatic activation in MedveModem**.
+**Формат кадров.** Асинхронный HDLC, CRC-16-CCITT (младший байт первым), экранирование 0x7e → 0x7d 0x5e и 0x7d → 0x7d 0x5d. Разделитель 0x7e. Запуск DIAG по PCIe зависит от diag-router на AP. **В MedveModem нет реализации канала и автоматической активации.**
 
-| Code | Name | Scope / risk |
+| Код | Название | Назначение и риск |
 | --- | --- | --- |
-| `0x00` | `DIAG_VERNO_F` | Firmware build time/board ID, read |
-| `0x0c` | `DIAG_STATUS_F` | Online/LPM/FTM state, read |
-| `0x1c` | `DIAG_DIAG_VER_F` | Protocol revision, read |
-| `0x7c` | `DIAG_EXT_BUILD_ID_F` | Extended build ID, read |
-| `0x26` | `DIAG_NV_READ_F` | 128-byte NV item read, sensitive |
-| `0x27` | `DIAG_NV_WRITE_F` | **Dangerous** NV write |
-| `0x4b 0x13` | `SUBSYS_FS` (EFS2) | File browsing/read/write; **write prohibited** |
-| `0x29` | `DIAG_CONTROL_F` | Radio state / reset: mutating |
-| `0x3a` | `DIAG_DLOAD_F` | **Dangerous** EDL entry |
-| `0x60,0x73,0x7d,0x82` | OTA/NAS/F3/events masks | Diagnostic logs; can be costly or privacy-sensitive |
+| `0x00` | `DIAG_VERNO_F` | Чтение времени сборки прошивки и ID платы |
+| `0x0c` | `DIAG_STATUS_F` | Чтение состояния Online/LPM/FTM |
+| `0x1c` | `DIAG_DIAG_VER_F` | Чтение версии протокола |
+| `0x7c` | `DIAG_EXT_BUILD_ID_F` | Чтение расширенного ID сборки |
+| `0x26` | `DIAG_NV_READ_F` | Чтение 128 байт NV. Возможны конфиденциальные данные |
+| `0x27` | `DIAG_NV_WRITE_F` | **Опасная запись NV** |
+| `0x4b 0x13` | `SUBSYS_FS` (EFS2) | Просмотр, чтение и запись файлов. **Запись запрещена** |
+| `0x29` | `DIAG_CONTROL_F` | Смена режима радио или сброс. Меняет состояние |
+| `0x3a` | `DIAG_DLOAD_F` | **Опасный вход в EDL** |
+| `0x60,0x73,0x7d,0x82` | Маски OTA/NAS/F3 и событий | Диагностические журналы. Возможны высокая нагрузка и раскрытие личных данных |
 
-Important items **for diagnosis, not modification**: NV 453 (FTM boot), NV 550 (IMEI), NV 6828 (LTE band mask); EFS `/nv/item_files/modem/mmode/ue_usage_setting` (voice/data-centric), `sms_only`, `sms_mandatory`; `/nv/item_files/modem/lte/common/ca_disable`, `/nv/item_files/modem/lte/rrc/cap/disable_ca` (NV 70251), `/nv/item_files/ims/qp_ims_reg_config`, `/nv/item_files/mcfg/mcfg_autoselect_by_uim` (NV 71546), `/policyman/carrier_policy.xml`. Reading raw NV/EFS may expose identity/calibration/carrier configuration; no unsupervised access.
+Для **диагностики без изменений** важны NV 453 (загрузка FTM), NV 550 (IMEI), NV 6828 (маска LTE), EFS `/nv/item_files/modem/mmode/ue_usage_setting` (приоритет голоса или данных), `sms_only`, `sms_mandatory`, `/nv/item_files/modem/lte/common/ca_disable`, `/nv/item_files/modem/lte/rrc/cap/disable_ca` (NV 70251), `/nv/item_files/ims/qp_ims_reg_config`, `/nv/item_files/mcfg/mcfg_autoselect_by_uim` (NV 71546), `/policyman/carrier_policy.xml`. Чтение NV/EFS может раскрыть идентификаторы, калибровки и настройки оператора. Без контроля доступ запрещён.
 
-## Source boundaries and next verification
+## Ограничения источников и дальнейшая проверка
 
-1. Commands in this note are **firmware-specific**; not all have direct USB AT access, some are exposed only via private PCIe MBIM routing, and some differ on Retail versus ENG.
-2. **Source-observed:** non-destructive read queries on ENG; crash of `VZWRSRP/VZWRSRQ` on ENG; argument parsing and dangerous effects generally recovered from ENG/Retail binary static analysis. **Not verified:** a working native QMI vendor gateway in MedveModem; lock writes; FCC unlock on Retail; DIAG/FTM operations on actual consumer devices.
-3. On hardware: first identify board, firmware and **exclusive owner**, then validate a single *whitelisted* read command with bounded timeouts. Store parsed telemetry only; scrub IMEI, IMSI, ICCID, raw NV/EFS and serials. No dangerous requests for "capability probing".
-4. Preserve the existing profile defaults: ModemManager, no direct AT when MM owns the modem, no rebind/re-enumeration, no automatic composition change or destructive recovery. A separate **opt-in + hardware-tested implementation** is required for any writable feature.
+1. Команды зависят **от прошивки**. Часть доступна только через закрытый канал PCIe MBIM без прямого USB AT. Реализации Retail и ENG различаются.
+2. **По данным исследования** проверены безопасные запросы чтения на ENG и сбой от `VZWRSRP/VZWRSRQ` на ENG. Параметры и опасные последствия изучались преимущественно по коду ENG/Retail. **Не проверены** фирменный шлюз QMI в MedveModem, запись привязок, разблокировка FCC на Retail и работа DIAG/FTM на серийных устройствах.
+3. На стенде сначала установить плату, версию прошивки и **единственного владельца управления**. Затем проверить один разрешённый запрос чтения с ограниченным временем ожидания. Хранить только обработанные метрики без IMEI, IMSI, ICCID, содержимого NV/EFS и серийных номеров. Опасные команды для проверки возможностей запрещены.
+4. Сохранить текущие настройки профиля. Управляет ModemManager, прямой AT при занятом MM порте запрещён. Исключить перепривязку драйвера, принудительное обнаружение, автоматическую смену интерфейсов и разрушительное восстановление. Для записи нужна **отдельная проверенная на устройстве реализация с явным включением**.

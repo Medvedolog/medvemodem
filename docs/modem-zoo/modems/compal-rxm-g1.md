@@ -1,39 +1,40 @@
 # Compal RXM-G1 / SG500M2-X / VOS5G
 
-> **Status:** `external-reference-unvalidated` · Compal, Qualcomm 5G.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](compal-rxm-g1.en.md)
 
-Shared Qualcomm USB IDs with Foxconn, QMI CID exhaustion, USB power requirements; no default Foxconn AT recipes.
+> **Статус:** `external-reference-unvalidated` · Compal, Qualcomm 5G.
 
-## Identity and owner
+У ряда моделей совпадают USB ID с Foxconn. Учитывайте ограничение на число клиентов QMI и питание USB. Команды Foxconn по умолчанию не применяются.
 
-- Model aliases: `rxm-g1`, `sg500m2-x`, `vos5g`.
-- USB/PCI IDs are **candidates**, not physical identity or proof of supported transport.
-- Resolve with sysfs topology, USB interface descriptors, driver binding, identity from authorised control owner and firmware.
-- Any composition, APDU, reset or bootloader operations are reference-only until validated on a matching physical device.
+## Определение модели и управление
 
-## Related reference
+- Другие названия — `rxm-g1`, `sg500m2-x`, `vos5g`.
+- Идентификаторы USB/PCI помогают **сузить выбор**. Они не доказывают, что это конкретное устройство и нужный способ подключения поддерживается.
+- Сверьте схему подключения в sysfs, дескрипторы интерфейсов USB, привязку драйвера, данные управляющего процесса и версию прошивки.
+- До проверки на соответствующем устройстве смена интерфейсов, обмен APDU, сброс и работа с загрузчиком описаны только для справки.
 
-- [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
+## См. также
 
-## Field incidents
+- [Интерфейсы USB и режимы загрузки](../COMPOSITION-AND-BOOT-MODES.md)
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+## Случаи из практики
+
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### compal-serial-collision
 
-**Observation:** Two Compal physical devices observed with identical serial 2e6172c9; ID-only and serial-only matching can merge modems.
+**Наблюдение:** У двух разных модемов Compal обнаружен один серийный номер 2e6172c9. При сопоставлении только по ID или серийному номеру система может принять их за один модем.
 
-- **Scope:** models=RXM-G1, SG500M2-X, VOS 5G; serial=2e6172c9; usb_ids=05c6:90d5, 05c6:9025, 05c6:90d6, 05c6:9091
-- **Type / confidence:** `device-identity` / `external-field-report`
-- **Regression contracts:** duplicate serial requires distinct port/attachment IDs; vendor AT dialect must not derive from shared PID
-- **Safety:** A second modem must never inherit the first modem control interface.
+- **Условия:** models=RXM-G1, SG500M2-X, VOS 5G; serial=2e6172c9; usb_ids=05c6:90d5, 05c6:9025, 05c6:90d6, 05c6:9091
+- **Тип и достоверность:** `device-identity` / `external-field-report`
+- **Что проверить:** При одинаковых серийных номерах различать порты и подключения. По общему PID нельзя выбирать набор AT-команд производителя.
+- **Ограничения:** Второй модем ни при каких условиях не должен получить интерфейс управления первого.
 
 ### compal-qmi-clients-and-power
 
-**Observation:** QMI NAS CID exhaustion observed around six client IDs; separate incident where underpowered hub gave tty but no MBIM data function.
+**Наблюдение:** Примерно при шести клиентах закончились идентификаторы CID службы QMI NAS. В другом случае из-за нехватки питания на концентраторе появились tty, но отсутствовал интерфейс данных MBIM.
 
-- **Scope:** models=RXM-G1, VOS 5G; backend=QMI/MM
-- **Type / confidence:** `control-backend` / `external-field-report`
-- **Regression contracts:** CID exhaustion is not automatically physical USB failure; lack of data driver with -71/over-current should stop reset ladder
-- **Safety:** qmi-proxy and owner arbitration before any reset; examine hub power budget.
-
+- **Условия:** models=RXM-G1, VOS 5G; backend=QMI/MM
+- **Тип и достоверность:** `control-backend` / `external-field-report`
+- **Что проверить:** Исчерпание CID не доказывает неисправность USB. Если драйвера данных нет и зафиксирована ошибка -71 или перегрузка по току, прекратить последовательность сбросов.
+- **Ограничения:** До сброса проверить qmi-proxy, доступ к управлению и запас мощности концентратора.

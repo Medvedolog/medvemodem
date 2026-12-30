@@ -1,24 +1,22 @@
 # TD Tech MT5700M-CN
 
-> **Status:** `reference-unvalidated` for MedveModem: no profile yet, nothing tried on our bench. HiSilicon Balong, a
-> Huawei-style AT dialect.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](tdtech-mt5700.en.md)
 
-From a field implementation that runs on real hardware (read 2026-12-22); behaviour only.
+> **Статус:** `reference-unvalidated` · в MedveModem ещё нет профиля и стендовых испытаний. Платформа HiSilicon Balong,
+> AT-команды похожи на Huawei.
 
-- **USB:** `3466:3301`, CDC-NCM. The vendor id is not Huawei's `12d1`, so the `huawei` profile does not match it. Other
-  compositions of the same vendor id (ECM, RNDIS) exist; their product ids are not recorded here.
-- **AT:** one port, the «PC UI» interface, `bInterfaceProtocol` 0x12 (ttyUSB1 in the stock composition). The others are
-  diagnostics and GPS. Find it by the descriptor, never by the tty's number.
-- **Data:** the modem runs a DHCP server and sends router advertisements on the NCM link: a plain DHCP interface.
-- **Dial:** the modem dials by itself. `AT^SETAUTODIAL` holds a **persistent** «connect on context 1 with this APN» and
-  the firmware dials again after a radio cycle or lost coverage. `AT^NDISSTATQRY?` reads the state, `AT^NDISDUP=1,1`
-  connects, `=1,0` ends.
-- **Reads used there:** `AT^MONSC` (serving cell), `AT^LENDC?` (EN-DC), `AT^EONS=1` (operator name), `AT+CGPADDR=1`.
+Описание основано на работе сторонней реализации на устройстве, изученной 22.12.2026.
 
-| Command | Risk |
+- **USB:** `3466:3301`, CDC-NCM. ID производителя отличается от Huawei `12d1`, поэтому профиль `huawei` не применяется. Встречаются ECM и RNDIS с тем же ID производителя, но их ID продукта здесь неизвестны.
+- **AT:** Один порт PC UI, `bInterfaceProtocol` равен 0x12 (в штатном режиме ttyUSB1). Остальные служат для диагностики и GPS. Искать по дескриптору, а не по номеру tty.
+- **Данные:** На модеме работают DHCP и рассылка объявлений маршрутизатора через NCM. Достаточно интерфейса DHCP.
+- **Подключение.** Модем сам устанавливает связь. `AT^SETAUTODIAL` **сохраняет** подключение по заданному APN в контексте 1. После перезапуска радио или потери покрытия прошивка подключается заново. `AT^NDISSTATQRY?` читает состояние, `AT^NDISDUP=1,1` подключает, `=1,0` отключает.
+- **Использованные запросы:** `AT^MONSC` (обслуживающая сота), `AT^LENDC?` (EN-DC), `AT^EONS=1` (название оператора), `AT+CGPADDR=1`.
+
+| Команда | Риск |
 |---|---|
 | `AT^NDISSTATQRY?`, `AT^MONSC`, `AT^LENDC?`, `AT^SETAUTODIAL?` | **READ** |
-| `AT^NDISDUP=1,<0/1>` | **MUTATING**: the session |
-| `AT^SETAUTODIAL=...` | **MUTATING**, kept in the modem over a restart |
+| `AT^NDISDUP=1,<0/1>` | **MUTATING** — меняет состояние сеанса |
+| `AT^SETAUTODIAL=...` | **MUTATING** — сохраняется после перезагрузки |
 
-Before a profile: real answers of these reads for the parsers' tests, and `option` bound to `3466:3301`.
+Для профиля нужны реальные ответы для проверки обработчиков и привязка `option` к `3466:3301`.

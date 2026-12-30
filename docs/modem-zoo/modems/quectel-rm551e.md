@@ -1,56 +1,58 @@
 # Quectel RM551E-GL
 
+[← Модемный зоопарк](../README.md) · **Русский** · [English](quectel-rm551e.en.md)
+
 **Статус** — сведения из нескольких источников (`multi-source-field-rich-reference`). Поддержку в MedveModem пока не проверяли.
 
 RM551E-GL описан отдельно. Часть команд совпадает с RM5x0N, но при одновременном доступе к AT-порту и смене диапазонов без перезапуска модем ведёт себя иначе.
 
-## Identity / bus / transport
+## Идентификация, шина и интерфейсы
 
-| Layer | Evidence |
+| Параметр | Источники |
 |---|---|
-| Model | RM551E-GL |
+| Модель | RM551E-GL |
 | USB | QModem: QMI / GobiNet / ECM / MBIM / RNDIS / NCM |
 | PCIe | QModem: QMI / GobiNet / MBIM |
-| Dedicated OpenWrt field profile | a field report `2c7c:0122` |
-| Data owner | runtime fact; issue #28 tested application-owned AT with ModemManager inhibited |
-| Control transport | resolve from current topology/driver/owner; never from a fixed tty |
+| Профиль OpenWrt из отчёта | По данным отчёта — `2c7c:0122` |
+| Управление передачей данных | Определяется на устройстве. В обращении №28 AT-портами управляло приложение при приостановленном ModemManager |
+| Канал управления | По текущей схеме подключения, драйверу и менеджеру, без фиксированного номера tty |
 
-QModem rows are reference-unvalidated. a field report's dedicated USB profile is stronger model-scoped evidence, but it still does not turn every listed QModem composition into verified MedveModem support.
+Записи QModem даны для справки. Специальный USB-профиль из отчёта относится именно к этой модели, но не подтверждает поддержку всех этих режимов в MedveModem.
 
-## Dedicated a field report profile
+## Специализированный профиль из отчёта
 
-`modem/usb/2c7c0122` is explicitly RM551E-GL. It collects `QNWINFO`, `QCAINFO`, `QENG="servingcell"`, `QSPN`, standard identity/SIM fields and uses the active modem's sysfs identity for protocol resolution.
+Профиль `modem/usb/2c7c0122` предназначен для RM551E-GL. Он собирает `QNWINFO`, `QCAINFO`, `QENG="servingcell"`, `QSPN` и стандартные сведения об устройстве и SIM. Протокол определяет по текущему пути модема в sysfs.
 
-That last point matters: a copied fixed port/VID:PID context had already caused wrong protocol detection in this code lineage. Zoo therefore keeps **physical attachment → current functions/drivers → owner → control endpoint** as the order of truth.
+Раньше копирование номера порта и VID:PID приводило к неверному выбору протокола. Порядок проверки — **физическое подключение → функции и драйверы → менеджер → порт управления**.
 
-## Firmware-scoped field observation: live band apply
+## Выбор диапазонов без переподключения на конкретной прошивке
 
-a field report issue #24 tested RM551E-GL firmware `RM551EGL00AAR02A02M8G` over USB/qmiraw.
+В обращении №24 проверяли RM551E-GL с прошивкой `RM551EGL00AAR02A02M8G` по USB/qmiraw.
 
-- `QNWPREFCFG` NSA 78→77, 77→78 and 78→77 changes were applied without a reconnect.
-- The NR leg disappeared/reappeared within seconds while the data session stayed up.
-- A successful write could produce no useful `sms_tool` output, so the reliable pattern was **read → compare → write → read-back**.
-- The reporter explicitly tested RM551E, not older RM520N hardware. Zoo does not generalize this field result across generations.
+- Изменения `QNWPREFCFG` в режиме NSA 78→77, 77→78 и 78→77 применялись без переподключения.
+- Связь NR исчезала и возвращалась через несколько секунд, сеанс данных сохранялся.
+- При успешной записи `sms_tool` мог вернуть пустой ответ. Надёжный порядок — **прочитать → сравнить → записать → прочитать повторно**.
+- Проверяли RM551E. Переносить результат на более старый RM520N без проверки нельзя.
 
-## Firmware-scoped field observation: background AT contention
+## Конфликты при фоновом опросе AT
 
-Issue #28 is more important architecturally than another command list. On `RM551EGL00AAR02A02M8G_01.001.01.001`, USB/qmiraw, with ModemManager inhibited and the application owning AT ports:
+В обращении №28 на прошивке `RM551EGL00AAR02A02M8G_01.001.01.001` через USB/qmiraw управление AT-портами передали приложению, приостановив ModemManager. Результаты приведены ниже.
 
-| AT pressure | Observed freezes |
+| Режим опроса AT | Число зависаний |
 |---|---:|
-| telemetry + 60 s SMS polling | 3 / 7 h |
-| no AT at all | 0 / 24.2 h |
-| SMS polling only | 3 / 14 h |
+| Телеметрия и проверка SMS раз в 60 с | 3 за 7 ч |
+| Полностью без AT | 0 за 24,2 ч |
+| Только проверка SMS | 3 за 14 ч |
 
-One freeze caught `AT+CPMS?` stuck in D state. The report also says a similar failure had occurred on another host over PCIe/MHI, which supports a firmware-level hypothesis but does **not** prove a universal RM551E defect.
+Во время одного зависания `AT+CPMS?` остался в состоянии D. Подобный сбой ранее встречался на другой системе с PCIe/MHI. Возможна проблема прошивки, но **общий дефект RM551E не доказан**.
 
-**Zoo conclusion:** owner and AT scheduling are part of modem compatibility. A read-only command can still be operationally hazardous when a firmware/data path reacts badly to parallel or periodic control traffic.
+**Вывод:** Совместимость зависит от распределения доступа и расписания опроса. Даже запрос чтения может нарушить передачу данных, если прошивка плохо переносит параллельные или периодические команды.
 
-## Scoped AT corpus
+## Команды для этой модели
 
-See [AT-COMMANDS.md](../AT-COMMANDS.md) → **Quectel RM551E-GL scoped command corpus**.
+См. [справочник AT-команд](../AT-COMMANDS.md), раздел **«Команды Quectel RM551E-GL»**.
 
-Important entries include:
+Особого внимания заслуживают следующие команды.
 
 - `AT+QNWPREFCFG="lte_band"`
 - `AT+QNWPREFCFG="nsa_nr5g_band"`
@@ -59,65 +61,64 @@ Important entries include:
 - `AT+QNWLOCK="common/4g",1,<EARFCN>,<PCI>`
 - `AT+QNWLOCK="save_ctrl",1,1`
 
-`save_ctrl` is persistent. The shared field profile deliberately does not synthesize a 5G lock preset without confirmed live use.
+`save_ctrl` сохраняет результат после перезагрузки. В общем профиле не создают готовую привязку к 5G без подтверждения на устройстве.
 
-## What is not claimed
+## Ограничения выводов
 
-- no fixed tty number is authoritative;
-- USB/PCIe presence does not select a data owner;
-- QModem's mode list is not proof of the currently loaded composition;
-- issue #24/#28 are external field reports, not our hardware verification;
-- RM551E observations are not silently inherited by RM520N.
+- Постоянного номера tty нет.
+- Наличие USB или PCIe не определяет, какая программа управляет данными.
+- Фактические интерфейсы могут отличаться от списка QModem.
+- Обращения №24 и №28 содержат сторонние наблюдения. На нашем стенде их не проверяли.
+- Наблюдения по RM551E не распространяются автоматически на RM520N.
 
-## Provenance
+## Источники
 
-- a field report 
-  - `…/root/usr/share/…/modem/usb/2c7c0122`, blob `b20753300e5e1313302fbbf282b452c9c211f1b2`
-  - `…/root/usr/share/…/modemband/_quectel_common2`, blob `cf993831daa71f6683287177db08c19fa194c670`
-  - GitHub issue #24, created 2026-09-15
-  - GitHub issue #28, created 2026-09-18
-- QModem pin `c49654efc870f53712ee8e25bf181722eb1466d9`
+- Отчёт пользователя
+  - `…/root/usr/share/…/modem/usb/2c7c0122`, объект `b20753300e5e1313302fbbf282b452c9c211f1b2`
+  - `…/root/usr/share/…/modemband/_quectel_common2`, объект `cf993831daa71f6683287177db08c19fa194c670`
+  - Обращение GitHub №24 от 15.09.2026
+  - Обращение GitHub №28 от 18.09.2026
+- Версия QModem `c49654efc870f53712ee8e25bf181722eb1466d9`
   - `modem_support.usb.rm551e-gl`
   - `modem_support.pcie.rm551e-gl`
-- normalized record: `reference/evidence/vendor-family-observations.json`
+- Запись в базе — `reference/evidence/vendor-family-observations.json`
 
-## Field incidents
+## Случаи из практики
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### rm551-rawqmi-at-poll-freeze
 
-**Observation:** On RM551E qmiraw, AT polling induced ~5x more data-plane freezes; no_at with tele.refresh and sms.mirror_interval disabled improved stability.
+**Наблюдение:** На RM551E с qmiraw при опросе AT передача данных зависала примерно в пять раз чаще. Включение no_at с отключением tele.refresh и sms.mirror_interval повысило стабильность.
 
-- **Scope:** model=RM551E-GL; usb_ids=2c7c:0122; firmware=RM551EGL00AAR02A02M8G_01.001.01.001
-- **Type / confidence:** `control-backend` / `external-field-report`
-- **Regression contracts:** zero unleased background AT reads when no_at is set; data-plane freeze != modem disappearance
-- **Safety:** Disable ALL hidden AT consumers, including eSIM/SMS/UI, under no_at.
+- **Условия:** model=RM551E-GL; usb_ids=2c7c:0122; firmware=RM551EGL00AAR02A02M8G_01.001.01.001
+- **Тип и достоверность:** `control-backend` / `external-field-report`
+- **Что проверить:** При no_at исключить фоновые запросы AT без разрешения. Зависание передачи данных не означает исчезновения модема.
+- **Ограничения:** При no_at отключить все скрытые обращения к AT, включая eSIM, SMS и интерфейс.
 
 ### rm551-qmicli-unsupported-t
 
-**Observation:** libqmi 1.36 qmicli -t option incompatibility yielded command failure falsely blamed on modem; reset not warranted.
+**Наблюдение:** Несовместимость параметра -t с qmicli в libqmi 1.36 ошибочно приняли за сбой модема. Сброс не требовался.
 
-- **Scope:** model=RM551E-GL; libqmi=1.36; backend=qmiraw
-- **Type / confidence:** `false-diagnosis` / `external-field-report`
-- **Regression contracts:** treat cli-argument/usage failure as tooling failure, not modem hang; block recovery escalation on unsupported argument
-- **Safety:** Probe supported CLI flags by installed tool version.
+- **Условия:** model=RM551E-GL; libqmi=1.36; backend=qmiraw
+- **Тип и достоверность:** `false-diagnosis` / `external-field-report`
+- **Что проверить:** Ошибку аргументов командной строки относить к программе. При неподдерживаемом параметре не усиливать меры восстановления.
+- **Ограничения:** Проверять доступные параметры установленной версии программы.
 
 ### rm551-virtual-hub-usbpower
 
-**Observation:** USB port disable in VM / ASM3242 root hub produced -110 and missing modem for ~55 minutes until USB controller reset.
+**Наблюдение:** После отключения порта в виртуальной машине на корневом концентраторе ASM3242 появилась ошибка -110. Модем отсутствовал около 55 минут до сброса контроллера USB.
 
-- **Scope:** model=RM551E-GL; platform=VM passthrough ASM3242 xHCI
-- **Type / confidence:** `recovery-hazard` / `external-field-report`
-- **Regression contracts:** root hub/virtual controller must never be considered validated switchable modem port; absence after USB reset requires bounded stop, not reset loop
-- **Safety:** No unattended root-hub disable or unbind.
+- **Условия:** model=RM551E-GL; platform=VM passthrough ASM3242 xHCI
+- **Тип и достоверность:** `recovery-hazard` / `external-field-report`
+- **Что проверить:** Корневой концентратор и виртуальный контроллер нельзя считать проверенными отключаемыми портами модема. Если устройство не вернулось после сброса, ограничить время ожидания и остановиться.
+- **Ограничения:** Не отключать корневой концентратор и не отвязывать его драйвер автоматически.
 
 ### rm551-live-band-double-cfun
 
-**Observation:** On specific RM551E firmware QNWPREFCFG band mask applied live; overlapping CFUN resets broke network session unnecessarily.
+**Наблюдение:** На одной прошивке RM551E маска QNWPREFCFG вступала в силу сразу. Лишние повторные сбросы CFUN разрывали сеанс.
 
-- **Scope:** model=RM551E-GL; firmware=RM551EGL00AAR02A02M8G; band=QNWPREFCFG
-- **Type / confidence:** `radio-mutation` / `external-field-report`
-- **Regression contracts:** read back band before deciding reset; deduplicate restart across competing managers
-- **Safety:** Do not generalize live apply to all Quectel firmwares.
-
+- **Условия:** model=RM551E-GL; firmware=RM551EGL00AAR02A02M8G; band=QNWPREFCFG
+- **Тип и достоверность:** `radio-mutation` / `external-field-report`
+- **Что проверить:** Перед сбросом повторно прочитать диапазон. Не допускать повторного перезапуска разными менеджерами.
+- **Ограничения:** Применение настроек без перезапуска подтверждено только на конкретной прошивке Quectel.

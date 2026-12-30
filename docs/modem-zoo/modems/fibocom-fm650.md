@@ -1,43 +1,44 @@
 # Fibocom FM650-CN
 
+[← Модемный зоопарк](../README.md) · **Русский** · [English](fibocom-fm650.en.md)
+
 **Статус** — сведения из нескольких источников (`multi-source-reference`). Поддержку в MedveModem пока не проверяли.
 
 FM650-CN построен на платформе UNISOC. Набор команд отличается и от моделей FM150/FM160/FM190W на Qualcomm, и от FM350 на MediaTek.
 
-## Revision boundary matters
+## Зачем уточнять ревизию
 
-Fibocom's own material documents:
+В материалах Fibocom указаны два поколения.
 
-- an FM650-CN generation on **UNISOC V510**;
-- a later **V516** version described as pin-compatible with the V510 version.
+- FM650-CN на **UNISOC V510**.
+- Более поздний вариант **V516**, совместимый с V510 по контактам.
 
-Therefore even the same commercial model string is insufficient to infer identical firmware/AT behavior. Zoo keeps the platform revision explicit until control identity/firmware proves it.
+Даже при одинаковом названии прошивка и команды могут различаться. Ревизию платформы нужно сверить с идентификатором устройства и прошивкой.
 
-## QModem transport evidence
+## Варианты подключения по данным QModem
 
-At pin `c49654efc870f53712ee8e25bf181722eb1466d9`, QModem has one `fm650-cn` USB record:
+Для версии `c49654efc870f53712ee8e25bf181722eb1466d9` в QModem есть одна запись USB `fm650-cn`.
 
-- platform: `unisoc`
-- modes: **ECM / MBIM / RNDIS / NCM**
-- manufacturer ID: `2cb7`
+- Платформа — `unisoc`
+- Режимы — **ECM / MBIM / RNDIS / NCM**
+- Идентификатор производителя — `2cb7`
 
-There is no matching QModem PCIe model row at this pin. Zoo therefore does not manufacture a PCIe control-mode claim.
+В этой версии QModem нет записи PCIe для модели. Режим управления через PCIe не установлен.
 
-## Command policy
+## Ограничения команд
 
-No reviewed evidence justifies inheriting:
+По имеющимся источникам нельзя переносить следующие настройки.
 
 - FM350 GTACT/GTUSBMODE;
-- FM150/FM160 Qualcomm recipes;
-- FM190W SDX75 behavior;
-- any fixed tty mapping.
+- Команды FM150/FM160 на Qualcomm.
+- Особенности FM190W на SDX75.
+- Фиксированные номера tty.
 
-No promoted Telegram observation currently targets FM650-CN.
+В подборке Telegram нет отдельных данных по FM650-CN.
 
-## Provenance
+## Источники
 
-- Fibocom FM650/FG650 V510 mass-production material, reviewed 2026-10-01.
-- Fibocom V516 announcement explicitly describing V510/V516 pin compatibility, reviewed 2026-10-01.
-- QModem pin `c49654efc870f53712ee8e25bf181722eb1466d9`: `modem_support.usb.fm650-cn`.
-- normalized record: `reference/evidence/vendor-family-observations.json`
-
+- Материал Fibocom о серийном выпуске FM650/FG650 V510, просмотрен 01.10.2026.
+- Сообщение Fibocom о V516 и совместимости контактов V510/V516, просмотрено 01.10.2026.
+- Версия QModem `c49654efc870f53712ee8e25bf181722eb1466d9`, запись `modem_support.usb.fm650-cn`.
+- Запись в базе — `reference/evidence/vendor-family-observations.json`

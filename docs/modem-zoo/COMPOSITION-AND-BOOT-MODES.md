@@ -1,172 +1,174 @@
-# Modem Zoo — USB compositions / boot modes
+# Модемный зоопарк · Интерфейсы USB и режимы загрузки
 
-**Knowledge base only; no runtime script or automatic recipe is installed by this page.**
+[← Модемный зоопарк](README.md) · **Русский** · [English](COMPOSITION-AND-BOOT-MODES.en.md)
 
-## Mandatory rules
+**Справочные сведения. Эта страница не устанавливает скрипты или автоматические сценарии.**
 
-1. Resolve **physical USB topology, descriptor/driver, model, firmware, control owner, attachment generation** before proposing composition changes. VID:PID and serial alone are insufficient (Foxconn/Compal collisions).
-2. A working cdc-wdm/wwan/RNDIS/ECM interface is a **veto** against blind usbmode config 0. USB configuration 0 means unconfigured, not network composition zero.
-3. Persistent NVM writes, AT composition commands and loader exits require informed operator confirmation, a recovery route, exclusive owner lease, snapshot, single-attempt tracking and bounded verification.
-4. Expected detach/re-enumeration is not a modem death: preserve physical port identity but invalidate all previous tty/cdc-wdm paths; rediscover on the next attachment generation.
-5. **EDL `05c6:9008` is never fastboot.** `413c:81e4` and `413c:81e6` are working compositions; only an actual `ff/42/03` undriven single USB interface (or explicit, verified loader ID) can indicate fastboot. Active flashing sessions are not to be interrupted.
-6. `fastboot reboot` exits loader mode without firmware write. Never run `flash`, `erase`, `boot`, `update`, generic `new_id` or EDL commands automatically. Repeated fastboot after reboot may be a hardware signal (Huasifei WH3000 Pro / M.2 pin 67).
+## Обязательные проверки
 
-## Field recipes and resulting compositions
+1. Перед сменой режима выясните **схему подключения USB, дескрипторы, драйвер, модель, прошивку, владельца управления и номер подключения**. У Foxconn и Compal могут совпадать VID:PID и серийные номера.
+2. Если работает cdc-wdm, wwan, RNDIS или ECM, **запрещено** вслепую применять usbmode config 0. Конфигурация 0 означает отсутствие настройки USB.
+3. Запись в NVM, смена интерфейсов через AT и выход из загрузчика требуют осознанного подтверждения, способа восстановления, исключительного доступа на время операции и снимка состояния. Каждую попытку учитывают отдельно, время проверки ограничивают.
+4. При смене режима устройство может временно исчезнуть. Сохраните привязку к физическому порту, отбросьте старые пути tty/cdc-wdm и определите их заново при следующем подключении.
+5. **EDL `05c6:9008` нельзя путать с fastboot.** `413c:81e4` и `413c:81e6` — рабочие режимы. Признак fastboot — единственный интерфейс `ff/42/03` без драйвера или проверенный идентификатор загрузчика. Нельзя прерывать прошивку.
+6. `fastboot reboot` выходит из загрузчика без записи прошивки. Никогда не запускайте автоматически `flash`, `erase`, `boot`, `update`, общий `new_id` или команды EDL. Возврат в fastboot после перезапуска может указывать на аппаратную причину (Huasifei WH3000 Pro, контакт 67 M.2).
+
+## Примеры из отчётов и полученные режимы
 
 ### `xmm-l860-legacy-gtusbmode` — fibocom-l850-l860
 
-- **Source state:** Fibocom Intel XMM MBIM/other
-- **Expected:** XMM/NCM, often 8087:095a
-- **Firmware scope:** L850 / firmware accepting GTUSBMODE
-- **Risk:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** Fibocom Intel XMM, MBIM или другой режим
+- **Ожидаемый результат:** XMM/NCM, часто 8087:095a
+- **Применимость:** L850 и прошивки с поддержкой GTUSBMODE
+- **Риск:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
   - `AT+GTUSBMODE=0`
   - `AT+CFUN=15`
 
-- **Post-condition:** mode-setting response must NOT be ERROR; remove/add on same physical USB path; confirm cdc_ncm and ttyACM role, proto=xmm
-- **Warnings:** ~40 seconds disappearance can be expected; no fixed ttyACM numbering.
+- **Что проверить:** При смене режима не должно быть ERROR. Устройство исчезает и возвращается на том же физическом пути USB. Проверяют cdc_ncm, назначение ttyACM и proto=xmm.
+- **Предупреждения:** Отсутствие устройства около 40 с допустимо. Нумерация ttyACM непостоянна.
 
 ### `xmm-l860-nvm-fallback` — fibocom-l850-l860
 
-- **Source state:** L860 fw 18600/18601 GTUSBMODE returns ERROR
-- **Expected:** XMM/NCM
-- **Firmware scope:** 18600/18601
-- **Risk:** `PERSISTENT_COMPOSITION_WRITE` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** L860 с прошивками 18600/18601, где GTUSBMODE возвращает ERROR
+- **Ожидаемый результат:** XMM/NCM
+- **Применимость:** 18600/18601
+- **Риск:** `PERSISTENT_COMPOSITION_WRITE` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
   - `at@nvm:cal_usbmode.num=0`
   - `at@store_nvm(cal_usbmode)`
   - `AT+CFUN=15`
 
-- **Post-condition:** NVM read-back; USB remove/add after reset, expect 8087:095a; network protocol and data channel verified
-- **Warnings:** The `at@store_nvm` step writes persistent parameters. No automatic action.; If no store, choice is lost on reboot.
+- **Что проверить:** Повторное чтение NVM, отключение и подключение USB после сброса, ожидаемый ID 8087:095a, проверка протокола и канала данных.
+- **Предупреждения:** `at@store_nvm` сохраняет параметры в постоянной памяти. Автоматическая запись запрещена. Без сохранения выбор сбрасывается при перезагрузке.
 
 ### `foxconn-t99-qmi-mbim` — foxconn-t99w175
 
-- **Source state:** T99W175 QMI 05c6:9025/1e2d:00b7 or MBIM 05c6:90d5/1e2d:00b3
-- **Expected:** firmware/personality-dependent
-- **Firmware scope:** variant-specific
-- **Risk:** `PERSISTENT_COMPOSITION_WRITE` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** T99W175 в QMI 05c6:9025/1e2d:00b7 или MBIM 05c6:90d5/1e2d:00b3
+- **Ожидаемый результат:** Зависит от прошивки и профиля заказчика
+- **Применимость:** variant-specific
+- **Риск:** `PERSISTENT_COMPOSITION_WRITE` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
-  - `AT^USBSWITCH=<firmware-approved mode> (reference only)`
-  - `modem re-enumeration may follow`
+  - `AT^USBSWITCH=<firmware-approved mode>` — только для справки, режим должен поддерживаться прошивкой
+  - Модем может определиться заново.
 
-- **Post-condition:** CGMM/firmware/CUSTOMER identity before action; post-switch control owner exactly one and correct driver; recheck data channel on newly enumerated attachment
-- **Warnings:** Do not infer a valid numeric command from the VID/PID alone.; Compal RXM-G1 shares 05c6 IDs.
+- **Что проверить:** До смены режима сверить CGMM, прошивку и CUSTOMER. После повторного обнаружения проверить драйвер, наличие единственного менеджера и работу канала данных.
+- **Предупреждения:** Нельзя выбирать числовой аргумент только по VID/PID. Идентификаторы 05c6 встречаются и у Compal RXM-G1.
 
 ### `quectel-usbnet` — quectel-rm520n
 
-- **Source state:** Quectel USB composition driver-dependent
-- **Expected:** QMI/MBIM/ECM/RNDIS variant
-- **Firmware scope:** variant-specific
-- **Risk:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** Режим USB Quectel зависит от драйвера
+- **Ожидаемый результат:** Один из режимов QMI, MBIM, ECM или RNDIS
+- **Применимость:** variant-specific
+- **Риск:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
-  - `AT+QCFG="usbnet",<mode> (reference-only family command)`
-  - `restart/re-enumeration per firmware manual`
+  - `AT+QCFG="usbnet",<mode>` — пример команды семейства для справки
+  - Перезапуск и повторное обнаружение зависят от прошивки.
 
-- **Post-condition:** read back QCFG with permitted owner; confirm expected descriptors and data driver
-- **Warnings:** Mode number mappings differ by Quectel model; no universal value table.; Do not combine with QPCIE/ADB changes in automated setup.
+- **Что проверить:** Через управляющий процесс повторно прочитать QCFG и проверить дескрипторы и драйвер передачи данных.
+- **Предупреждения:** Номера режимов различаются у разных моделей Quectel. При автоматической настройке не совмещать со сменой QPCIE или ADB.
 
 ### `huawei-hilink-debug` — huawei-hilink
 
-- **Source state:** E3372 HiLink DHCP/router and web API
-- **Expected:** HiLink with temporary AT debug interfaces
-- **Firmware scope:** variant-specific
-- **Risk:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** E3372 HiLink в режиме роутера с DHCP и веб-API
+- **Ожидаемый результат:** HiLink с временными отладочными AT-портами
+- **Применимость:** variant-specific
+- **Риск:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
-  - `Vendor HTTP debug endpoint (model/firmware-specific)`
+  - Адрес HTTP для отладки зависит от модели и прошивки.
 
-- **Post-condition:** DHCP/web API still functional; debug AT tty recognized within same physical USB device
-- **Warnings:** Debug disappears on reboot for observed Huawei E3372.; Do not use AT^SYSCFGEX for band setting on HiLink.
+- **Что проверить:** DHCP и веб-API продолжают работать, отладочный tty принадлежит тому же USB-устройству.
+- **Предупреждения:** На проверенном Huawei E3372 отладка отключается после перезагрузки. В HiLink не применять AT^SYSCFGEX для выбора диапазонов.
 
 ### `zte-mf6-web-debug` — zte-mf-family
 
-- **Source state:** Tenda MF6 19d2:1557 web/API only
-- **Expected:** web-managed router with AT debug enabled
-- **Firmware scope:** variant-specific
-- **Risk:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** Tenda MF6 19d2:1557 с управлением только через веб-интерфейс и API
+- **Ожидаемый результат:** Роутер с веб-интерфейсом и включённой отладкой AT
+- **Применимость:** variant-specific
+- **Риск:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
-  - `Authorized vendor web API enable debug (device-specific)`
+  - Включение отладки через веб-API производителя требует авторизации и зависит от устройства.
 
-- **Post-condition:** model identification and web auth; debug mode persistence across reboot on reported MF6
-- **Warnings:** Unlike Huawei E3372, MF6 debug persists.
+- **Что проверить:** Определить модель и проверить авторизацию через веб-интерфейс. На описанном MF6 отладка сохранялась после перезагрузки.
+- **Предупреждения:** У MF6 отладка сохраняется, в отличие от Huawei E3372.
 
 ### `zte-cdrom-start-eject` — zte-mf-family
 
-- **Source state:** 19d2:0542 / 0548 / 0564 USB mass storage
-- **Expected:** working modem composition (possibly 19d2:0565)
-- **Firmware scope:** variant-specific
-- **Risk:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** 19d2:0542 / 0548 / 0564 в режиме USB-накопителя
+- **Ожидаемый результат:** Рабочий режим модема, возможен 19d2:0565
+- **Применимость:** variant-specific
+- **Риск:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
   - `usbmode -s -c usb-mode-extra.json (StandardEject)`
 
-- **Post-condition:** mass-storage class confirmed pre-eject; verify USB ID/driver after detach/re-enumeration
-- **Warnings:** Never eject a modem already in active data composition.
+- **Что проверить:** До извлечения подтвердить класс накопителя. После повторного обнаружения сверить USB ID и драйвер.
+- **Предупреждения:** Никогда не отправлять команду извлечения модему с активным интерфейсом данных.
 
 ### `dw5821e-usb-config-restoration` — foxconn-t77w968
 
-- **Source state:** 413c:81d7/81e0 config 0 with no cdc-wdm/wwan
-- **Expected:** last known good USB bConfigurationValue
-- **Firmware scope:** variant-specific
-- **Risk:** `DRIVER_COMPOSITION_REPAIR` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** 413c:81d7/81e0 в конфигурации 0 без cdc-wdm/wwan
+- **Ожидаемый результат:** Последнее рабочее значение USB bConfigurationValue
+- **Применимость:** variant-specific
+- **Риск:** `DRIVER_COMPOSITION_REPAIR` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
-  - `remove verified harmful config:0 rule, backup first`
-  - `only after confirmed data-channel loss: restore last-known-good bConfigurationValue`
+  - Перед удалением подтверждённого ошибочного правила `config:0` нужна резервная копия.
+  - Возврат последнего рабочего `bConfigurationValue` допустим только при подтверждённой потере канала данных.
 
-- **Post-condition:** never mutate healthy modem; new cdc-wdm/wwan/driver and fresh attachment generation
-- **Warnings:** Never treat config=0 as a selectable working mode.; Do not guess bNumConfigurations last as universally correct.
+- **Что проверить:** Не менять настройки исправного модема. При новом подключении проверить cdc-wdm, wwan и драйвер.
+- **Предупреждения:** Конфигурация 0 не является рабочим режимом. Последнее значение по bNumConfigurations подходит не всегда.
 
 ### `foxconn-fastboot-exit` — foxconn-t77w968
 
-- **Source state:** DW5821e true fastboot ff/42/03 or 413c:81d6 / 81e1
-- **Expected:** normal USB modem, after one reboot
-- **Firmware scope:** variant-specific
-- **Risk:** `BOOTLOADER_EXIT_ONLY` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** DW5821e в подтверждённом fastboot ff/42/03 или 413c:81d6 / 81e1
+- **Ожидаемый результат:** Обычный режим USB-модема после одного перезапуска
+- **Применимость:** variant-specific
+- **Риск:** `BOOTLOADER_EXIT_ONLY` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
   - `fastboot -s <unique serial> reboot`
-  - `fallback upstream: usb-serial generic new_id on ff interface and send raw ASCII reboot (reference-only)`
+  - В исходном проекте описан запасной способ с usb-serial generic, `new_id` на интерфейсе ff и строкой ASCII `reboot`. Только для справки.
 
-- **Post-condition:** not EDL 05c6:9008; no active flash/edl tool; one matching device and new non-bootloader USB enumeration; 60 s between attempts, max 3 per physical slot per boot
-- **Warnings:** 413c:81e4 and 413c:81e6 are WORKING DW5829e compositions, not fastboot.; Never flash/erase/boot/update or issue EDL commands.; Pin 67 short to ground requires hardware fix; reboot alone may loop.
+- **Что проверить:** Исключить EDL 05c6:9008 и запущенные средства прошивки или EDL. Должно совпасть ровно одно устройство. После перезапуска USB должен определиться вне загрузчика. Интервал 60 с, максимум три попытки на физический слот за одну загрузку системы.
+- **Предупреждения:** 413c:81e4 и 413c:81e6 — рабочие режимы DW5829e. Запрещены flash, erase, boot, update и команды EDL. Замыкание контакта 67 на землю требует аппаратного ремонта. Перезапуски могут зациклиться.
 
 ### `fm350-usb-gtusbmode-40-41` — fibocom-fm350
 
-- **Source state:** USB FM350/RW350, MediaTek control, observed 0e8d:7126/7127
-- **Expected:** USB RNDIS (not PCIe MBIM)
-- **Firmware scope:** 0e8d:7126/7127, model/firmware-specific GTUSBMODE 40/41
-- **Risk:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** USB FM350/RW350 с управлением MediaTek, наблюдались 0e8d:7126/7127
+- **Ожидаемый результат:** USB RNDIS, отдельно от PCIe MBIM
+- **Применимость:** 0e8d:7126/7127, GTUSBMODE 40/41 в зависимости от модели и прошивки
+- **Риск:** `COMPOSITION_MUTATION` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
-  - `AT+GTUSBMODE? (query current USB composition)`
-  - `AT+GTUSBMODE=<40-or-41 after verifying actual firmware map> (DO NOT AUTO-EXECUTE)`
+  - `AT+GTUSBMODE?` — чтение текущего режима USB
+  - `AT+GTUSBMODE=<40-or-41 after verifying actual firmware map>` — выбор 40 или 41 только после сверки прошивки. **Автоматический запуск запрещён.**
 
-- **Post-condition:** new USB descriptor/bound driver after any re-enumeration; RNDIS data plane and AT control-port ownership restored
-- **Warnings:** Upstream 7127 profile states +GTUSBMODE: 41; not enough evidence for a universal numeric mode switch table.; Do not recommend USB MBIM on this family solely because a PCIe FM350 uses MBIM.
+- **Что проверить:** После каждого повторного обнаружения проверить дескриптор USB, драйвер, передачу данных RNDIS и управление AT-портом.
+- **Предупреждения:** В исходном профиле 7127 указано +GTUSBMODE: 41. Данных для универсальной таблицы режимов нет. Поддержка MBIM на PCIe не даёт оснований рекомендовать MBIM по USB.
 
 ### `huawei-at-composition-hazards` — huawei-hilink
 
-- **Source state:** E3372 web-debug or modem-mode with tty interfaces
-- **Expected:** no automatic composition change
-- **Firmware scope:** Huawei E3372 classical and HiLink branches differ
-- **Risk:** `PERSISTENT_COMPOSITION_WRITE` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
-- **Observed upstream sequence (not executable instructions):**
+- **Исходное состояние:** E3372 с веб-отладкой или в режиме модема с портами tty
+- **Ожидаемый результат:** Без автоматической смены интерфейсов
+- **Применимость:** Классические прошивки Huawei E3372 и HiLink различаются
+- **Риск:** `PERSISTENT_COMPOSITION_WRITE` · `manual-confirmation` · `upstream-recipe-external-unvalidated`
+- **Последовательность из источника (не инструкция к выполнению):**
 
-  - `AT^SETPORT and AT^U2DIAG are composition writes: expert hazard ONLY`
-  - `AT^SYSCFGEX on HiLink is not a safe band-configuration shortcut`
+  - `AT^SETPORT` и `AT^U2DIAG` меняют набор интерфейсов. Опасная операция только для специалистов.
+  - `AT^SYSCFGEX` на HiLink опасно использовать для выбора диапазонов.
 
-- **Post-condition:** any necessary switching recipe must be specific to firmware; control and data USB interfaces must remain recoverable
-- **Warnings:** No universal SETPORT/U2DIAG map across Huawei submodels; changing it can lose data/AT ports.
+- **Что проверить:** Порядок смены режима зависит от прошивки. Должна оставаться возможность восстановить оба USB-интерфейса — управления и передачи данных.
+- **Предупреждения:** Общей таблицы SETPORT/U2DIAG для всех модификаций Huawei нет. Можно потерять порты данных и AT.
 
-## Test boundaries
+## Границы проверки
 
-- the field regression tests pins external incidents/recipes and forbids automatic promotion.
-- `tests/test_discovery.py`, `tests/test_at.py`, `tests/test_recovery.py` exercise the actual C discovery / AT hazard / recovery gates, not physical composition switches.
-- Hardware-only experiments, modem firmware flashing and real fastboot exits are **not simulated**. Separate bench validation is required before enabling any operation.
+- Регрессионные тесты фиксируют случаи из внешних источников и запрещают автоматически добавлять их в рабочие профили.
+- `tests/test_discovery.py`, `tests/test_at.py` и `tests/test_recovery.py` проверяют код обнаружения, ограничения AT и восстановления на C. Физической смены режима нет.
+- Прошивка модемов, выход из fastboot и другие аппаратные операции **не моделируются**. Перед включением любой операции нужна отдельная стендовая проверка.

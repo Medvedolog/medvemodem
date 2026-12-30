@@ -1,122 +1,124 @@
-# Fibocom L850 / L860 Intel XMM family
+# Семейство Fibocom L850 / L860 на Intel XMM
 
-> **Status:** `multi-source-field-rich`.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](fibocom-l850-l860.en.md)
 
-This is the Intel-XMM branch of the Fibocom zoo. Its `XACT/XLEC/XMCI` semantics and NVM composition handling are fundamentally different from MediaTek FM350 and Qualcomm FM160.
+> **Статус:** `multi-source-field-rich`.
 
-## Historical compositions
+У этой ветки Fibocom команды `XACT/XLEC/XMCI` и настройка интерфейсов через NVM отличаются от MediaTek FM350 и Qualcomm FM160.
 
-other scripts observations:
+## Ранее встречавшиеся режимы
+
+По данным сторонних скриптов
 
 - `8087:095a` — XMM, AT `ttyACM0`, SMS `ttyACM2`;
 - `2cb7:000b` — XMM, AT `ttyACM0`, SMS `ttyACM2`;
-- `2cb7:0007` — another L850 observation with the same historical tty hints.
+- `2cb7:0007` — ещё один вариант L850 с такими же номерами tty в старых записях.
 
-Again: tty numbers are evidence, not roles.
+Назначение порта нельзя определять только по его номеру.
 
-## XACT radio model
+## Управление сетью через XACT
 
-Current a field report L850/L860 logic treats:
+В изученном профиле L850/L860 используются такие значения.
 
 - 1 = 3G;
 - 2 = 4G;
-- 4 = 3G+4G / Auto in UI semantics.
+- 4 = 3G+4G, в интерфейсе — автоматический выбор.
 
-3G bands are plain numbers; LTE bands are encoded as `100 + band`.
+Диапазоны 3G задают номером, LTE — по формуле `100 + band`.
 
-When changing mode, the existing band tail must be preserved because shorter `XACT` writes can reset the band selection.
+При смене режима важно сохранить список диапазонов в конце команды. Короткая запись `XACT` может сбросить их.
 
-## Cell lock: write-only engineering interface
+## Привязка к соте через инженерный интерфейс без чтения
 
-The family uses Intel engineering command:
+На этих моделях используется инженерная команда Intel.
 
 `at@sic:freq_lock(...)`
 
-The profile does not have a reliable corresponding read operation; it remembers what it wrote.
+Надёжного способа прочитать результат нет. Профиль запоминает отправленное значение.
 
-The field-proven sequence around lock changes matters:
+По наблюдениям пользователей, важен порядок операций.
 
 1. `AT+CFUN=4`;
-2. write/clear `freq_lock`;
+2. Запись или снятие `freq_lock`.
 3. `AT+CFUN=15`.
 
-On an observed L860-GL-16 fw 18601, finishing with `CFUN=1` instead could leave the modem in endless network search. `CFUN=15` fixed it and may re-enumerate USB.
+На L860-GL-16 с прошивкой 18601 завершение через `CFUN=1` иногда приводило к бесконечному поиску сети. Помогала `CFUN=15`, после которой модем может определиться заново.
 
-## USB composition / NVM
+## Интерфейсы USB и NVM
 
-L860 firmware 18600/18601 can reject the older `AT+GTUSBMODE=0` path. a field report's working fallback is:
+Прошивки L860 18600/18601 могут отклонять старую команду `AT+GTUSBMODE=0`. В отчёте сработал следующий вариант.
 
 `at@nvm:cal_usbmode.num=0`
 
-followed by:
+Затем выполнялось сохранение.
 
 `at@store_nvm(cal_usbmode)`
 
-Without the store operation the selected composition is lost after reboot.
+Без сохранения выбранный режим теряется при перезагрузке.
 
-## SMS reception fix via NVM (L850-GL, reference only)
+## Восстановление приёма SMS через NVM на L850-GL (для справки)
 
-**External field report (4PDA `roger6510`, 2026-12-13); not bench-verified, never automatic.** On Fibocom L850-GL with firmware `18500.5001.00.05.27.30` and Generic CustPack `001.035` (tested on a router maker's firmware 4G KN-1213 / a router maker's firmwareOS 5.1.10, operator life:) Belarus), incoming SMS (regular, alphanumeric sender IDs, and operator auth codes) can be restored without reflashing by setting bit 2 (`0x04`) in `dyn_uta_3.data[2]`:
+**Отчёт `roger6510` на 4PDA от 13.12.2026. На стенде не проверяли. Автоматический запуск запрещён.** На L850-GL с прошивкой `18500.5001.00.05.27.30` и Generic CustPack `001.035` (роутер 4G KN-1213, ОС 5.1.10, белорусский оператор «life:)») автор восстановил без перепрошивки приём обычных SMS, сообщений с буквенными именами отправителей и кодов оператора. Он изменил бит 2 (`0x04`) в `dyn_uta_3.data[2]`.
 
-1. Read current value: `AT@nvm:dyn_uta_3.data[2]?` (observed initial value: `2`).
-2. Set bit 2 (`val | 4`, e.g. `2 -> 6` — always read-modify-write rather than hardcoding `6`, as other CustPacks may use other bits): `AT@nvm:dyn_uta_3.data[2]=6`.
-3. Persist to NVM flash: `AT@store_nvm(dyn_uta_3)` (expected: `Committed to NVM flash... OK`; without this, the change resets on power loss).
-4. Power-cycle the modem (e.g. 3 s USB VBUS cycle) and verify `AT@nvm:dyn_uta_3.data[2]?` retains the new value.
+1. Исходное значение по запросу `AT@nvm:dyn_uta_3.data[2]?` было `2`.
+2. Для установки бита 2 использовалось `val | 4`, например `2 -> 6`. В других CustPack важны и остальные биты, поэтому нельзя всегда подставлять `6`. Команда из отчёта — `AT@nvm:dyn_uta_3.data[2]=6`.
+3. Запись в NVM — `AT@store_nvm(dyn_uta_3)`. Ожидаемый ответ `Committed to NVM flash... OK`. Без этого шага изменение теряется при отключении питания.
+4. После перезапуска по питанию (например, отключения USB VBUS на 3 с) повторный запрос `AT@nvm:dyn_uta_3.data[2]?` должен показать новое значение.
 
-**Safety:** `AT@NVM:` and `AT@STORE_NVM` are intentionally blocked in MedveModem's AT console (`src/at.c`, `persistent-write`) and must only be executed manually by the owner over a direct TTY.
+**Ограничения:** Команды `AT@NVM:` и `AT@STORE_NVM` намеренно заблокированы в консоли MedveModem (`src/at.c`, `persistent-write`). Их может выполнять только сам владелец вручную через прямое подключение к TTY.
 
-## Telemetry
+## Телеметрия
 
-Useful XMM-specific diagnostics include `XLEC`, `XMCI`, `RSRP`, `RSRQ`, `XCCINFO` and the engineering `pcell_scell_measurement_info()` view.
+Для диагностики XMM полезны `XLEC`, `XMCI`, `RSRP`, `RSRQ`, `XCCINFO` и инженерный режим `pcell_scell_measurement_info()`.
 
-`XMCI=1` is deliberately not labelled a passive read: it can alter reporting state and therefore belongs behind ownership/lease arbitration.
+`XMCI=1` может изменить выдачу данных. Это активная операция, требующая согласованного доступа к порту.
 
-## Known AT command corpus
+## Известные AT-команды
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+XACT?` | radio.mode_band | **READ** | Read XMM RAT/preference/band selection. | a field report XMM profiles |
-| `AT+XACT=?` | radio.capability | **READ** | Read supported XMM modes/bands. | a field report XMM templates |
-| `AT+XACT=<rat>,<pref1>,<pref2>,<bands>` | radio.mode_band | **MUTATING** | Change RAT/band selection. Current profile preserves the existing band tail because a shorter form can reset choices. | a field report L850/L860 |
-| `AT+XLEC?` | radio.ca | **READ** | LTE aggregation/component-carrier report. | a field report XMM |
-| `AT+XMCI=1` | cell.telemetry | **MUTATING** | Enable/request XMM cell information. Kept separate from passive polling because it changes reporting behavior on some stacks. | a field report XMM / a router maker's firmware ownership lessons |
-| `AT+RSRP?` | radio.signal | **READ** | Per-branch RSRP. | a field report XMM templates |
-| `AT+RSRQ?` | radio.signal | **READ** | Per-branch RSRQ. | a field report XMM templates |
-| `AT+XCCINFO?` | cell.telemetry | **READ** | XMM cell information query where firmware supports it. | a field report XMM profiles |
-| `at@errc:pcell_scell_measurement_info()` | radio.diagnostic | **READ** | Intel engineering measurement view of primary/secondary cells/antenna branches. | a field report XMM templates |
-| `at@nvm:cal_usbmode.num?` | transport.composition | **READ** | Read XMM USB composition NVM value. | a field report XMM |
-| `AT+GTUSBMODE=0` | transport.composition | **HIGH** | Legacy Fibocom composition switch attempt; L860 fw 18600/18601 may reject it. | a field report modemswitch |
-| `at@nvm:cal_usbmode.num=0` | transport.composition | **HIGH** | Set USB composition NVM on L860 firmware where GTUSBMODE was removed. | a field report modemswitch |
-| `at@store_nvm(cal_usbmode)` | nv.parameters | **HIGH** | Persist cal_usbmode; without this store, the selected mode is lost on reboot. | a field report modemswitch |
-| `AT@nvm:dyn_uta_3.data[2]?` | nv.parameters | **READ** | Read L850-GL NVM byte controlling SMS reception bit 2 (`0x04`); observed `2` before fix on fw `18500.5001.00.05.27.30` / CustPack `001.035`. | 4PDA `roger6510` (2026-12-13) |
-| `AT@nvm:dyn_uta_3.data[2]=<val>` | nv.parameters | **HIGH** | Set bit 2 (`val \| 4`, e.g. `2 -> 6`) to restore incoming SMS on L850-GL without reflashing. Blocked by `persistent-write` in `src/at.c`. | 4PDA `roger6510` (2026-12-13) |
-| `AT@store_nvm(dyn_uta_3)` | nv.parameters | **HIGH** | Persist `dyn_uta_3` to NVM flash before power-cycle; without it the SMS fix is lost on reboot. Blocked by `persistent-write` in `src/at.c`. | 4PDA `roger6510` (2026-12-13) |
-| `at@sic:freq_lock(0,3,<band>,1,<earfcn>,<pci>)` | cell.lock | **HIGH** | Write-only LTE cell/frequency lock. Requires flight-mode/reset sequence. | a field report L850/L860 |
-| `at@sic:freq_lock(0,3,255,0,4294967295,65535)` | cell.lock | **MUTATING** | Clear XMM frequency/cell lock using firmware sentinel values. | a field report L850/L860 |
-| `AT+CFUN=4` | radio.power | **MUTATING** | Flight mode used before XMM freq_lock changes. | a field report L850/L860 |
-| `AT+CFUN=15` | reset | **HIGH** | Intel full reset used after freq_lock; may re-enumerate USB. | a field report L850/L860 |
-| `AT+CFUN=1` | reset | **HIGH** | Normal radio enable, but field evidence on L860-GL-16 fw 18601 shows it can leave endless network search when used to finish freq_lock; use context-specific recipe. | a field report field report |
-| `AT+GTDUALSIM?` | sim.switch | **READ** | Fibocom SIM-slot query on supported XMM variants. | a field report templates |
+| `AT+XACT?` | radio.mode_band | **READ** | Технология связи, приоритеты и диапазоны XMM. | Профили XMM из отчёта |
+| `AT+XACT=?` | radio.capability | **READ** | Доступные режимы и диапазоны XMM. | Шаблоны XMM из отчёта |
+| `AT+XACT=<rat>,<pref1>,<pref2>,<bands>` | radio.mode_band | **MUTATING** | Изменение технологии и диапазонов. Профиль сохраняет последнюю часть списка диапазонов, поскольку короткая запись способна сбросить выбор. | Отчёт по L850/L860 |
+| `AT+XLEC?` | radio.ca | **READ** | Агрегация LTE и составляющие несущие. | Отчёт по XMM |
+| `AT+XMCI=1` | cell.telemetry | **MUTATING** | Включение или запрос информации о сотах XMM. На некоторых системах меняет порядок выдачи данных, поэтому выполняется отдельно от пассивного опроса. | Опыт управления XMM на прошивке роутера |
+| `AT+RSRP?` | radio.signal | **READ** | RSRP по приёмным цепям. | Шаблоны XMM из отчёта |
+| `AT+RSRQ?` | radio.signal | **READ** | RSRQ по приёмным цепям. | Шаблоны XMM из отчёта |
+| `AT+XCCINFO?` | cell.telemetry | **READ** | Сведения о сотах XMM при поддержке прошивкой. | Профили XMM из отчёта |
+| `at@errc:pcell_scell_measurement_info()` | radio.diagnostic | **READ** | Инженерные измерения Intel по основной и дополнительным сотам и антенным цепям. | Шаблоны XMM из отчёта |
+| `at@nvm:cal_usbmode.num?` | transport.composition | **READ** | Чтение настройки USB из NVM на XMM. | Отчёт по XMM |
+| `AT+GTUSBMODE=0` | transport.composition | **HIGH** | Старый способ смены режима Fibocom. На L860 с прошивками 18600/18601 возможен отказ. | Отчёт, modemswitch |
+| `at@nvm:cal_usbmode.num=0` | transport.composition | **HIGH** | Запись режима USB в NVM на прошивках L860, из которых удалили GTUSBMODE. | Отчёт, modemswitch |
+| `at@store_nvm(cal_usbmode)` | nv.parameters | **HIGH** | Сохранение cal_usbmode. Без сохранения режим сбрасывается при перезагрузке. | Отчёт, modemswitch |
+| `AT@nvm:dyn_uta_3.data[2]?` | nv.parameters | **READ** | Чтение байта NVM с битом 2 (`0x04`) для приёма SMS на L850-GL. До изменения получено `2` на прошивке `18500.5001.00.05.27.30` с CustPack `001.035`. | 4PDA `roger6510` (2026-12-13) |
+| `AT@nvm:dyn_uta_3.data[2]=<val>` | nv.parameters | **HIGH** | Установка бита 2 (`val \| 4`, например `2 -> 6`) для восстановления SMS без перепрошивки L850-GL. Заблокировано правилом `persistent-write` в `src/at.c`. | 4PDA `roger6510` (2026-12-13) |
+| `AT@store_nvm(dyn_uta_3)` | nv.parameters | **HIGH** | Сохранение `dyn_uta_3` в NVM до отключения питания. Иначе приём SMS снова нарушится. Заблокировано правилом `persistent-write` в `src/at.c`. | 4PDA `roger6510` (2026-12-13) |
+| `at@sic:freq_lock(0,3,<band>,1,<earfcn>,<pci>)` | cell.lock | **HIGH** | Привязка LTE к частоте или соте. Доступна только запись. Нужен переход в авиарежим и последующий сброс. | Отчёт по L850/L860 |
+| `at@sic:freq_lock(0,3,255,0,4294967295,65535)` | cell.lock | **MUTATING** | Снятие привязки XMM к частоте или соте с помощью специальных значений прошивки. | Отчёт по L850/L860 |
+| `AT+CFUN=4` | radio.power | **MUTATING** | Авиарежим перед изменением freq_lock на XMM. | Отчёт по L850/L860 |
+| `AT+CFUN=15` | reset | **HIGH** | Полный сброс Intel после freq_lock. Устройство может заново определиться по USB. | Отчёт по L850/L860 |
+| `AT+CFUN=1` | reset | **HIGH** | Обычное включение радиомодуля. На L860-GL-16 с 18601 после freq_lock может вызвать бесконечный поиск сети. Порядок завершения зависит от версии. | Отчёт об испытаниях |
+| `AT+GTDUALSIM?` | sim.switch | **READ** | Проверка слота SIM на поддерживаемых Fibocom XMM. | Шаблоны из отчёта |
 
 
-## MedveModem lesson
+## Вывод для MedveModem
 
-For XMM, the “recipe” is often more important than the individual command: ordering, reset type and NVM persistence determine whether the modem returns usable.
+На XMM результат зависит от порядка команд, типа сброса и сохранения параметров в NVM.
 
-## Telegram field evidence — re-enumeration is part of the lifecycle
+## Telegram · Повторное обнаружение при запуске
 
-Multiple attached logs for `8087:095a` show the same physical modem repeatedly losing and recreating `ttyACM0/1/2` and CDC-NCM functions during initialization. a router maker's firmware explicitly describes several reconnect cycles as normal for some Fibocom initialization paths.
+В нескольких журналах `8087:095a` у одного физического модема при запуске несколько раз исчезали и создавались `ttyACM0/1/2` и CDC-NCM. Разработчики прошивки роутера подтверждают, что на некоторых Fibocom это нормально.
 
-A live diagnostic also shows three network functions (`wwan0/1/2`) while only `wwan0` is active and addressed. This reinforces two Zoo rules:
+Хотя в диагностике видны три сетевых интерфейса (`wwan0/1/2`), адрес и подключение есть только у `wwan0`. Отсюда два вывода.
 
-- one USB function is not one modem;
-- one uevent is not one stable attachment.
+- У одного модема может быть несколько функций USB.
+- Одно событие ядра ещё не означает устойчивого подключения.
 
-For MedveModem, debounce/rescan plus attachment generations are not theoretical niceties — they correspond to real L850/L860 event storms.
+Чтобы корректно обработать серии событий L850/L860, MedveModem объединяет близкие события, повторяет поиск и различает поколения подключений.
 
-A separate L860-GL-16 field recipe adds a useful cell-lock nuance. With the same B7/EARFCN, a literal PCI reportedly left only the primary carrier and no usable internet; using PCI `65535` kept B7 primary while secondary carriers returned after about ten seconds and remained stable during a three-day observation. The follow-up completes the operation with `AT+CFUN=15`. Zoo records `65535` only as **field-observed wildcard behavior**, not as a universal Intel contract; a future cell-lock job must verify registration, traffic and CA and retain an explicit rollback path.
+На L860-GL-16 при одинаковом B7/EARFCN с конкретным PCI осталась только основная несущая без интернета. При PCI `65535` основная B7 сохранилась, дополнительные вернулись примерно через 10 с и работали три дня. Автор завершил операцию через `AT+CFUN=15`. Значение `65535` означало **любой PCI только в этом наблюдении**. После привязки необходимо проверить регистрацию, трафик и агрегацию и предусмотреть откат.
 
-See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
+См. [наблюдения из Telegram](../TELEGRAM-FIELD-NOTES.md).
 
 <!-- 4pda-field-2026-10-15:start -->
 ## Что сообщают о модели на 4PDA
@@ -133,24 +135,22 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
 <!-- 4pda-field-2026-10-15:end -->
 
 
-## Field incidents
+## Случаи из практики
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### xmm-firmware-18601-mode
 
-**Observation:** L860 fw 18600/18601 rejects GTUSBMODE=0; NVM cal_usbmode.num=0 + store_nvm required for persistent NCM/XMM, then CFUN=15.
+**Наблюдение:** L860 с 18600/18601 отклоняет GTUSBMODE=0. В отчёте для сохранения NCM/XMM использовали cal_usbmode.num=0, store_nvm и затем CFUN=15.
 
-- **Scope:** models=L850-GL, L860-GL; firmware=18600, 18601; post_usb_ids=8087:095a
-- **Type / confidence:** `composition-switch` / `external-field-report`
-- **Regression contracts:** GTUSBMODE ERROR must not be interpreted as completed switch; NVM write requires explicit owner authorization and recovery path; re-enumeration expected ~40 s
-- **Safety:** Persistent flash/NVM write; not automatic. CFUN=15 may also be required for L860 cell lock changes.
+- **Условия:** models=L850-GL, L860-GL; firmware=18600, 18601; post_usb_ids=8087:095a
+- **Тип и достоверность:** `composition-switch` / `external-field-report`
+- **Что проверить:** ERROR при GTUSBMODE означает, что переход не подтверждён. Для записи NVM нужны согласие владельца и возможность восстановления. Повторное обнаружение занимает около 40 с.
+- **Ограничения:** Запись в постоянную память только вручную. CFUN=15 может также понадобиться после изменения привязки L860 к соте.
 
-### Composition and boot-mode recipes (reference only)
+### Режимы USB и загрузки (для справки)
 
-Exact operation stages, exit checks and prerequisites: [composition matrix](../COMPOSITION-AND-BOOT-MODES.md).
+[Условия, этапы и проверка результата](../COMPOSITION-AND-BOOT-MODES.md).
 
-- **`xmm-l860-legacy-gtusbmode`** — `COMPOSITION_MUTATION`; Fibocom Intel XMM MBIM/other → XMM/NCM, often 8087:095a; explicit approval required; ~40 seconds disappearance can be expected; no fixed ttyACM numbering.
-- **`xmm-l860-nvm-fallback`** — `PERSISTENT_COMPOSITION_WRITE`; L860 fw 18600/18601 GTUSBMODE returns ERROR → XMM/NCM; explicit approval required; The `at@store_nvm` step writes persistent parameters. No automatic action.
-
-
+- **`xmm-l860-legacy-gtusbmode`** — `COMPOSITION_MUTATION`. Fibocom Intel XMM из MBIM или другого режима в XMM/NCM, часто 8087:095a. Требуется явное согласие. Возможна потеря устройства на 40 с. Номера ttyACM непостоянны.
+- **`xmm-l860-nvm-fallback`** — `PERSISTENT_COMPOSITION_WRITE`. На L860 18600/18601 при ERROR на GTUSBMODE описан переход в XMM/NCM. Нужно явное подтверждение. Команда `at@store_nvm` записывает постоянные параметры. Автоматическое применение запрещено.

@@ -1,41 +1,37 @@
-# UZ801 4G UFI dongle (05c6:f00e, «Chinese dongle 4G UFI»): its web API
+# UZ801 4G UFI (05c6:f00e, «Chinese dongle 4G UFI») · Веб-API
 
-Source: the owner's HAR of the stick's web, 2026-10-30 (firmware UZ801-V2.3.12, Qualcomm MSM8916-class, web at
-192.168.100.1, DHCP .100–.200) and the router's diagnostic report of it (rndis_host on usb 1.2, same USB IDs as
-`profiles/generic/ufi-05c6-f00e.json` and the MF150-4). Field report from a real device. No identifier from
-the capture is kept here.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](uz801-ufi.en.md)
+
+Источник — HAR веб-интерфейса владельца от 30.10.2026 (прошивка UZ801-V2.3.12, платформа класса Qualcomm MSM8916, адрес
+192.168.100.1, DHCP .100–.200) и диагностика роутера (rndis_host на USB 1.2, те же USB ID, что у
+`profiles/generic/ufi-05c6-f00e.json` и MF150-4). Данные с реального устройства, личные идентификаторы удалены.
 
 ## API
 
-Every call is `POST /ajax` with a JSON body (sent as form-urlencoded by the page's jQuery) and answers
-`{"results":[{…}],"error_info":"none","flag":"1"}`. No cookie: the login holds for the client's address; logged
-out, any call answers an HTML page that sends the browser to `login.htm`.
+Все вызовы идут через `POST /ajax` с телом JSON (jQuery отправляет его как form-urlencoded). Формат ответа —
+`{"results":[{…}],"error_info":"none","flag":"1"}`. Сеанс привязан к адресу клиента без cookie. Без авторизации сервер возвращает HTML с переходом на `login.htm`.
 
-| funcNo | What |
+| funcNo | Вариант |
 |---|---|
-| 1000 | login `{username, password}` (admin / admin) → net_mode, fwversion, conn_mode (and the IMEI: never kept) |
-| 1001 | status: `oper`, `netstatus` «Connected»/«Disconnected», `netmode` «LTE»/«UNKNOWN», `rssi` 0–5 bars |
-| 1002 | the stick's LAN: IP, mask, DNS, Wi-Fi SSID and password |
-| 1003 | traffic `up_bytes`, `down_bytes` in KB, Wi-Fi clients |
-| 1004 | `conn_mode` 0 auto / 1 manual |
-| 1005 | `net_mode` 0 auto, 1 3G only, 2 4G only |
-| 1006–1010 | Wi-Fi settings |
-| 1011 | DHCP: range, clients |
-| 1013 | restart |
-| 1014 | factory reset (never sent) |
-| 1015 | SIM: status (and ICCID, IMSI: never kept) |
-| 1016–1018 | APN profiles: read, write, connect |
-| 1020 | web password |
-| 1029 | `dbm` « -71 dBm», manufacturer, fwversion (and the IMEI) |
-| 2002 | IMEI write (never) |
+| 1000 | Вход `{username, password}` (admin / admin) → net_mode, fwversion, conn_mode и IMEI (не сохраняется) |
+| 1001 | Состояние — `oper`, `netstatus` «Connected»/«Disconnected», `netmode` «LTE»/«UNKNOWN», `rssi` от 0 до 5 делений |
+| 1002 | Локальная сеть модема — IP, маска, DNS, имя и пароль Wi-Fi |
+| 1003 | Трафик `up_bytes` и `down_bytes` в КБ, клиенты Wi-Fi |
+| 1004 | `conn_mode` — 0 автоматически, 1 вручную |
+| 1005 | `net_mode` — 0 авто, 1 только 3G, 2 только 4G |
+| 1006–1010 | Настройки Wi-Fi |
+| 1011 | DHCP — диапазон и клиенты |
+| 1013 | Перезапуск |
+| 1014 | Сброс к заводским настройкам (не отправляется) |
+| 1015 | Состояние SIM, ICCID и IMSI (идентификаторы не сохраняются) |
+| 1016–1018 | Профили APN — чтение, запись и подключение |
+| 1020 | Пароль веб-интерфейса |
+| 1029 | `dbm` « -71 dBm», производитель, fwversion и IMEI |
+| 2002 | Запись IMEI (никогда не выполняется) |
 | 3002 | `device_name` «UZ801», `sw_version` |
 
-No SMS or USSD in this firmware's web.
+Веб-интерфейс этой прошивки не поддерживает SMS и USSD.
 
-## For MedveModem (2026-10-30)
+## Поддержка в MedveModem на 30.10.2026
 
-Kind "uz" in websig.c: recognised by a JSON answer (or the login page) of `/ajax` {funcNo 1001}; the signal (RSSI,
-operator, technology, firmware) without the IMEI; login 1000 with the web's default or the operator's password, at
-most once in 5 minutes; `web-act` info (traffic, name, firmware) and reboot (1013), so the ladder's «Перезагрузить
-модем» goes through it. Its web link (the 🌐 chip) works without a gateway in the lease too: a stick whose SIM has
-no data gives none, and its web is then the first address of the subnet.
+В websig.c вариант «uz» определяется по ответу JSON или странице входа на `/ajax` с funcNo 1001. Читаются RSSI, оператор, технология и прошивка без IMEI. Вход 1000 со стандартным или заданным пользователем паролем выполняется не чаще раза в 5 минут. Через `web-act` доступны трафик, имя, прошивка и перезапуск (1013) для действия «Перезагрузить модем». Ссылка 🌐 работает и без шлюза DHCP. Если нет передачи данных через SIM и шлюз не выдан, используется первый адрес узла подсети.

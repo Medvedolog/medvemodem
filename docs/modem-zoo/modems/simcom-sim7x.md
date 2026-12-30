@@ -1,43 +1,40 @@
 # SIMCom SIM7100 / SIM7600 / SIM79xx
 
-> **Status:** `external-reference-unvalidated` · SIMCom, LTE/5G variants.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](simcom-sim7x.en.md)
 
-CPSI parser RAT-specific; USB IDs overlap SIMCom families, AT+CGMM required.
+> **Статус:** `external-reference-unvalidated` · варианты SIMCom с LTE и 5G.
 
-## Identity and owner
+Формат CPSI зависит от технологии связи. У разных SIMCom совпадают USB ID, нужна проверка AT+CGMM.
 
-- Model aliases: `sim7100`, `sim7600`, `sim7906`, `sim7912`.
-- USB/PCI IDs are **candidates**, not physical identity or proof of supported transport.
-- Resolve with sysfs topology, USB interface descriptors, driver binding, identity from authorised control owner and firmware.
-- Any composition, APDU, reset or bootloader operations are reference-only until validated on a matching physical device.
+## Определение модели и управление
 
-## SIM82xx (5G): which profile they get
+- Другие названия — `sim7100`, `sim7600`, `sim7906`, `sim7912`.
+- Идентификаторы USB/PCI помогают **сузить выбор**. Они не доказывают, что это конкретное устройство и нужный способ подключения поддерживается.
+- Сверьте схему подключения в sysfs, дескрипторы интерфейсов USB, привязку драйвера, данные управляющего процесса и версию прошивки.
+- До проверки на соответствующем устройстве смена интерфейсов, обмен APDU, сброс и работа с загрузчиком описаны только для справки.
 
-SIM8200, SIM8202, SIM8260 and SIM8262 are 5G modules, not SIM7600. The SIM8200 generation shares `1e0e:9001` with the SIM7600 (the
-same USB PID setting), so in that composition MedveModem gives it the profile `simcom-sim7600-9001`; other PIDs fall to the
-family profile `simcom` (9002 and 9004 are named for the SIM8200 too, `docs/PROFILES-AUDIT.md`). The model comes from `AT+CGMM` only.
+## Как выбирается профиль для SIM82xx с 5G
 
-- Read and tested on examples of the SIM82XX_SIM83XX AT manual V1.03.11: `+CPSI` in LTE, NR SA and EN-DC
-  (`tests/fixtures/field/1e0e9001/`). `+CNMP` knows 71 (NR only) and 109 (LTE + NR).
-- `+CNBP` covers the 2G/3G and LTE masks; the choice of NR bands is not implemented.
-- SIM8260 and SIM8262: no observation of ours, their USB IDs included. The shared ID is an expectation, to be confirmed
-  by `lsusb` and `AT+CGMM` from a live module.
-- No SIM82xx has been on our bench.
+SIM8200, SIM8202, SIM8260 и SIM8262 относятся к 5G. У SIM8200 и SIM7600 совпадает `1e0e:9001` при одинаковой настройке PID. В этом режиме MedveModem применяет профиль `simcom-sim7600-9001`. Для остальных PID действует семейство `simcom` (для SIM8200 также упоминаются 9002 и 9004, `docs/PROFILES-AUDIT.md`). Модель определяют только через `AT+CGMM`.
 
-## Related reference
+- На примерах руководства SIM82XX_SIM83XX AT V1.03.11 проверен разбор `+CPSI` для LTE, NR SA и EN-DC (`tests/fixtures/field/1e0e9001/`). В `+CNMP` есть 71 (только NR) и 109 (LTE и NR).
+- `+CNBP` охватывает маски 2G/3G и LTE. Выбор диапазонов NR не реализован.
+- Для SIM8260 и SIM8262 собственных наблюдений, включая USB ID, нет. Совпадение ID нужно подтвердить через `lsusb` и `AT+CGMM` на устройстве.
+- На нашем стенде пока не было ни одного SIM82xx.
 
-- [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
+## См. также
 
-## Field incidents
+- [Интерфейсы USB и режимы загрузки](../COMPOSITION-AND-BOOT-MODES.md)
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+## Случаи из практики
+
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### simcom-cpsi-mixed-format
 
-**Observation:** SIM7100 GSM CPSI layout differs from LTE; RSSI -86 must not be displayed as LTE band B-86.
+**Наблюдение:** Формат CPSI на SIM7100 в GSM отличается от LTE. RSSI −86 нельзя показывать как диапазон B-86.
 
-- **Scope:** models=SIM7100, SIM7600, SIM7906, SIM7912; usb_ids=1e0e:9001, 1e0e:9002, 1e0e:9004
-- **Type / confidence:** `telemetry-parser` / `external-field-report`
-- **Regression contracts:** parse RAT before choosing CPSI field offsets; never parse a negative RSSI value as a band
-- **Safety:** Similar PID does not prove same SIMCom model; AT+CGMM after safe lease.
-
+- **Условия:** models=SIM7100, SIM7600, SIM7906, SIM7912; usb_ids=1e0e:9001, 1e0e:9002, 1e0e:9004
+- **Тип и достоверность:** `telemetry-parser` / `external-field-report`
+- **Что проверить:** Сначала определить технологию, потом выбрать поля CPSI. Отрицательный RSSI не может быть диапазоном.
+- **Ограничения:** Сходство PID не подтверждает модель SIMCom. AT+CGMM выполнять после получения доступа к порту.

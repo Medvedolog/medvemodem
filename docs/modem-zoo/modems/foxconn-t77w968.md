@@ -1,173 +1,144 @@
-# Foxconn T77W968 / Dell DW5821e family
+# Семейство Foxconn T77W968 / Dell DW5821e
 
-> **Status:** `multi-source-reference` · Qualcomm Snapdragon X20 / LTE Cat.16 family.
+[← Модемный зоопарк](../README.md) · **Русский** · [English](foxconn-t77w968.en.md)
 
-This family supports both QMI and MBIM and has its own Foxconn AT semantics. It must not be treated as a smaller T99W175.
+> **Статус:** `multi-source-reference` · Qualcomm Snapdragon X20 / LTE Cat.16.
 
-## Identity / variants
+Семейство работает с QMI и MBIM. Значения AT-команд Foxconn отличаются от T99W175.
 
-Current sources associate this command family with Dell/Foxconn identities including:
+## Идентификация и модификации
+
+По имеющимся источникам один набор команд используют следующие модели Dell и Foxconn.
 
 - `413c:81d7` — Dell DW5821e;
 - `413c:81e0` — Dell DW5821e eSIM;
-- `0489:e0b4` / `0489:e0b5` — Foxconn IDs in current another modem manager profiles.
+- `0489:e0b4` и `0489:e0b5` — идентификаторы Foxconn в профилях другого менеджера.
 
-other scripts tables also group `1bc7:1910/1911` with this broad family/AT heritage; OEM naming must be treated cautiously.
+В старых скриптах к близким моделям с похожими AT-командами отнесены `1bc7:1910/1911`. Название OEM нужно уточнять.
 
 ## QMI / MBIM / ECM
 
-QModem explicitly records T77W968 modes:
+В QModem для T77W968 указаны режимы
 
 - QMI;
 - MBIM.
 
-a field report's profile determines the live transport from the bound driver:
+В изученном профиле подключение определяют по привязанному драйверу.
 
 - `qmi_wwan` → QMI;
 - `cdc_mbim` → MBIM;
 - `cdc_ether` → ECM.
 
-That live-driver evidence is stronger than fixed tty numbering. Historical a router maker's firmware user reports also show why the distinction matters: some T77W968 setups came up in MBIM while others were later observed in QMI after stack changes; the Zoo records capability and observed composition rather than declaring one universal default.
+Драйвер надёжнее фиксированного номера tty. На одних системах T77W968 запускался в MBIM, на других после смены программного обеспечения работал в QMI. Единого исходного режима нет.
 
-## FCC unlock
+## Разблокировка FCC
 
-Affected Dell/Foxconn variants may need Foxconn FCC authentication before radio enable.
+Некоторым Dell/Foxconn до включения радио требуется авторизация FCC.
 
-- with ModemManager owner: MM FCC unlock hook;
-- with direct owner: QMI FCC operation;
-- do not race both.
+- Если управляет ModemManager, используется его обработчик разблокировки FCC.
+- При прямом управлении используется операция FCC через QMI.
+- Не запускать оба способа одновременно.
 
-## Known AT command corpus
+## Известные AT-команды
 
-| Command | Category | Risk | Purpose | Source |
+| Команда | Категория | Риск | Назначение | Источник |
 |---|---|---|---|---|
-| `AT+TEMP` | telemetry | **READ** | Read temperature on firmware that supports +TEMP. | a field report 413c81d7 profile |
-| `AT^TEMP?` | telemetry | **READ** | Read PA/TSENS/XO temperature sensors. | a field report 413c81d7 profile |
-| `AT^CA_INFO?;^DEBUG?` | telemetry | **READ** | Combined CA and serving/secondary-cell diagnostics. | a field report 413c81d7 profile |
-| `AT^VERSION?` | identity | **READ** | Read full firmware version. | a field report 413c81d7 profile |
-| `ATI` | identity | **READ** | Generic identity/revision fallback. | a field report 413c81d7 profile |
-| `AT+GSN` | identity | **READ** | IMEI. | a field report 413c81d7 profile |
-| `AT+CIMI` | sim | **READ** | IMSI. | a field report 413c81d7 profile |
-| `AT+ICCID` | sim | **READ** | ICCID. | a field report 413c81d7 profile |
-| `AT^SLMODE?` | radio.mode | **READ** | Read RAT mode. T77W968 encoding differs from SDX55/T99W175. | a field report _foxconn_t77w968 |
-| `AT^SLMODE=1,4` | radio.mode | **MUTATING** | Auto on T77W968. | a field report _foxconn_t77w968 |
-| `AT^SLMODE=1,14` | radio.mode | **MUTATING** | WCDMA-only on T77W968. | a field report _foxconn_t77w968 |
-| `AT^SLMODE=1,30` | radio.mode | **MUTATING** | LTE-only on T77W968. | a field report _foxconn_t77w968 |
-| `AT^SLMODE=1,35` | radio.mode | **MUTATING** | WCDMA+LTE on T77W968. | a field report _foxconn_t77w968 |
-| `AT^SLBAND=?` | radio.band | **READ** | Read supported LTE band set from current firmware. | a field report _foxconn_t77w968 |
-| `AT^SLBAND?` | radio.band | **READ** | Read enabled/disabled WCDMA/LTE bands. | a field report _foxconn_common1 |
-| `AT^SLBAND=LTE,2,<bands>` | radio.band | **MUTATING** | Replace LTE enabled-band set. | a field report _foxconn_common1 |
-| `AT^ULCA?` | radio.ulca | **READ** | Read uplink carrier aggregation state. | a field report _foxconn_t77w968 |
-| `AT^ULCA` | radio.ulca | **MUTATING** | Enable ULCA. No reliable disable form was found in the cited field corpus. | a field report _foxconn_t77w968 |
-| `AT^GETLTECAT?` | radio.capability | **READ** | Read LTE category; cited profile notes Cat.16 on T77W968. | a field report _foxconn_t77w968 notes |
+| `AT+TEMP` | telemetry | **READ** | Температура на прошивках с поддержкой +TEMP. | Профиль 413c81d7 из отчёта |
+| `AT^TEMP?` | telemetry | **READ** | Показания датчиков PA, TSENS и XO. | Профиль 413c81d7 из отчёта |
+| `AT^CA_INFO?;^DEBUG?` | telemetry | **READ** | Диагностика агрегации, основной и дополнительных сот. | Профиль 413c81d7 из отчёта |
+| `AT^VERSION?` | identity | **READ** | Полная версия прошивки. | Профиль 413c81d7 из отчёта |
+| `ATI` | identity | **READ** | Запасной способ узнать модель и версию. | Профиль 413c81d7 из отчёта |
+| `AT+GSN` | identity | **READ** | IMEI. | Профиль 413c81d7 из отчёта |
+| `AT+CIMI` | sim | **READ** | IMSI. | Профиль 413c81d7 из отчёта |
+| `AT+ICCID` | sim | **READ** | ICCID. | Профиль 413c81d7 из отчёта |
+| `AT^SLMODE?` | radio.mode | **READ** | Режим радиодоступа. Коды T77W968 отличаются от SDX55/T99W175. | Отчёт, _foxconn_t77w968 |
+| `AT^SLMODE=1,4` | radio.mode | **MUTATING** | Автоматический выбор на T77W968. | Отчёт, _foxconn_t77w968 |
+| `AT^SLMODE=1,14` | radio.mode | **MUTATING** | Только WCDMA на T77W968. | Отчёт, _foxconn_t77w968 |
+| `AT^SLMODE=1,30` | radio.mode | **MUTATING** | Только LTE на T77W968. | Отчёт, _foxconn_t77w968 |
+| `AT^SLMODE=1,35` | radio.mode | **MUTATING** | WCDMA и LTE на T77W968. | Отчёт, _foxconn_t77w968 |
+| `AT^SLBAND=?` | radio.band | **READ** | Диапазоны LTE, которые поддерживает текущая прошивка. | Отчёт, _foxconn_t77w968 |
+| `AT^SLBAND?` | radio.band | **READ** | Включённые и отключённые диапазоны WCDMA и LTE. | Отчёт, _foxconn_common1 |
+| `AT^SLBAND=LTE,2,<bands>` | radio.band | **MUTATING** | Замена набора разрешённых диапазонов LTE. | Отчёт, _foxconn_common1 |
+| `AT^ULCA?` | radio.ulca | **READ** | Состояние агрегации на передачу (ULCA). | Отчёт, _foxconn_t77w968 |
+| `AT^ULCA` | radio.ulca | **MUTATING** | Включение ULCA. Надёжной команды отключения в источниках нет. | Отчёт, _foxconn_t77w968 |
+| `AT^GETLTECAT?` | radio.capability | **READ** | Категория LTE. Для T77W968 в профиле указана Cat.16. | Примечания к _foxconn_t77w968 |
 
 
-## Family-specific traps
+## Особенности семейства
 
-### SLMODE encoding
-T77W968 uses:
+### Коды SLMODE
+Для T77W968 приняты следующие значения.
 
-- `1,4` → Auto;
+- `1,4` → автоматический выбор.
 - `1,14` → WCDMA;
 - `1,30` → LTE;
 - `1,35` → WCDMA+LTE.
 
-These values are not T99W175 masks.
+Маски T99W175 здесь неприменимы.
 
-### Band control
-`AT^SLBAND=?` discovers the supported set from the actual firmware. `AT^SLBAND?` reads enabled/disabled bands. `AT^SLBAND=LTE,2,<bands>` changes the LTE enabled set.
+### Управление диапазонами
+`AT^SLBAND=?` показывает доступные прошивке диапазоны, `AT^SLBAND?` — включённые и отключённые, `AT^SLBAND=LTE,2,<bands>` меняет разрешённый набор LTE.
 
 ### ULCA
-The field corpus establishes `AT^ULCA?` and `AT^ULCA` (enable). It does not establish a reliable disable form, so Zoo does not invent one.
+Подтверждены запрос `AT^ULCA?` и включение `AT^ULCA`. Надёжная форма отключения неизвестна.
 
-A live DW5821e (MBIM, firmware T77W968.F1.0.0.5.2.GC.013, 2026-12-24) answers the read with one bare line, `ULCA is enabled`, then
-`OK`. The answer of a modem with it off has not been seen. Enabled does not mean in use: the same modem uploaded 4.3 Mbit/s that
-day and up to 17.5 Mbit/s the day before; the cell decides.
+На DW5821e (MBIM, T77W968.F1.0.0.5.2.GC.013, 24.12.2026) ответ состоял из строки `ULCA is enabled` и
+`OK`. Ответ при отключённой функции неизвестен. Включение не гарантирует использования агрегации. Сота определяет режим, и скорость отправки в этот день составила 4,3 Мбит/с против 17,5 Мбит/с накануне.
 
-### Telemetry
-The current another modem manager profile parses `AT^CA_INFO?;^DEBUG?` for serving and secondary carriers, PCI, EARFCN, RSRP/RSRQ/RSSI/SINR, RI, CQI, Tx power and antenna-chain data, with WCDMA fallbacks.
+### Телеметрия
+В другом менеджере из `AT^CA_INFO?;^DEBUG?` извлекают основную и дополнительные несущие, PCI, EARFCN, RSRP/RSRQ/RSSI/SINR, RI, CQI, мощность передачи и данные антенных цепей. Есть запасные варианты для WCDMA.
 
-### No cell lock (the owner's bench, 2026-12-02)
-`AT^LTE_LOCK=?` and `AT^LTE_LOCK?` answer `ERROR` on the owner's T77W968 (QMI, connected): the T99W175's cell-lock
-command is not on the X20 firmware. QMI has no cell-lock message, and writing the lock list into the modem's NV
-over DIAG is not done. The engine offers no cell lock on this family (`cell_lock_rats` absent); modes and LTE bands only.
+### Привязка к соте недоступна · Стенд владельца 02.12.2026
+На подключённом по QMI T77W968 запросы `AT^LTE_LOCK=?` и `AT^LTE_LOCK?` возвращают `ERROR`. Команды T99W175 нет в этой прошивке X20. В QMI нет соответствующего сообщения. Запись NV через DIAG не реализована. В профиле нет `cell_lock_rats`, доступны только режимы и диапазоны LTE.
 
-Checked again 2026-12-16 (the owner: «покури в MBIM и QMI»), against libqmi 1.35.2 and libmbim 1.31.2 headers (Ubuntu
-packages) and another modem manager:
-- QMI NAS has no cell or EARFCN lock: `set_system_selection_preference` takes modes, LTE and NR5G SA/NSA band masks,
-  acquisition order and network selection (a PLMN), nothing finer; `network_scan`/`force_network_search` only search.
-- The Foxconn QMI service (`QMI_SERVICE_FOX`) has one message, `get_firmware_version`.
-- MBIM (basic connect, MS basic connect extensions, QDU, Intel and Quectel services) has no cell lock; the Intel AT
-  tunnel is the XMM's (L850/L860), not the X20's. QMI over MBIM carries the same QMI, so the MBIM composition adds nothing.
-- The colleagues' T77W968 profile writes modes, bands and ULCA only; no cell lock either.
-- What remains possible: one LTE band (already offered) and a manual PLMN. A real lock would be the Qualcomm EFS/NV over
-  DIAG: undocumented, persistent, not done.
-- Left to read on the bench (read-only): `AT+CLAC` (the firmware's own command list), `qmicli -p -d /dev/cdc-wdmN
-  --get-service-version-info` and `--nas-get-supported-messages` (a vendor service or message beyond libqmi's).
+16.12.2026 возможности повторно сверили по заголовочным файлам libqmi 1.35.2 и libmbim 1.31.2 из пакетов Ubuntu и по реализации другого менеджера.
+- В QMI NAS нельзя зафиксировать соту или EARFCN. Через `set_system_selection_preference` выбирают режимы, маски LTE и NR5G SA/NSA, порядок поиска и сеть PLMN. `network_scan` и `force_network_search` выполняют только поиск.
+- В службе Foxconn QMI (`QMI_SERVICE_FOX`) есть только сообщение `get_firmware_version`.
+- Привязки нет в MBIM Basic Connect, расширениях Microsoft, QDU и службах Intel и Quectel. AT-туннель Intel предназначен для XMM (L850/L860). Передача QMI поверх MBIM не добавляет новых операций.
+- В стороннем профиле T77W968 доступна запись только режимов, диапазонов и ULCA.
+- Можно ограничиться одним диапазоном LTE или вручную выбрать PLMN. Привязка через Qualcomm EFS/NV по DIAG требует недокументированной записи в постоянную память и не реализована.
+- На стенде осталось проверить только чтение — `AT+CLAC` (список команд прошивки), `qmicli -p -d /dev/cdc-wdmN
+  --get-service-version-info` и `--nas-get-supported-messages` для поиска фирменных служб и сообщений за пределами libqmi.
 
-## eSIM slot of the DW5821e-eSIM (`413c:81e0`), the owner's bench 2026-11-25
+## Слот eSIM в DW5821e-eSIM (`413c:81e0`) · Стенд владельца 25.11.2026
 
-- QMI composition, firmware `T77W968.F1.0.0.5.2.GC.013.050`, carrier config `GCF`: ModemManager lists one slot
-  (`sim slot paths: slot 1 … (active)`), and `qmicli -p --uim-get-slot-status` reports **1 physical slot**, a UICC,
-  `Is eUICC: no`. Neither ModemManager nor QMI UIM shows the eUICC, so no slot picker and the eSIM check reads «no chip»
-  (it asks through the active slot, a MegaFon SIM).
-- another modem manager's field notes (docs/subsystems/sim-slots.md, read 2026-11-25): on this family the slots are AT-only:
-  `AT^switch_slot?` answers «SIM1 ENABLE»/«SIM2 ENABLE», `AT^switch_slot=0/1` switches in a second; `mmcli
-  --set-primary-sim-slot` drops the MBIM session and the module leaves USB for 1.5-2 min; asked only on an AT port
-  ModemManager does not use. Since r30 a modem MedveModem holds gets the slot picker by `AT^SWITCH_SLOT` (profile `sim_slots.via: foxconn`, src/mgr_simslot.c); the owner's GCF firmware answers the switch with an ERROR, which the page says as the firmware's refusal. To check on
-  our bench: `AT^SWITCH_SLOT?` answers in the modem's AT console; `AT^SWITCH_SLOT=1` was refused as a hazard until
-  2026-11-25, now the console asks first (the link drops, the slot stays chosen; `=0` goes back).
-- The owner's bench, 2026-12-15 (r56, the same GCF firmware): `AT^SWITCH_SLOT?` «SIM1 ENABLE», `AT^SWITCH_SLOT=?`
-  «<0,1>», `AT^SWITCH_SLOT=1` «+CME ERROR: operation not supported»; `AT^MCFG=?` lists one configuration only
-  (`0,GCF`); QMI UIM still one physical slot, `Is eUICC: no`. The firmware knows the command but has no second slot to
-  switch to: the eUICC is out of reach of any software path (ours or a colleague's, which also switches first and reads
-  after). Reading the active slot (r57) cannot find it; only another firmware or carrier configuration could.
-- Where the eSIM mode lives (1alessandro1/DW5821e-T77W968-documentation, read 2026-12-15): not in the firmware image but
-  in the module's EFS/NV. «Turning the eSIM variant into the non-eSIM one»: `AT^FASTBOOT`, then `fastboot erase efs2`,
-  which restores the EFS from `foxnv`, holding a non-eSIM EFS; or restoring a non-eSIM module's xqcn. Back: restoring
-  the eSIM variant's xqcn (`xqcn/dw5821e-esim_ORI.xqcn` there) with QPST. A flashing guide that erases `efs2` or loads a
-  generic T77W968 NV makes an `81e0` module a non-eSIM one with its USB ID kept: the likely cause on the owner's unit,
-  which was flashed by such a guide. An xqcn of another unit carries that unit's IMEI and RF calibration: back up the
-  module's own xqcn first, and restore only what concerns the eSIM where the tool allows. Not checked on our bench.
-  Field data points: a DW5829e-eSIM lost its eSIM mode after the Dell update to T77W968.F2.0.0.1.0.GC.002 (Dell community);
-  F1.0.0.5.2.GC.013 is the firmware the DW5821e-eSIM Linux guides and MikroTik's list name.
+- Режим QMI, прошивка `T77W968.F1.0.0.5.2.GC.013.050`, профиль оператора `GCF`. ModemManager показывает один слот (`sim slot paths: slot 1 … (active)`), а `qmicli -p --uim-get-slot-status` — **один физический слот** UICC,
+  `Is eUICC: no`. Ни ModemManager, ни QMI UIM не видят eUICC. Выбора слотов нет. Проверка eSIM через активную SIM МегаФона сообщает об отсутствии чипа.
+- По заметкам другого менеджера (docs/subsystems/sim-slots.md, 25.11.2026), слоты управляются только через AT.
+  На `AT^switch_slot?` приходит «SIM1 ENABLE» или «SIM2 ENABLE». Переключение `AT^switch_slot=0/1` занимает секунду. Команда `mmcli
+  --set-primary-sim-slot` обрывает MBIM, модуль исчезает с USB на 1,5–2 мин. Запрос отправляют только через свободный от ModemManager порт. С r30 MedveModem использует `AT^SWITCH_SLOT` (параметр `sim_slots.via: foxconn`, src/mgr_simslot.c). На прошивке GCF интерфейс сообщает об отказе прошивки. В консоли `AT^SWITCH_SLOT?` отвечает. Команда `AT^SWITCH_SLOT=1` блокировалась до
+  25.11.2026. Теперь консоль просит подтверждения. Связь прерывается, выбор сохраняется, `=0` возвращает прежний слот.
+- Стенд 15.12.2026, r56, та же GCF. На `AT^SWITCH_SLOT?` получено «SIM1 ENABLE», на `AT^SWITCH_SLOT=?` — «<0,1>», на `AT^SWITCH_SLOT=1` — «+CME ERROR: operation not supported». Запрос `AT^MCFG=?` показывает один профиль (`0,GCF`), QMI UIM — один физический слот, `Is eUICC: no`. Синтаксис известен прошивке, но переключаться некуда. Чтение активного слота в r57 и способ стороннего менеджера не находят eUICC. Возможно, потребуется другая прошивка или профиль оператора.
+- По 1alessandro1/DW5821e-T77W968-documentation (15.12.2026), режим eSIM хранится в EFS/NV. Описана потеря eSIM после `AT^FASTBOOT` и `fastboot erase efs2`, когда EFS восстанавливается из `foxnv` без eSIM, либо после переноса xqcn с обычной версии. Для возврата автор описывает восстановление xqcn версии eSIM (`xqcn/dw5821e-esim_ORI.xqcn`) через QPST. Стирание `efs2` или загрузка типового NV оставляет ID `81e0`, но может отключить eSIM. Это вероятная причина на устройстве владельца. **Чужой xqcn содержит чужие IMEI и радиокалибровки.** Важна копия собственного xqcn и выборочное восстановление только данных eSIM, если программа позволяет. На нашем стенде не проверено. В сообществе Dell сообщили об исчезновении eSIM на DW5829e-eSIM после обновления до T77W968.F2.0.0.1.0.GC.002. В руководствах Linux для DW5821e-eSIM и списке MikroTik указана F1.0.0.5.2.GC.013.
 
-## Provenance
+## Источники
 
-- a field report: current profile, band/mode/telemetry logic;
-- QModem: QMI+MBIM model evidence;
-- other scripts/another modem manager: historical IDs/port observations and MM-oriented bring-up;
-- ModemManager/libqmi: owner-aware FCC path.
+- Отчёт пользователя — профиль, диапазоны, режимы и телеметрия.
+- QModem — данные о QMI и MBIM.
+- Сторонние проекты — старые ID, порты и запуск через MM.
+- ModemManager и libqmi — авторизация FCC с учётом владельца управления.
 
-## Telegram field evidence — firmware profiles, transport rebinding and RFNV
+## Telegram · Профили прошивки, смена драйвера и RFNV
 
-- A a router maker's firmware recipe scoped to **F1.0.0.5.2** uses `AT^MCFG?` / `AT^MCFG=?` to inspect firmware profiles before any profile selection. Numeric profile IDs are firmware-specific.
-- The same field recipe documents active RFNV `/nv/item_files/rfnv/00028874` and stock 2-antenna / 4-antenna variants. This is retained as destructive Expert/recovery knowledge; the calibration blobs themselves are deliberately not copied into Zoo.
-- A real `413c:81d7` kernel log shows `cdc_mbim` binding first, then unregistering and being replaced by `qmi_wwan`; `cdc-wdm0`, `wwan0` and `ttyUSB0..3` are recreated around that transition. Live driver state therefore outranks assumptions derived from customer/setmode alone.
-- other scripts's hotplug description explicitly stops/restarts `smstools3` so a COM port is not left held across replug — a concrete example of why serial leases must survive frontend/process boundaries.
-- Customer 2 + setmode 2 is repeatedly associated with visible serial ports on some USB setups, but an internal-M.2 report behaves differently. Treat customer/setmode as bus/board/firmware-scoped.
-- A later F2.0xx two-antenna report is intentionally kept **experimental**: downgrade and RFNV replacement efficacy were not established.
-- One separate field report reproduced a lifecycle failure after `AT^RESET`: the T77 rebooted, radio/cell telemetry returned, but the network interface did not. This is only a single-device incident, but it is a useful recovery invariant — successful AT/registration telemetry is not proof that WDM/netdev ownership and the data session recovered.
+- Для **F1.0.0.5.2** описана проверка профилей через `AT^MCFG?` и `AT^MCFG=?` до выбора. Номера зависят от прошивки.
+- В том же отчёте описаны активный RFNV `/nv/item_files/rfnv/00028874` и штатные версии для двух и четырёх антенн. Это опасная сервисная операция. Файлы калибровки не публикуются.
+- Журнал ядра для `413c:81d7` показывает смену `cdc_mbim` на `qmi_wwan` с повторным созданием `cdc-wdm0`, `wwan0` и `ttyUSB0..3`. Текущее состояние драйвера важнее предположений по CUSTOMER и SETMODE.
+- При переподключении сторонние скрипты перезапускают `smstools3` для освобождения COM-порта. Доступ к портам приходится согласовывать между процессами.
+- CUSTOMER 2 с SETMODE 2 на ряде устройств USB открывал последовательные порты. Для внутреннего M.2 описан другой результат. Важны плата, шина и прошивка.
+- Для двухантенного варианта F2.0xx данные **экспериментальные**. Польза отката и замены RFNV не установлена.
+- На одном T77 после `AT^RESET` вернулись показания радиомодуля и сведения о соте, но сетевой интерфейс не появился. Помимо AT и регистрации проверяйте управление WDM, сетевой интерфейс и передачу данных.
 
-See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for provenance.
+[Источники в подборке Telegram](../TELEGRAM-FIELD-NOTES.md).
 
-## 4PDA, WH3000 Pro thread, read by the owner 2026-12-01: DW5821e-eSIM in the internal M.2, OpenWrt 25.12.4
+## 4PDA · DW5821e-eSIM во внутреннем M.2 на WH3000 Pro с OpenWrt 25.12.4, просмотрено 01.12.2026
 
-- **Confirms H10 with exact IDs:** the DW5821e-eSIM boots into fastboot as `413c:81e1` on every power-up in the board's
-  M.2 (pin 67 grounded), and `fastboot reboot` brings it up as its working `413c:81e0` (the owner's own bench T77 is an
-  `81e0`). Over a USB adapter the same module boots normally. A DW5829e pairs `81e5` (fastboot) with `81e6` (working), which
-  agrees with our rule that `81e6` is never a loader.
-- **Kapton over pin 67** is the hardware fix; here the taped module would not seat in the slot, hence the software exit.
-- **The exit:** a USB hotplug script runs `fastboot reboot` on `81e1` (2 s after it appears), and `ifup` of the modem's
-  interface 8 s after `81e0`. fastboot for aarch64/musl from Alpine (`android-tools-fastboot` 35.0.2 with `libfmt.so.11`;
-  OpenWrt ships none). Power-on to internet without a hand: 1-1.5 min.
-- **Second fault, data without traffic:** registered with an address, RX 0 and `NETDEV WATCHDOG … transmit queue timed out`
-  while ModemManager and `proto mbim` (umbim) both used `/dev/cdc-wdm0`. The author removed ModemManager and kept
-  `proto mbim`. That is the two-owners case MedveModem exists for (one owner per modem): here the watchdog line is a
-  symptom of the second owner, not of a hung driver, so a USB reset does not cure it.
-- **In MedveModem (R14, 2026-12-01):** `src/mgr_fastboot.c` sends the fastboot `reboot` over usbfs itself (the ff/42/03
-  interface's bulk endpoints: write `reboot`, read `OKAY`), no fastboot binary; on by default (`core.fastboot_exit`), at
-  most 3 tries a port, told in the journal (`fastboot-exit`), the system log and the bot.
+- **Подтверждение H10 и идентификаторы:** Из-за заземления контакта 67 в M.2 модуль DW5821e-eSIM при каждом включении попадал в fastboot с `413c:81e1`. Команда `fastboot reboot` возвращала рабочий `413c:81e0`. У владельца на стенде также
+  `81e0`. В USB-переходнике модуль запускается нормально. Для DW5829e `81e5` означает fastboot, `81e6` — рабочий режим. Поэтому `81e6` нельзя считать загрузчиком.
+- **Изоляция контакта 67 каптоновой лентой** решала аппаратную проблему. В данном случае модуль с лентой не помещался в слот, поэтому автор использовал программный выход.
+- **Выход из загрузчика:** Скрипт подключения USB выполняет `fastboot reboot` через 2 с после появления `81e1` и `ifup` через 8 с после появления `81e0`. Для aarch64/musl взят пакет Alpine `android-tools-fastboot` 35.0.2 с `libfmt.so.11`, в OpenWrt его нет. От подачи питания до интернета проходит 1–1,5 мин.
+- **Второй сбой — адрес есть, трафика нет:** Модем зарегистрирован, есть адрес, RX 0 и `NETDEV WATCHDOG … transmit queue timed out`. ModemManager и `proto mbim` (umbim) одновременно работали с `/dev/cdc-wdm0`. Автор удалил ModemManager, оставив
+  `proto mbim`. Здесь причиной стали два управляющих процесса. Сообщение watchdog связано с их конфликтом, сброс USB его не устраняет.
+- **Реализация в MedveModem (R14, 01.12.2026):** `src/mgr_fastboot.c` отправляет `reboot` через usbfs без отдельной программы fastboot. На интерфейсе ff/42/03 передаётся `reboot` и читается `OKAY`. По умолчанию включено (`core.fastboot_exit`), не более трёх попыток на порт. Результат виден в журнале (`fastboot-exit`), системном логе и боте.
 
 <!-- 4pda-field-2026-10-15:start -->
 ## Что сообщают о модели на 4PDA
@@ -180,41 +151,40 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for provenance.
 <!-- 4pda-field-2026-10-15:end -->
 
 
-## Field incidents
+## Случаи из практики
 
-**External field reports / source comments, not MedveModem bench verification.** No recipe below is enabled in runtime profiles.
+**Сведения взяты из внешних отчётов и комментариев в коде. На стенде MedveModem их не проверяли.** Эти действия не включены в рабочие профили.
 
 ### t77-usbmode-config-zero
 
-**Observation:** usb-mode.json config:0 removed cdc_mbim/wwan; AT remained; deleting harmful rule with backup alone may not restore already unconfigured device.
+**Наблюдение:** Из-за config:0 в usb-mode.json исчезли cdc_mbim/wwan, но AT остался. Удаления правила с резервной копией может не хватить для возврата интерфейсов.
 
-- **Scope:** usb_ids=413c:81d7, 413c:81e0, 413c:81e4, 413c:81e6, 413c:81d8; sysfs_config=0
-- **Type / confidence:** `composition-hazard` / `external-field-report`
-- **Regression contracts:** do not call composition 0 a valid data mode; keep last-known-good bConfigurationValue; only reapply config when data interfaces absent, not on healthy link
-- **Safety:** Editing /etc/usb-mode.json alters another package; do not apply automatically in MedveModem.
+- **Условия:** usb_ids=413c:81d7, 413c:81e0, 413c:81e4, 413c:81e6, 413c:81d8; sysfs_config=0
+- **Тип и достоверность:** `composition-hazard` / `external-field-report`
+- **Что проверить:** Не считать 0 режимом передачи данных. Хранить последнее рабочее bConfigurationValue. Повторять настройку только при отсутствии интерфейсов данных.
+- **Ограничения:** Файл /etc/usb-mode.json принадлежит другому пакету. MedveModem не должен менять его автоматически.
 
 ### t77-fastboot-pin67
 
-**Observation:** Huasifei WH3000 Pro M.2 pin 67 grounded can force Dell DW5821e into fastboot every boot; a field report only sends reboot, does not flash.
+**Наблюдение:** На Huasifei WH3000 Pro заземлённый контакт 67 M.2 может при каждом включении переводить Dell DW5821e в fastboot. В отчёте выполнялся только перезапуск без прошивки.
 
-- **Scope:** bootloader_usb_ids=413c:81d6, 413c:81e1, 1199:9070; non_bootloader_ids=413c:81e4, 413c:81e6; signature=ff/42/03 undriven only when single interface
-- **Type / confidence:** `bootloader-rescue` / `external-field-report`
-- **Regression contracts:** exclude EDL 05c6:9008; do not classify working 81e4/81e6 as bootloader; limit attempts and avoid concurrent flasher
-- **Safety:** fastboot reboot is never a flash; manual opt-in in MedveModem; repeated bootloader entry requires fixing wiring.
+- **Условия:** bootloader_usb_ids=413c:81d6, 413c:81e1, 1199:9070; non_bootloader_ids=413c:81e4, 413c:81e6; signature=ff/42/03 undriven only when single interface
+- **Тип и достоверность:** `bootloader-rescue` / `external-field-report`
+- **Что проверить:** Исключить EDL 05c6:9008, рабочие 81e4/81e6 и параллельную прошивку. Ограничить число попыток.
+- **Ограничения:** fastboot reboot не записывает прошивку. В этом описании указано ручное включение. При повторном входе в загрузчик нужно исправить подключение.
 
 ### hp-lt4120-usbmode-config-zero
 
-**Observation:** HP lt4120 03f0:9d1d had four usbmode config:0 deconfigurations, taking away cdc_ether; module had no CD-ROM mode.
+**Наблюдение:** HP lt4120 03f0:9d1d четырежды терял cdc_ether из-за usbmode config:0. Режима CD-ROM у модуля не было.
 
-- **Scope:** model=HP lt4120 / T77W595; usb_ids=03f0:9d1d
-- **Type / confidence:** `composition-hazard` / `external-field-report`
-- **Regression contracts:** working-data-interface must veto config:0; missing data after deconfigure must be diagnosed before reset
-- **Safety:** Different model than T77W968; share only failure-mode, not vendor AT dialect.
+- **Условия:** model=HP lt4120 / T77W595; usb_ids=03f0:9d1d
+- **Тип и достоверность:** `composition-hazard` / `external-field-report`
+- **Что проверить:** При работающем интерфейсе данных запретить config:0. Если интерфейс уже исчез, установить причину до сброса.
+- **Ограничения:** Это другая модель. С T77W968 совпадает характер отказа, команды производителя отличаются.
 
-### Composition and boot-mode recipes (reference only)
+### Режимы USB и загрузки (для справки)
 
-Exact operation stages, exit checks and prerequisites: [composition matrix](../COMPOSITION-AND-BOOT-MODES.md).
+[Условия, этапы и проверка результата](../COMPOSITION-AND-BOOT-MODES.md).
 
-- **`dw5821e-usb-config-restoration`** — `DRIVER_COMPOSITION_REPAIR`; 413c:81d7/81e0 config 0 with no cdc-wdm/wwan → last known good USB bConfigurationValue; explicit approval required; Never treat config=0 as a selectable working mode.
-- **`foxconn-fastboot-exit`** — `BOOTLOADER_EXIT_ONLY`; DW5821e true fastboot ff/42/03 or 413c:81d6 / 81e1 → normal USB modem, after one reboot; explicit approval required; 413c:81e4 and 413c:81e6 are WORKING DW5829e compositions, not fastboot.
-
+- **`dw5821e-usb-config-restoration`** — `DRIVER_COMPOSITION_REPAIR`. При 413c:81d7/81e0 в конфигурации 0 без cdc-wdm/wwan возможен возврат к последнему рабочему bConfigurationValue. Нужно подтверждение. Конфигурация 0 нерабочая.
+- **`foxconn-fastboot-exit`** — `BOOTLOADER_EXIT_ONLY`. Подтверждённый fastboot DW5821e ff/42/03 или 413c:81d6 / 81e1 → обычный USB-модем после одного перезапуска. Нужно подтверждение. 413c:81e4 и 413c:81e6 — рабочие режимы DW5829e.
