@@ -79,11 +79,11 @@ Field report (rank 1 in SOURCE-HIERARCHY.md); no identifier kept. MTS-branded 3G
 - [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
 
 <!-- 4pda-field-2026-10-15:start -->
-## 4PDA — дополнительные модельные полевые факты
+## Что сообщают о модели на 4PDA
 
-**Reference only; not hardware-verified.** Данные из пользовательских HTML-архивов; связь `message-N` — только с локальным архивом. Нет новых runtime presets/AT operations. Все кейсы и SHA256: [4PDA field notes](../4PDA-FIELD-NOTES.md).
+**На стенде не проверено.** Номер `message-N` относится только к локальному HTML-архиву. По этим отчётам мы не добавляли готовых настроек или AT-команд. [Все наблюдения и контрольные суммы SHA256](../4PDA-FIELD-NOTES.md).
 
-- **`4PDA-PRIMARY-MM-P15`** (read): MF833R firmware did not accept ZCDRUN commands used by other ZTE variants. **MedveModem:** No vendor-family blanket AT command permission. [4PDA topic](https://4pda.to/forum/index.php?showtopic=968586&st=180).
+- **`4PDA-PRIMARY-MM-P15`** (чтение): Прошивка MF833R отклоняла команды ZCDRUN, которые применяются на других моделях ZTE. **MedveModem:** Проверять применимость AT-команд для каждой модели производителя отдельно. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=968586&st=180).
 
 <!-- 4pda-field-2026-10-15:end -->
 

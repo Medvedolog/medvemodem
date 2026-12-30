@@ -170,12 +170,12 @@ See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for provenance.
   most 3 tries a port, told in the journal (`fastboot-exit`), the system log and the bot.
 
 <!-- 4pda-field-2026-10-15:start -->
-## 4PDA — дополнительные модельные полевые факты
+## Что сообщают о модели на 4PDA
 
-**Reference only; not hardware-verified.** Данные из пользовательских HTML-архивов; связь `message-N` — только с локальным архивом. Нет новых runtime presets/AT operations. Все кейсы и SHA256: [4PDA field notes](../4PDA-FIELD-NOTES.md).
+**На стенде не проверено.** Номер `message-N` относится только к локальному HTML-архиву. По этим отчётам мы не добавляли готовых настроек или AT-команд. [Все наблюдения и контрольные суммы SHA256](../4PDA-FIELD-NOTES.md).
 
-- **`4PDA-1102595-567`** (danger): В WH3000 Pro внутренний M.2 давал 413c:81d6 вместо ожидаемого 413c:81d7; автор сообщил результат после изоляции RESET pin67. ModemManager-интерфейс ломался после reboot, нативный MBIM /dev/cdc-wdm0 затем поднялся. **MedveModem:** Отличать hardware pin-state и драйверную ошибку; pin insulation — только ручная аппаратная процедура, не универсальная рекомендация. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1102595).
-- **`4PDA-PRIMARY-MM-P11`** (read): a router maker's firmware AX3000 with DW5821e registered LTE but did not bring up a usable data bearer. **MedveModem:** Distinguish registered/network-data state. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1080524&st=400).
+- **`4PDA-1102595-567`** (опасно): В WH3000 Pro внутренний M.2 давал 413c:81d6 вместо ожидаемого 413c:81d7; автор сообщил результат после изоляции контакта RESET (67). ModemManager-интерфейс ломался после перезагрузки, нативный MBIM /dev/cdc-wdm0 затем поднялся. **MedveModem:** Отличать состояние контакта от ошибки драйвера. Изоляция контакта — ручная доработка, применимость которой зависит от устройства. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1102595).
+- **`4PDA-PRIMARY-MM-P11`** (чтение): На AX3000 со штатной прошивкой DW5821e зарегистрировался в LTE, но передача данных не заработала. **MedveModem:** Различать регистрацию в сети и готовность к передаче данных. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1080524&st=400).
 
 <!-- 4pda-field-2026-10-15:end -->
 

@@ -1,757 +1,755 @@
-# Modem Zoo — extended AT reference
+# Модемный зоопарк · Справочник AT-команд
 
-> **Reference-only appendix.** This page is generated from normalized QModem/other scripts evidence. A command appearing here is **not** a safety approval or proof that it applies to every modem of that vendor.
+> **Перед применением проверьте модель и прошивку.** В таблицах собраны команды из QModem и других проектов. Наличие команды в скрипте не гарантирует, что её безопасно выполнять на вашем устройстве.
 
-This appendix exists for completeness and searchability. Model pages should provide the stronger model/firmware-specific interpretation.
+В таблицах сохранены исходные команды и имена функций. Столбец «Назначение» содержит идентификатор операции для поиска в коде. Оценка риска предварительная. Даже для запросов, которые обычно только читают данные, нужна проверка на конкретном модеме.
 
-## QModem command wrappers
+## Команды QModem
 
-QModem evidence pin: `c49654efc870f53712ee8e25bf181722eb1466d9`.
+Версия исходников QModem — `c49654efc870f53712ee8e25bf181722eb1466d9`.
 
-Templates are shown as written in the upstream source (`$2`, `$CID` are script variables). Risk values below are the current import-time hints. They must be reviewed before any runtime promotion.
+В шаблонах встречаются переменные скриптов, например `$2` и `$CID`.
 
 ### generic
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT+GTDNS=$2` | `cmd_gtdns` | data.session | unknown |
-| `AT+CGACT?` | `cmd_cgact_query` | data.session | read-mostly |
-| `AT+CGPADDR=$2` | `cmd_cgpaddr` | data.session | unknown |
-| `AT+CFUN=1,1` | `cmd_cfun_soft_reboot` | modem.reset | mutating |
-| `AT+CPMS?` | `cmd_cpms_query` | sms.storage | read-mostly |
-| `AT+CPMS=\"$2\",\"$3\",\"$4\"` | `cmd_cpms_set` | sms.storage | mutating |
-| `AT+CPMS=\"$2\",\"$3\"` | `cmd_cpms_set` | sms.storage | mutating |
+| `AT+GTDNS=$2` | `cmd_gtdns` | data.session | риск неизвестен |
+| `AT+CGACT?` | `cmd_cgact_query` | data.session | обычно только чтение |
+| `AT+CGPADDR=$2` | `cmd_cgpaddr` | data.session | риск неизвестен |
+| `AT+CFUN=1,1` | `cmd_cfun_soft_reboot` | modem.reset | меняет состояние |
+| `AT+CPMS?` | `cmd_cpms_query` | sms.storage | обычно только чтение |
+| `AT+CPMS=\"$2\",\"$3\",\"$4\"` | `cmd_cpms_set` | sms.storage | меняет состояние |
+| `AT+CPMS=\"$2\",\"$3\"` | `cmd_cpms_set` | sms.storage | меняет состояние |
 
 ### quectel
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT+QCFG="5glan"` | `cmd_qcfg_5glan_query` | vendor.raw | read-mostly |
-| `AT+QCFG=\"5glan\",1,$2` | `cmd_qcfg_5glan_set` | vendor.raw | mutating |
-| `AT+CGSN` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT+EGMR=1,7,\"$2\"` | `cmd_egmr_set_imei` | identity.imei | mutating |
-| `AT+QCFG="usbnet"` | `cmd_qcfg_usbnet_query` | transport.composition | read-mostly |
-| `AT+QCFG=\"usbnet\",$2` | `cmd_qcfg_usbnet_set` | transport.composition | mutating |
-| `AT+QCFG="nwscanmode"` | `cmd_qcfg_nwscanmode_query` | radio.mode | read-mostly |
-| `AT+QCFG=\"nwscanmode\",$2` | `cmd_qcfg_nwscanmode_set` | radio.mode | mutating |
-| `AT+QNWPREFCFG="mode_pref"` | `cmd_qnwprefcfg_mode_pref_query` | radio.mode | read-mostly |
-| `AT+QNWPREFCFG=\"mode_pref\",$2` | `cmd_qnwprefcfg_mode_pref_set` | radio.mode | mutating |
-| `AT+CBC` | `cmd_cbc` | vendor.raw | read-mostly |
-| `AT+QTEMP` | `cmd_qtemp` | hardware.temperature | read-mostly |
-| `AT+CGMM` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `ATI` | `cmd_ati` | identity.revision | read-mostly |
-| `AT+QUIMSLOT?` | `cmd_quimslot_query` | sim.switch | read-mostly |
-| `AT+QUIMSLOT=?` | `cmd_quimslot_list_query` | sim.switch | read-mostly |
-| `AT+QUIMSLOT=$2` | `cmd_quimslot_set` | sim.switch | mutating |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+COPS=3,2` | `cmd_cops_numeric` | registration.operator | read-mostly |
-| `AT+COPS?` | `cmd_cops_query` | registration.operator | read-mostly |
-| `AT+CNUM` | `cmd_cnum` | sim.number | read-mostly |
-| `AT+CIMI` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT+ICCID` | `cmd_iccid` | sim.iccid | read-mostly |
-| `AT+CCID` | `cmd_ccid` | sim.iccid | read-mostly |
-| `AT+QNWINFO` | `cmd_qnwinfo` | radio.serving | read-mostly |
-| `AT+CSQ` | `cmd_csq` | radio.signal | read-mostly |
-| `AT+QNWCFG="nr5g_ambr"` | `cmd_qnwcfg_nr5g_ambr_query` | traffic.stats | read-mostly |
-| `AT+QNWCFG="up/down"` | `cmd_qnwcfg_updown_query` | traffic.stats | read-mostly |
-| `AT+QNWPREFCFG=\"$2\"` | `cmd_qnwprefcfg_band_query` | radio.band | read-mostly |
-| `AT+QNWPREFCFG=\"$2\",$3` | `cmd_qnwprefcfg_band_set` | radio.band | mutating |
-| `AT+QCFG=\"band\"` | `cmd_qcfg_band_query` | radio.band | read-mostly |
-| `AT+QCFG=\"band\",0,$2,0` | `cmd_qcfg_band_reset` | radio.band | mutating |
-| `AT+QENG="neighbourcell"` | `cmd_qeng_neighbourcell` | cell.neighbors | unknown |
-| `AT+QENG="servingcell"` | `cmd_qeng_servingcell` | cell.serving_or_lock | unknown |
-| `AT+QCAINFO` | `cmd_qcainfo` | radio.serving | read-mostly |
-| `AT+QNWLOCK=\"$2\"` | `cmd_qnwlock_query` | vendor.raw | read-mostly |
-| `AT+QNWLOCK=\"$2\",0` | `cmd_qnwlock_unlock` | vendor.raw | mutating |
-| `AT+QNWLOCK=\"$2\",$3` | `cmd_qnwlock_set` | vendor.raw | mutating |
-| `AT+QGDCNT?` | `cmd_qgdcnt_query` | traffic.stats | read-mostly |
-| `AT+QGDNRCNT?` | `cmd_qgdnrcnt_query` | vendor.raw | read-mostly |
-| `AT+QAUGDCNT=$2` | `cmd_qaugdcnt_set` | traffic.stats | mutating |
-| `AT+QGDNRCNT=$2` | `cmd_qgdnrcnt_set` | vendor.raw | mutating |
-| `AT+QGDCNT=$2` | `cmd_qgdcnt_set` | traffic.stats | mutating |
+| `AT+QCFG="5glan"` | `cmd_qcfg_5glan_query` | vendor.raw | обычно только чтение |
+| `AT+QCFG=\"5glan\",1,$2` | `cmd_qcfg_5glan_set` | vendor.raw | меняет состояние |
+| `AT+CGSN` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT+EGMR=1,7,\"$2\"` | `cmd_egmr_set_imei` | identity.imei | меняет состояние |
+| `AT+QCFG="usbnet"` | `cmd_qcfg_usbnet_query` | transport.composition | обычно только чтение |
+| `AT+QCFG=\"usbnet\",$2` | `cmd_qcfg_usbnet_set` | transport.composition | меняет состояние |
+| `AT+QCFG="nwscanmode"` | `cmd_qcfg_nwscanmode_query` | radio.mode | обычно только чтение |
+| `AT+QCFG=\"nwscanmode\",$2` | `cmd_qcfg_nwscanmode_set` | radio.mode | меняет состояние |
+| `AT+QNWPREFCFG="mode_pref"` | `cmd_qnwprefcfg_mode_pref_query` | radio.mode | обычно только чтение |
+| `AT+QNWPREFCFG=\"mode_pref\",$2` | `cmd_qnwprefcfg_mode_pref_set` | radio.mode | меняет состояние |
+| `AT+CBC` | `cmd_cbc` | vendor.raw | обычно только чтение |
+| `AT+QTEMP` | `cmd_qtemp` | hardware.temperature | обычно только чтение |
+| `AT+CGMM` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `ATI` | `cmd_ati` | identity.revision | обычно только чтение |
+| `AT+QUIMSLOT?` | `cmd_quimslot_query` | sim.switch | обычно только чтение |
+| `AT+QUIMSLOT=?` | `cmd_quimslot_list_query` | sim.switch | обычно только чтение |
+| `AT+QUIMSLOT=$2` | `cmd_quimslot_set` | sim.switch | меняет состояние |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+COPS=3,2` | `cmd_cops_numeric` | registration.operator | обычно только чтение |
+| `AT+COPS?` | `cmd_cops_query` | registration.operator | обычно только чтение |
+| `AT+CNUM` | `cmd_cnum` | sim.number | обычно только чтение |
+| `AT+CIMI` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT+ICCID` | `cmd_iccid` | sim.iccid | обычно только чтение |
+| `AT+CCID` | `cmd_ccid` | sim.iccid | обычно только чтение |
+| `AT+QNWINFO` | `cmd_qnwinfo` | radio.serving | обычно только чтение |
+| `AT+CSQ` | `cmd_csq` | radio.signal | обычно только чтение |
+| `AT+QNWCFG="nr5g_ambr"` | `cmd_qnwcfg_nr5g_ambr_query` | traffic.stats | обычно только чтение |
+| `AT+QNWCFG="up/down"` | `cmd_qnwcfg_updown_query` | traffic.stats | обычно только чтение |
+| `AT+QNWPREFCFG=\"$2\"` | `cmd_qnwprefcfg_band_query` | radio.band | обычно только чтение |
+| `AT+QNWPREFCFG=\"$2\",$3` | `cmd_qnwprefcfg_band_set` | radio.band | меняет состояние |
+| `AT+QCFG=\"band\"` | `cmd_qcfg_band_query` | radio.band | обычно только чтение |
+| `AT+QCFG=\"band\",0,$2,0` | `cmd_qcfg_band_reset` | radio.band | меняет состояние |
+| `AT+QENG="neighbourcell"` | `cmd_qeng_neighbourcell` | cell.neighbors | риск неизвестен |
+| `AT+QENG="servingcell"` | `cmd_qeng_servingcell` | cell.serving_or_lock | риск неизвестен |
+| `AT+QCAINFO` | `cmd_qcainfo` | radio.serving | обычно только чтение |
+| `AT+QNWLOCK=\"$2\"` | `cmd_qnwlock_query` | vendor.raw | обычно только чтение |
+| `AT+QNWLOCK=\"$2\",0` | `cmd_qnwlock_unlock` | vendor.raw | меняет состояние |
+| `AT+QNWLOCK=\"$2\",$3` | `cmd_qnwlock_set` | vendor.raw | меняет состояние |
+| `AT+QGDCNT?` | `cmd_qgdcnt_query` | traffic.stats | обычно только чтение |
+| `AT+QGDNRCNT?` | `cmd_qgdnrcnt_query` | vendor.raw | обычно только чтение |
+| `AT+QAUGDCNT=$2` | `cmd_qaugdcnt_set` | traffic.stats | меняет состояние |
+| `AT+QGDNRCNT=$2` | `cmd_qgdnrcnt_set` | vendor.raw | меняет состояние |
+| `AT+QGDCNT=$2` | `cmd_qgdcnt_set` | traffic.stats | меняет состояние |
 
 ### fibocom
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT+GTUSBMODE?` | `cmd_gtusbmode_query` | transport.composition | read-mostly |
-| `AT+GTUSBMODE=$2` | `cmd_gtusbmode_set` | transport.composition | mutating |
-| `AT+GTACT?` | `cmd_gtact_query` | vendor.raw | read-mostly |
-| `AT+GTACT=?` | `cmd_gtact_list_query` | vendor.raw | read-mostly |
-| `AT+GTACT=$2` | `cmd_gtact_set` | vendor.raw | mutating |
-| `AT+CBC` | `cmd_cbc` | vendor.raw | read-mostly |
-| `AT+MTSM=1,6` | `cmd_mtsm_1_6` | vendor.raw | unknown |
-| `AT+GTLADC` | `cmd_gtladc` | hardware.temperature | unknown |
-| `AT+GTSENRDTEMP=1` | `cmd_gtsenrdtemp` | hardware.temperature | read-mostly |
-| `AT+MTSM=1` | `cmd_mtsm` | vendor.raw | unknown |
-| `AT+CGMM?` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI?` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `AT+CGMR?` | `cmd_cgmr` | identity.revision | read-mostly |
-| `AT+GTDUALSIM?` | `cmd_gtdualsim_query` | sim.switch | read-mostly |
-| `AT+GTDUALSIM=$2` | `cmd_gtdualsim_set` | sim.switch | mutating |
-| `AT+CGSN?` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+COPS?` | `cmd_cops_query` | registration.operator | read-mostly |
-| `AT+GTCURCAR?` | `cmd_gtcurcar_query` | radio.serving | read-mostly |
-| `AT+CNUM` | `cmd_cnum` | sim.number | read-mostly |
-| `AT+CIMI?` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT+ICCID` | `cmd_iccid` | sim.iccid | read-mostly |
-| `AT+CCID` | `cmd_ccid` | sim.iccid | read-mostly |
-| `AT+GTSN=1,7,\"$2\"` | `cmd_gtsn_set_imei` | identity.imei | mutating |
-| `AT+EGMREXT=1,7,\"$2\"` | `cmd_egmrext_set_imei` | identity.imei | mutating |
-| `AT+LCTSN=1,7,\"$2\"` | `cmd_lctsn_set_imei` | identity.imei | mutating |
-| `AT+PSRAT?` | `cmd_psrat_query` | vendor.raw | read-mostly |
-| `AT+GTSTATIS?` | `cmd_gtstatis_query` | traffic.stats | read-mostly |
-| `AT+GTCCINFO?` | `cmd_gtccinfo_query` | radio.serving | read-mostly |
-| `AT+GTCAINFO?` | `cmd_gtcainfo_query` | radio.serving | read-mostly |
-| `AT+GTCELLLOCK?` | `cmd_gtcelllock_query` | cell.serving_or_lock | read-mostly |
-| `AT+GTCELLLOCK=$2` | `cmd_gtcelllock_set` | cell.serving_or_lock | mutating |
-| `AT+CSQ` | `cmd_csq` | radio.signal | read-mostly |
-| `AT+GTUSAGEREC?` | `cmd_gtusagerec_query` | traffic.stats | read-mostly |
-| `AT+GTUSAGEREC` | `cmd_gtusagerec` | traffic.stats | unknown |
+| `AT+GTUSBMODE?` | `cmd_gtusbmode_query` | transport.composition | обычно только чтение |
+| `AT+GTUSBMODE=$2` | `cmd_gtusbmode_set` | transport.composition | меняет состояние |
+| `AT+GTACT?` | `cmd_gtact_query` | vendor.raw | обычно только чтение |
+| `AT+GTACT=?` | `cmd_gtact_list_query` | vendor.raw | обычно только чтение |
+| `AT+GTACT=$2` | `cmd_gtact_set` | vendor.raw | меняет состояние |
+| `AT+CBC` | `cmd_cbc` | vendor.raw | обычно только чтение |
+| `AT+MTSM=1,6` | `cmd_mtsm_1_6` | vendor.raw | риск неизвестен |
+| `AT+GTLADC` | `cmd_gtladc` | hardware.temperature | риск неизвестен |
+| `AT+GTSENRDTEMP=1` | `cmd_gtsenrdtemp` | hardware.temperature | обычно только чтение |
+| `AT+MTSM=1` | `cmd_mtsm` | vendor.raw | риск неизвестен |
+| `AT+CGMM?` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI?` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `AT+CGMR?` | `cmd_cgmr` | identity.revision | обычно только чтение |
+| `AT+GTDUALSIM?` | `cmd_gtdualsim_query` | sim.switch | обычно только чтение |
+| `AT+GTDUALSIM=$2` | `cmd_gtdualsim_set` | sim.switch | меняет состояние |
+| `AT+CGSN?` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+COPS?` | `cmd_cops_query` | registration.operator | обычно только чтение |
+| `AT+GTCURCAR?` | `cmd_gtcurcar_query` | radio.serving | обычно только чтение |
+| `AT+CNUM` | `cmd_cnum` | sim.number | обычно только чтение |
+| `AT+CIMI?` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT+ICCID` | `cmd_iccid` | sim.iccid | обычно только чтение |
+| `AT+CCID` | `cmd_ccid` | sim.iccid | обычно только чтение |
+| `AT+GTSN=1,7,\"$2\"` | `cmd_gtsn_set_imei` | identity.imei | меняет состояние |
+| `AT+EGMREXT=1,7,\"$2\"` | `cmd_egmrext_set_imei` | identity.imei | меняет состояние |
+| `AT+LCTSN=1,7,\"$2\"` | `cmd_lctsn_set_imei` | identity.imei | меняет состояние |
+| `AT+PSRAT?` | `cmd_psrat_query` | vendor.raw | обычно только чтение |
+| `AT+GTSTATIS?` | `cmd_gtstatis_query` | traffic.stats | обычно только чтение |
+| `AT+GTCCINFO?` | `cmd_gtccinfo_query` | radio.serving | обычно только чтение |
+| `AT+GTCAINFO?` | `cmd_gtcainfo_query` | radio.serving | обычно только чтение |
+| `AT+GTCELLLOCK?` | `cmd_gtcelllock_query` | cell.serving_or_lock | обычно только чтение |
+| `AT+GTCELLLOCK=$2` | `cmd_gtcelllock_set` | cell.serving_or_lock | меняет состояние |
+| `AT+CSQ` | `cmd_csq` | radio.signal | обычно только чтение |
+| `AT+GTUSAGEREC?` | `cmd_gtusagerec_query` | traffic.stats | обычно только чтение |
+| `AT+GTUSAGEREC` | `cmd_gtusagerec` | traffic.stats | риск неизвестен |
 
 ### foxconn
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `ATI` | `cmd_ati` | identity.revision | read-mostly |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+COPS?` | `cmd_cops_query` | registration.operator | read-mostly |
-| `AT+COPS=3,2` | `cmd_cops_numeric` | registration.operator | read-mostly |
-| `AT+CNUM` | `cmd_cnum` | sim.number | read-mostly |
-| `AT+CIMI` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT+ICCID` | `cmd_iccid` | sim.iccid | read-mostly |
-| `AT!PCVOLT?` | `cmd_pcvolt_query` | vendor.raw | read-mostly |
+| `ATI` | `cmd_ati` | identity.revision | обычно только чтение |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+COPS?` | `cmd_cops_query` | registration.operator | обычно только чтение |
+| `AT+COPS=3,2` | `cmd_cops_numeric` | registration.operator | обычно только чтение |
+| `AT+CNUM` | `cmd_cnum` | sim.number | обычно только чтение |
+| `AT+CIMI` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT+ICCID` | `cmd_iccid` | sim.iccid | обычно только чтение |
+| `AT!PCVOLT?` | `cmd_pcvolt_query` | vendor.raw | обычно только чтение |
 
 ### sierra
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT!ENTERCND=\"$2\"` | `cmd_entercnd` | vendor.raw | unknown |
-| `AT+CGSN` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT+EGMR=1,7,\"$2\"` | `cmd_egmr_set_imei` | identity.imei | mutating |
-| `AT!USBCOMP?` | `cmd_usbcomp_query` | transport.composition | read-mostly |
-| `AT!USBCOMP=1,4,$2` | `cmd_usbcomp_set` | transport.composition | mutating |
-| `AT!SELRAT=$2` | `cmd_selrat_set` | radio.mode | mutating |
-| `AT!UIMS?` | `cmd_uims_query` | vendor.raw | read-mostly |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+CGMM` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `ATI` | `cmd_ati` | identity.revision | read-mostly |
-| `AT!GSTATUS?` | `cmd_gstatus_query` | radio.serving | read-mostly |
-| `AT!BAND?` | `cmd_band_query` | radio.band | read-mostly |
-| `AT!BAND=?` | `cmd_band_list_query` | radio.band | read-mostly |
-| `AT!BAND=0F,1,\"Custom\",$2,$3` | `cmd_band_set_custom` | radio.band | mutating |
-| `AT!BAND=$2` | `cmd_band_reset` | radio.band | mutating |
-| `AT!PCVOLT?` | `cmd_pcvolt_query` | vendor.raw | read-mostly |
-| `AT!PCTEMP?` | `cmd_pctemp_query` | hardware.temperature | read-mostly |
+| `AT!ENTERCND=\"$2\"` | `cmd_entercnd` | vendor.raw | риск неизвестен |
+| `AT+CGSN` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT+EGMR=1,7,\"$2\"` | `cmd_egmr_set_imei` | identity.imei | меняет состояние |
+| `AT!USBCOMP?` | `cmd_usbcomp_query` | transport.composition | обычно только чтение |
+| `AT!USBCOMP=1,4,$2` | `cmd_usbcomp_set` | transport.composition | меняет состояние |
+| `AT!SELRAT=$2` | `cmd_selrat_set` | radio.mode | меняет состояние |
+| `AT!UIMS?` | `cmd_uims_query` | vendor.raw | обычно только чтение |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+CGMM` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `ATI` | `cmd_ati` | identity.revision | обычно только чтение |
+| `AT!GSTATUS?` | `cmd_gstatus_query` | radio.serving | обычно только чтение |
+| `AT!BAND?` | `cmd_band_query` | radio.band | обычно только чтение |
+| `AT!BAND=?` | `cmd_band_list_query` | radio.band | обычно только чтение |
+| `AT!BAND=0F,1,\"Custom\",$2,$3` | `cmd_band_set_custom` | radio.band | меняет состояние |
+| `AT!BAND=$2` | `cmd_band_reset` | radio.band | меняет состояние |
+| `AT!PCVOLT?` | `cmd_pcvolt_query` | vendor.raw | обычно только чтение |
+| `AT!PCTEMP?` | `cmd_pctemp_query` | hardware.temperature | обычно только чтение |
 
 ### simcom
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT+CGSN` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT+SIMEI=$2` | `cmd_simei_set` | identity.imei | mutating |
-| `AT+CUSBCFG?` | `cmd_cusbcfg_query` | transport.composition | read-mostly |
-| `AT+CUSBCFG=usbid,1e0e,$2` | `cmd_cusbcfg_set_usbid` | transport.composition | mutating |
-| `AT+CPCIEMODE?` | `cmd_cpciemode_query` | transport.composition | read-mostly |
-| `AT$MYCONFIG?` | `cmd_myconfig_query` | vendor.raw | read-mostly |
-| `AT+CNMP?` | `cmd_cnmp_query` | radio.mode | read-mostly |
-| `AT+CNMP=$2` | `cmd_cnmp_set` | radio.mode | mutating |
-| `AT+CBC` | `cmd_cbc` | vendor.raw | read-mostly |
-| `AT+CPMUTEMP` | `cmd_cpmutemp` | hardware.temperature | read-mostly |
-| `AT+CGMM` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `AT+SIMCOMATI` | `cmd_simcomati` | identity.revision | read-mostly |
-| `AT+SMSIMCFG?` | `cmd_smsimcfg_query` | vendor.raw | read-mostly |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+COPS?` | `cmd_cops_query` | registration.operator | read-mostly |
-| `AT+CNUM` | `cmd_cnum` | sim.number | read-mostly |
-| `AT+CIMI` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT+ICCID` | `cmd_iccid` | sim.iccid | read-mostly |
-| `AT+CPSI?` | `cmd_cpsi_query` | radio.serving | read-mostly |
-| `AT+CSYSSEL=\"$2\"` | `cmd_csyssel_query` | radio.mode | read-mostly |
-| `AT+CSYSSEL=\"$2\",$3` | `cmd_csyssel_set` | radio.mode | mutating |
-| `AT+CNBP?` | `cmd_cnbp_query` | vendor.raw | read-mostly |
-| `AT+CNBP=$2` | `cmd_cnbp_set` | vendor.raw | mutating |
-| `AT+CCELLCFG?` | `cmd_ccellcfg_query` | cell.serving_or_lock | read-mostly |
-| `AT+C5GCELLCFG?` | `cmd_c5gcellcfg_query` | cell.serving_or_lock | read-mostly |
-| `AT+CCELLCFG=0` | `cmd_ccellcfg_unlock` | cell.serving_or_lock | mutating |
-| `AT+C5GCELLCFG="unlock"` | `cmd_c5gcellcfg_unlock` | cell.serving_or_lock | mutating |
-| `AT+CCELLCFG=1,$2,$3;+CNMP=38` | `cmd_ccellcfg_lock` | cell.serving_or_lock | mutating |
-| `AT+C5GCELLCFG=\"pci\",$2,$3,$4,$5;+CNMP=71` | `cmd_c5gcellcfg_lock` | cell.serving_or_lock | mutating |
-| `AT+CNWSEARCH=\"$2\"` | `cmd_cnwsearch_query` | vendor.raw | read-mostly |
-| `AT+CNWSEARCH=\"$2\",$3` | `cmd_cnwsearch_scan` | vendor.raw | unknown |
-| `AT+CNWINFO?` | `cmd_cnwinfo_query` | radio.serving | read-mostly |
+| `AT+CGSN` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT+SIMEI=$2` | `cmd_simei_set` | identity.imei | меняет состояние |
+| `AT+CUSBCFG?` | `cmd_cusbcfg_query` | transport.composition | обычно только чтение |
+| `AT+CUSBCFG=usbid,1e0e,$2` | `cmd_cusbcfg_set_usbid` | transport.composition | меняет состояние |
+| `AT+CPCIEMODE?` | `cmd_cpciemode_query` | transport.composition | обычно только чтение |
+| `AT$MYCONFIG?` | `cmd_myconfig_query` | vendor.raw | обычно только чтение |
+| `AT+CNMP?` | `cmd_cnmp_query` | radio.mode | обычно только чтение |
+| `AT+CNMP=$2` | `cmd_cnmp_set` | radio.mode | меняет состояние |
+| `AT+CBC` | `cmd_cbc` | vendor.raw | обычно только чтение |
+| `AT+CPMUTEMP` | `cmd_cpmutemp` | hardware.temperature | обычно только чтение |
+| `AT+CGMM` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `AT+SIMCOMATI` | `cmd_simcomati` | identity.revision | обычно только чтение |
+| `AT+SMSIMCFG?` | `cmd_smsimcfg_query` | vendor.raw | обычно только чтение |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+COPS?` | `cmd_cops_query` | registration.operator | обычно только чтение |
+| `AT+CNUM` | `cmd_cnum` | sim.number | обычно только чтение |
+| `AT+CIMI` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT+ICCID` | `cmd_iccid` | sim.iccid | обычно только чтение |
+| `AT+CPSI?` | `cmd_cpsi_query` | radio.serving | обычно только чтение |
+| `AT+CSYSSEL=\"$2\"` | `cmd_csyssel_query` | radio.mode | обычно только чтение |
+| `AT+CSYSSEL=\"$2\",$3` | `cmd_csyssel_set` | radio.mode | меняет состояние |
+| `AT+CNBP?` | `cmd_cnbp_query` | vendor.raw | обычно только чтение |
+| `AT+CNBP=$2` | `cmd_cnbp_set` | vendor.raw | меняет состояние |
+| `AT+CCELLCFG?` | `cmd_ccellcfg_query` | cell.serving_or_lock | обычно только чтение |
+| `AT+C5GCELLCFG?` | `cmd_c5gcellcfg_query` | cell.serving_or_lock | обычно только чтение |
+| `AT+CCELLCFG=0` | `cmd_ccellcfg_unlock` | cell.serving_or_lock | меняет состояние |
+| `AT+C5GCELLCFG="unlock"` | `cmd_c5gcellcfg_unlock` | cell.serving_or_lock | меняет состояние |
+| `AT+CCELLCFG=1,$2,$3;+CNMP=38` | `cmd_ccellcfg_lock` | cell.serving_or_lock | меняет состояние |
+| `AT+C5GCELLCFG=\"pci\",$2,$3,$4,$5;+CNMP=71` | `cmd_c5gcellcfg_lock` | cell.serving_or_lock | меняет состояние |
+| `AT+CNWSEARCH=\"$2\"` | `cmd_cnwsearch_query` | vendor.raw | обычно только чтение |
+| `AT+CNWSEARCH=\"$2\",$3` | `cmd_cnwsearch_scan` | vendor.raw | риск неизвестен |
+| `AT+CNWINFO?` | `cmd_cnwinfo_query` | radio.serving | обычно только чтение |
 
 ### huawei
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT+CGSN` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT^SETMODE?` | `cmd_setmode_query` | radio.mode | mutating |
-| `AT^SETMODE=$2` | `cmd_setmode_set` | radio.mode | mutating |
-| `AT^SYSCFGEX?` | `cmd_syscfgex_query` | radio.mode | read-mostly |
-| `AT^SYSCFGEX=\"$2\",40000000,1,2,40000000,,` | `cmd_syscfgex_set` | radio.mode | mutating |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+CNUM` | `cmd_cnum` | sim.number | read-mostly |
-| `AT+CIMI` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT+CGMM` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `ATI` | `cmd_ati` | identity.revision | read-mostly |
-| `AT^MONSC` | `cmd_monsc` | vendor.raw | unknown |
-| `AT^CSERSSI?` | `cmd_cserssi_query` | vendor.raw | read-mostly |
-| `AT^HFREQINFO?` | `cmd_hfreqinfo_query` | vendor.raw | read-mostly |
-| `AT!BAND?` | `cmd_band_query` | radio.band | read-mostly |
-| `AT!BAND=?` | `cmd_band_list_query` | radio.band | read-mostly |
-| `AT!BAND=0F,1,\"Custom\",$2,$3` | `cmd_band_set_custom` | radio.band | mutating |
-| `AT!BAND=$2` | `cmd_band_reset` | radio.band | mutating |
-| `AT^CHIPTEMP?` | `cmd_chiptemp_query` | hardware.temperature | read-mostly |
-| `AT^SIMSWITCH=$2` | `cmd_simswitch_set` | vendor.raw | mutating |
-| `AT^SCICHG=$2,$3` | `cmd_scichg` | vendor.raw | unknown |
+| `AT+CGSN` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT^SETMODE?` | `cmd_setmode_query` | radio.mode | меняет состояние |
+| `AT^SETMODE=$2` | `cmd_setmode_set` | radio.mode | меняет состояние |
+| `AT^SYSCFGEX?` | `cmd_syscfgex_query` | radio.mode | обычно только чтение |
+| `AT^SYSCFGEX=\"$2\",40000000,1,2,40000000,,` | `cmd_syscfgex_set` | radio.mode | меняет состояние |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+CNUM` | `cmd_cnum` | sim.number | обычно только чтение |
+| `AT+CIMI` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT+CGMM` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `ATI` | `cmd_ati` | identity.revision | обычно только чтение |
+| `AT^MONSC` | `cmd_monsc` | vendor.raw | риск неизвестен |
+| `AT^CSERSSI?` | `cmd_cserssi_query` | vendor.raw | обычно только чтение |
+| `AT^HFREQINFO?` | `cmd_hfreqinfo_query` | vendor.raw | обычно только чтение |
+| `AT!BAND?` | `cmd_band_query` | radio.band | обычно только чтение |
+| `AT!BAND=?` | `cmd_band_list_query` | radio.band | обычно только чтение |
+| `AT!BAND=0F,1,\"Custom\",$2,$3` | `cmd_band_set_custom` | radio.band | меняет состояние |
+| `AT!BAND=$2` | `cmd_band_reset` | radio.band | меняет состояние |
+| `AT^CHIPTEMP?` | `cmd_chiptemp_query` | hardware.temperature | обычно только чтение |
+| `AT^SIMSWITCH=$2` | `cmd_simswitch_set` | vendor.raw | меняет состояние |
+| `AT^SCICHG=$2,$3` | `cmd_scichg` | vendor.raw | риск неизвестен |
 
 ### meig
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT+CGSN` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT+LCTSN=1,7,\"$2\"` | `cmd_lctsn_set_imei` | identity.imei | mutating |
-| `AT+SER?` | `cmd_ser_query` | transport.composition | read-mostly |
-| `AT+SER=$2,1` | `cmd_ser_set` | transport.composition | mutating |
-| `AT^SYSCFGEX?` | `cmd_syscfgex_query` | radio.mode | read-mostly |
-| `AT^SYSCFGEX=\"$2\",all,0,2,all,all,all,all,1` | `cmd_syscfgex_set` | radio.mode | mutating |
-| `AT+TEMP` | `cmd_temp` | hardware.temperature | read-mostly |
-| `AT+CGMM` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `AT+CGMR` | `cmd_cgmr` | identity.revision | read-mostly |
-| `AT^SIMSLOT?` | `cmd_sims_slot_query` | sim.switch | read-mostly |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+COPS?` | `cmd_cops_query` | registration.operator | read-mostly |
-| `AT+CNUM` | `cmd_cnum` | sim.number | read-mostly |
-| `AT+CIMI` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT+ICCID` | `cmd_iccid` | sim.iccid | read-mostly |
-| `AT^SYSINFOEX` | `cmd_sysinfoex` | vendor.raw | read-mostly |
-| `AT+CSQ` | `cmd_csq` | radio.signal | read-mostly |
-| `AT^DSAMBR=$2` | `cmd_dsambr` | traffic.stats | unknown |
-| `AT^DSFLOWQRY` | `cmd_dsflowqry` | traffic.stats | unknown |
-| `AT^CELLINFO=$2` | `cmd_cellinfo` | cell.serving_or_lock | read-mostly |
+| `AT+CGSN` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT+LCTSN=1,7,\"$2\"` | `cmd_lctsn_set_imei` | identity.imei | меняет состояние |
+| `AT+SER?` | `cmd_ser_query` | transport.composition | обычно только чтение |
+| `AT+SER=$2,1` | `cmd_ser_set` | transport.composition | меняет состояние |
+| `AT^SYSCFGEX?` | `cmd_syscfgex_query` | radio.mode | обычно только чтение |
+| `AT^SYSCFGEX=\"$2\",all,0,2,all,all,all,all,1` | `cmd_syscfgex_set` | radio.mode | меняет состояние |
+| `AT+TEMP` | `cmd_temp` | hardware.temperature | обычно только чтение |
+| `AT+CGMM` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `AT+CGMR` | `cmd_cgmr` | identity.revision | обычно только чтение |
+| `AT^SIMSLOT?` | `cmd_sims_slot_query` | sim.switch | обычно только чтение |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+COPS?` | `cmd_cops_query` | registration.operator | обычно только чтение |
+| `AT+CNUM` | `cmd_cnum` | sim.number | обычно только чтение |
+| `AT+CIMI` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT+ICCID` | `cmd_iccid` | sim.iccid | обычно только чтение |
+| `AT^SYSINFOEX` | `cmd_sysinfoex` | vendor.raw | обычно только чтение |
+| `AT+CSQ` | `cmd_csq` | radio.signal | обычно только чтение |
+| `AT^DSAMBR=$2` | `cmd_dsambr` | traffic.stats | риск неизвестен |
+| `AT^DSFLOWQRY` | `cmd_dsflowqry` | traffic.stats | риск неизвестен |
+| `AT^CELLINFO=$2` | `cmd_cellinfo` | cell.serving_or_lock | обычно только чтение |
 
 ### telit
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT#USBCFG?` | `cmd_usbcfg_query` | transport.composition | read-mostly |
-| `AT#USBCFG=$2` | `cmd_usbcfg_set` | transport.composition | mutating |
-| `AT+WS46?` | `cmd_ws46_query` | radio.mode | read-mostly |
-| `AT+WS46=$2` | `cmd_ws46_set` | radio.mode | mutating |
-| `AT#CBC` | `cmd_cbc` | vendor.raw | read-mostly |
-| `AT#TEMPSENS=2` | `cmd_tempsens` | hardware.temperature | read-mostly |
-| `AT+CGMM` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `AT+CGMR` | `cmd_cgmr` | identity.revision | read-mostly |
-| `AT#QSS?` | `cmd_qss_query` | vendor.raw | read-mostly |
-| `AT+CGSN` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+COPS?` | `cmd_cops_query` | registration.operator | read-mostly |
-| `AT+CIMI` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT+ICCID` | `cmd_iccid` | sim.iccid | read-mostly |
-| `AT#CAMETRICS=1;#CAMETRICS?` | `cmd_cametrics` | vendor.raw | unknown |
-| `AT#CQI` | `cmd_cqi` | vendor.raw | unknown |
-| `AT#BND?` | `cmd_bnd_query` | vendor.raw | read-mostly |
-| `AT#BND=?` | `cmd_bnd_list_query` | vendor.raw | read-mostly |
-| `AT#BND=0,22,$2` | `cmd_bnd_set` | vendor.raw | mutating |
-| `AT#CAINFOEXT?` | `cmd_cainfoext_query` | radio.serving | read-mostly |
+| `AT#USBCFG?` | `cmd_usbcfg_query` | transport.composition | обычно только чтение |
+| `AT#USBCFG=$2` | `cmd_usbcfg_set` | transport.composition | меняет состояние |
+| `AT+WS46?` | `cmd_ws46_query` | radio.mode | обычно только чтение |
+| `AT+WS46=$2` | `cmd_ws46_set` | radio.mode | меняет состояние |
+| `AT#CBC` | `cmd_cbc` | vendor.raw | обычно только чтение |
+| `AT#TEMPSENS=2` | `cmd_tempsens` | hardware.temperature | обычно только чтение |
+| `AT+CGMM` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `AT+CGMR` | `cmd_cgmr` | identity.revision | обычно только чтение |
+| `AT#QSS?` | `cmd_qss_query` | vendor.raw | обычно только чтение |
+| `AT+CGSN` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+COPS?` | `cmd_cops_query` | registration.operator | обычно только чтение |
+| `AT+CIMI` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT+ICCID` | `cmd_iccid` | sim.iccid | обычно только чтение |
+| `AT#CAMETRICS=1;#CAMETRICS?` | `cmd_cametrics` | vendor.raw | риск неизвестен |
+| `AT#CQI` | `cmd_cqi` | vendor.raw | риск неизвестен |
+| `AT#BND?` | `cmd_bnd_query` | vendor.raw | обычно только чтение |
+| `AT#BND=?` | `cmd_bnd_list_query` | vendor.raw | обычно только чтение |
+| `AT#BND=0,22,$2` | `cmd_bnd_set` | vendor.raw | меняет состояние |
+| `AT#CAINFOEXT?` | `cmd_cainfoext_query` | radio.serving | обычно только чтение |
 
 ### neoway
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT+CGSN` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT+SPIMEI=0,\"$2\"` | `cmd_spimei_set` | identity.imei | mutating |
-| `AT$MYSYSINFO` | `cmd_mysysinfo_query` | radio.mode | read-mostly |
-| `AT+CGMM` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `ATI` | `cmd_ati` | identity.revision | read-mostly |
-| `AT+SIMCROSS?` | `cmd_simcross_query` | vendor.raw | read-mostly |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+COPS?` | `cmd_cops_query` | registration.operator | read-mostly |
-| `AT+CNUM` | `cmd_cnum` | sim.number | read-mostly |
-| `AT+CIMI` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT$MYCCID` | `cmd_myccid` | sim.iccid | read-mostly |
-| `AT+CSQ` | `cmd_csq` | radio.signal | read-mostly |
-| `AT+C5GQOSRDP` | `cmd_c5gqosrdp` | vendor.raw | unknown |
-| `AT+NWSETBAND?` | `cmd_nwsetband_query` | radio.band | read-mostly |
-| `AT+NWSETBAND=?` | `cmd_nwsetband_list_query` | radio.band | read-mostly |
-| `AT+NWSETBAND=0` | `cmd_nwsetband_reset` | radio.band | mutating |
-| `AT+NWSETBAND=$2,$3$4` | `cmd_nwsetband_set` | radio.band | mutating |
-| `AT+NETDMSGEX` | `cmd_netdmsgex` | vendor.raw | unknown |
+| `AT+CGSN` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT+SPIMEI=0,\"$2\"` | `cmd_spimei_set` | identity.imei | меняет состояние |
+| `AT$MYSYSINFO` | `cmd_mysysinfo_query` | radio.mode | обычно только чтение |
+| `AT+CGMM` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `ATI` | `cmd_ati` | identity.revision | обычно только чтение |
+| `AT+SIMCROSS?` | `cmd_simcross_query` | vendor.raw | обычно только чтение |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+COPS?` | `cmd_cops_query` | registration.operator | обычно только чтение |
+| `AT+CNUM` | `cmd_cnum` | sim.number | обычно только чтение |
+| `AT+CIMI` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT$MYCCID` | `cmd_myccid` | sim.iccid | обычно только чтение |
+| `AT+CSQ` | `cmd_csq` | radio.signal | обычно только чтение |
+| `AT+C5GQOSRDP` | `cmd_c5gqosrdp` | vendor.raw | риск неизвестен |
+| `AT+NWSETBAND?` | `cmd_nwsetband_query` | radio.band | обычно только чтение |
+| `AT+NWSETBAND=?` | `cmd_nwsetband_list_query` | radio.band | обычно только чтение |
+| `AT+NWSETBAND=0` | `cmd_nwsetband_reset` | radio.band | меняет состояние |
+| `AT+NWSETBAND=$2,$3$4` | `cmd_nwsetband_set` | radio.band | меняет состояние |
+| `AT+NETDMSGEX` | `cmd_netdmsgex` | vendor.raw | риск неизвестен |
 
 ### thales
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `ATI` | `cmd_ati` | identity.revision | read-mostly |
-| `AT+CGMM` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `AT+CGSN` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+COPS=3,2` | `cmd_cops_numeric` | registration.operator | read-mostly |
-| `AT+COPS?` | `cmd_cops_query` | registration.operator | read-mostly |
-| `AT+CNUM` | `cmd_cnum` | sim.number | read-mostly |
-| `AT+CIMI` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT+ICCID` | `cmd_iccid` | sim.iccid | read-mostly |
-| `AT+SETCONFIG?` | `cmd_setconfig_query` | vendor.raw | mutating |
-| `AT+SETCONFIG=$2` | `cmd_setconfig_set` | vendor.raw | mutating |
-| `AT+MODESWITCH?` | `cmd_modeswitch_query` | transport.composition | mutating |
-| `AT+MODESWITCH=$2` | `cmd_modeswitch_set` | transport.composition | mutating |
-| `AT^SLMODE?` | `cmd_slmode_query` | vendor.raw | read-mostly |
-| `AT^SLMODE=1,$2` | `cmd_slmode_set` | vendor.raw | mutating |
-| `AT+SWITCH_SLOT?` | `cmd_switch_slot_query` | sim.switch | mutating |
-| `AT+SWITCH_SLOT=$2` | `cmd_switch_slot_set` | sim.switch | mutating |
-| `AT+BAND_PREF?` | `cmd_band_pref_query` | radio.band | read-mostly |
-| `AT+BAND_PREF=$2,2,$3` | `cmd_band_pref_lock` | radio.band | mutating |
-| `AT^TEMP?` | `cmd_temp_query` | hardware.temperature | read-mostly |
-| `AT^DEBUG?` | `cmd_debug_query` | vendor.raw | read-mostly |
-| `AT+RESET` | `cmd_reset` | modem.reset | mutating |
+| `ATI` | `cmd_ati` | identity.revision | обычно только чтение |
+| `AT+CGMM` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `AT+CGSN` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+COPS=3,2` | `cmd_cops_numeric` | registration.operator | обычно только чтение |
+| `AT+COPS?` | `cmd_cops_query` | registration.operator | обычно только чтение |
+| `AT+CNUM` | `cmd_cnum` | sim.number | обычно только чтение |
+| `AT+CIMI` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT+ICCID` | `cmd_iccid` | sim.iccid | обычно только чтение |
+| `AT+SETCONFIG?` | `cmd_setconfig_query` | vendor.raw | меняет состояние |
+| `AT+SETCONFIG=$2` | `cmd_setconfig_set` | vendor.raw | меняет состояние |
+| `AT+MODESWITCH?` | `cmd_modeswitch_query` | transport.composition | меняет состояние |
+| `AT+MODESWITCH=$2` | `cmd_modeswitch_set` | transport.composition | меняет состояние |
+| `AT^SLMODE?` | `cmd_slmode_query` | vendor.raw | обычно только чтение |
+| `AT^SLMODE=1,$2` | `cmd_slmode_set` | vendor.raw | меняет состояние |
+| `AT+SWITCH_SLOT?` | `cmd_switch_slot_query` | sim.switch | меняет состояние |
+| `AT+SWITCH_SLOT=$2` | `cmd_switch_slot_set` | sim.switch | меняет состояние |
+| `AT+BAND_PREF?` | `cmd_band_pref_query` | radio.band | обычно только чтение |
+| `AT+BAND_PREF=$2,2,$3` | `cmd_band_pref_lock` | radio.band | меняет состояние |
+| `AT^TEMP?` | `cmd_temp_query` | hardware.temperature | обычно только чтение |
+| `AT^DEBUG?` | `cmd_debug_query` | vendor.raw | обычно только чтение |
+| `AT+RESET` | `cmd_reset` | modem.reset | меняет состояние |
 
 ### gosuncn
 
-| AT template | Wrapper | Semantic hint | Risk hint |
+| Шаблон AT-команды | Функция | Назначение | Оценка риска |
 |---|---|---|---|
-| `AT+CGSN` | `cmd_cgsn` | vendor.raw | read-mostly |
-| `AT+EGMR=1,7,\"$2\"` | `cmd_egmr_set_imei` | identity.imei | mutating |
-| `AT+ZSWITCH?` | `cmd_zswitch_query` | vendor.raw | mutating |
-| `AT+ZSWITCH=$2` | `cmd_zswitch_set` | vendor.raw | mutating |
-| `AT+ZSNT?` | `cmd_zsnt_query` | radio.mode | read-mostly |
-| `AT+ZSNT=$2` | `cmd_zsnt_set` | radio.mode | mutating |
-| `AT+ZSNT=0,0,0` | `cmd_zsnt_reset` | radio.mode | mutating |
-| `AT+ZPAS?` | `cmd_zpas_query` | radio.serving | read-mostly |
-| `AT+C5GREG?` | `cmd_c5greg_query` | vendor.raw | read-mostly |
-| `AT+MTSM=1` | `cmd_mtsm` | vendor.raw | unknown |
-| `AT+ZBAND?` | `cmd_zband_query` | radio.band | read-mostly |
-| `AT+ZBAND=?` | `cmd_zband_list_query_lte` | radio.band | read-mostly |
-| `AT+ZBAND=all,all,all,all` | `cmd_zband_reset_all_lte` | radio.band | mutating |
-| `AT+ZBAND=0` | `cmd_zband_reset_all_qualcomm` | radio.band | mutating |
-| `AT+ZBAND=all,all,all,$2` | `cmd_zband_set_lte` | radio.band | mutating |
-| `AT+ZBAND=$2,$3,$4` | `cmd_zband_set_qualcomm` | radio.band | mutating |
-| `AT+ZLOCKCELL?` | `cmd_zlockcell_query` | cell.serving_or_lock | read-mostly |
-| `AT+ZLOCKCELL=1,1,$2,$3` | `cmd_zlockcell_set_lte` | cell.serving_or_lock | mutating |
-| `AT+ZLOCKCELL=1,2,$2,$3,$4,$5` | `cmd_zlockcell_set_nr` | cell.serving_or_lock | mutating |
-| `AT+ZLOCKCELL=0` | `cmd_zlockcell_unlock` | cell.serving_or_lock | mutating |
-| `AT+CPIN?` | `cmd_cpin_query` | sim.status | read-mostly |
-| `AT+COPS=3,2` | `cmd_cops_numeric` | registration.operator | read-mostly |
-| `AT+COPS?` | `cmd_cops_query` | registration.operator | read-mostly |
-| `AT+CNUM` | `cmd_cnum` | sim.number | read-mostly |
-| `AT+CIMI` | `cmd_cimi` | sim.imsi | read-mostly |
-| `AT+ICCID` | `cmd_iccid` | sim.iccid | read-mostly |
-| `AT+CGMM` | `cmd_cgmm` | identity.model | read-mostly |
-| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | read-mostly |
-| `AT+CGMR` | `cmd_cgmr` | identity.revision | read-mostly |
-| `AT+CSQ` | `cmd_csq` | radio.signal | read-mostly |
-| `AT+ZCELLINFO?` | `cmd_zcellinfo_query` | cell.serving_or_lock | read-mostly |
-| `AT+CESQ` | `cmd_cesq` | radio.signal | unknown |
+| `AT+CGSN` | `cmd_cgsn` | vendor.raw | обычно только чтение |
+| `AT+EGMR=1,7,\"$2\"` | `cmd_egmr_set_imei` | identity.imei | меняет состояние |
+| `AT+ZSWITCH?` | `cmd_zswitch_query` | vendor.raw | меняет состояние |
+| `AT+ZSWITCH=$2` | `cmd_zswitch_set` | vendor.raw | меняет состояние |
+| `AT+ZSNT?` | `cmd_zsnt_query` | radio.mode | обычно только чтение |
+| `AT+ZSNT=$2` | `cmd_zsnt_set` | radio.mode | меняет состояние |
+| `AT+ZSNT=0,0,0` | `cmd_zsnt_reset` | radio.mode | меняет состояние |
+| `AT+ZPAS?` | `cmd_zpas_query` | radio.serving | обычно только чтение |
+| `AT+C5GREG?` | `cmd_c5greg_query` | vendor.raw | обычно только чтение |
+| `AT+MTSM=1` | `cmd_mtsm` | vendor.raw | риск неизвестен |
+| `AT+ZBAND?` | `cmd_zband_query` | radio.band | обычно только чтение |
+| `AT+ZBAND=?` | `cmd_zband_list_query_lte` | radio.band | обычно только чтение |
+| `AT+ZBAND=all,all,all,all` | `cmd_zband_reset_all_lte` | radio.band | меняет состояние |
+| `AT+ZBAND=0` | `cmd_zband_reset_all_qualcomm` | radio.band | меняет состояние |
+| `AT+ZBAND=all,all,all,$2` | `cmd_zband_set_lte` | radio.band | меняет состояние |
+| `AT+ZBAND=$2,$3,$4` | `cmd_zband_set_qualcomm` | radio.band | меняет состояние |
+| `AT+ZLOCKCELL?` | `cmd_zlockcell_query` | cell.serving_or_lock | обычно только чтение |
+| `AT+ZLOCKCELL=1,1,$2,$3` | `cmd_zlockcell_set_lte` | cell.serving_or_lock | меняет состояние |
+| `AT+ZLOCKCELL=1,2,$2,$3,$4,$5` | `cmd_zlockcell_set_nr` | cell.serving_or_lock | меняет состояние |
+| `AT+ZLOCKCELL=0` | `cmd_zlockcell_unlock` | cell.serving_or_lock | меняет состояние |
+| `AT+CPIN?` | `cmd_cpin_query` | sim.status | обычно только чтение |
+| `AT+COPS=3,2` | `cmd_cops_numeric` | registration.operator | обычно только чтение |
+| `AT+COPS?` | `cmd_cops_query` | registration.operator | обычно только чтение |
+| `AT+CNUM` | `cmd_cnum` | sim.number | обычно только чтение |
+| `AT+CIMI` | `cmd_cimi` | sim.imsi | обычно только чтение |
+| `AT+ICCID` | `cmd_iccid` | sim.iccid | обычно только чтение |
+| `AT+CGMM` | `cmd_cgmm` | identity.model | обычно только чтение |
+| `AT+CGMI` | `cmd_cgmi` | identity.manufacturer | обычно только чтение |
+| `AT+CGMR` | `cmd_cgmr` | identity.revision | обычно только чтение |
+| `AT+CSQ` | `cmd_csq` | radio.signal | обычно только чтение |
+| `AT+ZCELLINFO?` | `cmd_zcellinfo_query` | cell.serving_or_lock | обычно только чтение |
+| `AT+CESQ` | `cmd_cesq` | radio.signal | риск неизвестен |
 
-## other scripts field command corpus
+## Команды из сторонних скриптов
 
-other scripts evidence pin: `cc041cb09336b4e85f6b4fba4b75f0d604e1ecc3`.
+Версия исходников — `cc041cb09336b4e85f6b4fba4b75f0d604e1ecc3`.
 
-These commands are grouped by the original script where they were observed. They are valuable as field history, not as a recommendation to recreate other scripts orchestration.
+Команды сгруппированы по файлам, в которых они встречались. Порядок в таблице не задаёт последовательность выполнения.
 
 ### Common / identity / signal
 
 #### `…/fibocomdata.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+COPN` | unknown |
-| `AT+GTZONERDMAXTEMP=1` | unknown |
+| `AT+COPN` | риск неизвестен |
+| `AT+GTZONERDMAXTEMP=1` | риск неизвестен |
 
 #### `…/fibocomdata350.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+COPN` | unknown |
+| `AT+COPN` | риск неизвестен |
 
 #### `…/gettype.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+CASIMS=1` | mutating-or-session-affecting |
-| `AT+CASIMS?` | read-mostly |
-| `AT+CCID` | unknown |
-| `AT+CGDCONT?` | read-mostly |
-| `AT+CGMI` | read-mostly |
-| `AT+CGMM` | read-mostly |
-| `AT+CGSN` | read-mostly |
-| `AT+CIMI` | read-mostly |
-| `AT+CRSM=176,12258,0,0,10` | unknown |
-| `AT+CRSM=176,28423,0,0,9` | unknown |
-| `AT+CTZU=1` | mutating-or-session-affecting |
-| `AT+QCFG=\"ims/ut\"` | unknown |
-| `AT+QCFG=\"ims/ut\",1,1,1` | mutating-or-session-affecting |
-| `AT+QCFG=\"ims\"` | unknown |
-| `AT+QCFG=\"ims\",1` | mutating-or-session-affecting |
-| `AT+QLWCFG=\"startup\"` | unknown |
-| `AT+QLWCFG=\"startup\",0` | unknown |
-| `AT+QNVFR=\"/nv/item_files/modem/mmode/sms_domain_pref\"` | unknown |
-| `AT+QNVFW=\"/nv/item_files/modem/mmode/sms_domain_pref\",01` | mutating-or-session-affecting |
-| `ATE1` | unknown |
-| `ATI5` | read-mostly |
-| `AT\$QCPBMPREF=1` | unknown |
-| `AT\$QCPBMPREF?` | read-mostly |
-| `AT\$QCPDPIMSCFGE=2,1` | unknown |
-| `AT\$QCPDPIMSCFGE?` | read-mostly |
+| `AT+CASIMS=1` | меняет состояние или влияет на сеанс |
+| `AT+CASIMS?` | обычно только чтение |
+| `AT+CCID` | риск неизвестен |
+| `AT+CGDCONT?` | обычно только чтение |
+| `AT+CGMI` | обычно только чтение |
+| `AT+CGMM` | обычно только чтение |
+| `AT+CGSN` | обычно только чтение |
+| `AT+CIMI` | обычно только чтение |
+| `AT+CRSM=176,12258,0,0,10` | риск неизвестен |
+| `AT+CRSM=176,28423,0,0,9` | риск неизвестен |
+| `AT+CTZU=1` | меняет состояние или влияет на сеанс |
+| `AT+QCFG=\"ims/ut\"` | риск неизвестен |
+| `AT+QCFG=\"ims/ut\",1,1,1` | меняет состояние или влияет на сеанс |
+| `AT+QCFG=\"ims\"` | риск неизвестен |
+| `AT+QCFG=\"ims\",1` | меняет состояние или влияет на сеанс |
+| `AT+QLWCFG=\"startup\"` | риск неизвестен |
+| `AT+QLWCFG=\"startup\",0` | риск неизвестен |
+| `AT+QNVFR=\"/nv/item_files/modem/mmode/sms_domain_pref\"` | риск неизвестен |
+| `AT+QNVFW=\"/nv/item_files/modem/mmode/sms_domain_pref\",01` | меняет состояние или влияет на сеанс |
+| `ATE1` | риск неизвестен |
+| `ATI5` | обычно только чтение |
+| `AT\$QCPBMPREF=1` | риск неизвестен |
+| `AT\$QCPBMPREF?` | обычно только чтение |
+| `AT\$QCPDPIMSCFGE=2,1` | риск неизвестен |
+| `AT\$QCPDPIMSCFGE?` | обычно только чтение |
 
 #### `…/lockchk.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+COPS=$LOCK,2,\"$MCC$MNC\"` | mutating-or-session-affecting |
-| `AT+COPS=$LOCK,2,\"$MCC$MNC\",0` | mutating-or-session-affecting |
-| `AT+COPS=$LOCK,2,\"$MCC$MNC\",12` | mutating-or-session-affecting |
-| `AT+COPS=$LOCK,2,\"$MCC$MNC\",13` | mutating-or-session-affecting |
-| `AT+COPS=$LOCK,2,\"$MCC$MNC\",2` | mutating-or-session-affecting |
-| `AT+COPS=$LOCK,2,\"$MCC$MNC\",7` | mutating-or-session-affecting |
-| `AT+COPS=0` | mutating-or-session-affecting |
-| `AT+COPS=0,,,0` | mutating-or-session-affecting |
-| `AT+COPS=0,,,12` | mutating-or-session-affecting |
-| `AT+COPS=0,,,13` | mutating-or-session-affecting |
-| `AT+COPS=0,,,2` | mutating-or-session-affecting |
-| `AT+COPS=0,,,7` | mutating-or-session-affecting |
-| `AT+COPS=3,2;+COPS?` | read-mostly |
+| `AT+COPS=$LOCK,2,\"$MCC$MNC\"` | меняет состояние или влияет на сеанс |
+| `AT+COPS=$LOCK,2,\"$MCC$MNC\",0` | меняет состояние или влияет на сеанс |
+| `AT+COPS=$LOCK,2,\"$MCC$MNC\",12` | меняет состояние или влияет на сеанс |
+| `AT+COPS=$LOCK,2,\"$MCC$MNC\",13` | меняет состояние или влияет на сеанс |
+| `AT+COPS=$LOCK,2,\"$MCC$MNC\",2` | меняет состояние или влияет на сеанс |
+| `AT+COPS=$LOCK,2,\"$MCC$MNC\",7` | меняет состояние или влияет на сеанс |
+| `AT+COPS=0` | меняет состояние или влияет на сеанс |
+| `AT+COPS=0,,,0` | меняет состояние или влияет на сеанс |
+| `AT+COPS=0,,,12` | меняет состояние или влияет на сеанс |
+| `AT+COPS=0,,,13` | меняет состояние или влияет на сеанс |
+| `AT+COPS=0,,,2` | меняет состояние или влияет на сеанс |
+| `AT+COPS=0,,,7` | меняет состояние или влияет на сеанс |
+| `AT+COPS=3,2;+COPS?` | обычно только чтение |
 
 #### `…/phone.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+CNUM` | read-mostly |
-| `AT+CPBS=\"ON\";+CPBS?` | read-mostly |
-| `AT+CPBW=1,\"$PHONE\",$TON,\"$NAME\"` | unknown |
+| `AT+CNUM` | обычно только чтение |
+| `AT+CPBS=\"ON\";+CPBS?` | обычно только чтение |
+| `AT+CPBW=1,\"$PHONE\",$TON,\"$NAME\"` | риск неизвестен |
 
 #### `…/ubloxdata.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+UCGED=2` | unknown |
+| `AT+UCGED=2` | риск неизвестен |
 
 #### `…/celldata.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+COPS=0,0;+COPS? $cps` | mutating-or-session-affecting |
+| `AT+COPS=0,0;+COPS? $cps` | меняет состояние или влияет на сеанс |
 
 ### Connect / LuCI control
 
 #### `…/bandmask`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT!ENTERCND="A710";!BAND?` | read-mostly |
-| `AT!ENTERCND="AWRONG"` | unknown |
-| `AT#BND=?` | read-mostly |
-| `AT#BND?` | read-mostly |
-| `AT+CGMM` | read-mostly |
-| `AT+GTACT=?` | read-mostly |
-| `AT+GTACT?` | read-mostly |
-| `AT+QCFG="band"` | unknown |
-| `AT+QNWPREFCFG="lte_band"` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG="nr5g_band"` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG="nsa_nr5g_band"` | mutating-or-session-affecting |
-| `AT+XACT?` | read-mostly |
-| `AT^SLBAND?` | read-mostly |
+| `AT!ENTERCND="A710";!BAND?` | обычно только чтение |
+| `AT!ENTERCND="AWRONG"` | риск неизвестен |
+| `AT#BND=?` | обычно только чтение |
+| `AT#BND?` | обычно только чтение |
+| `AT+CGMM` | обычно только чтение |
+| `AT+GTACT=?` | обычно только чтение |
+| `AT+GTACT?` | обычно только чтение |
+| `AT+QCFG="band"` | риск неизвестен |
+| `AT+QNWPREFCFG="lte_band"` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG="nr5g_band"` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG="nsa_nr5g_band"` | меняет состояние или влияет на сеанс |
+| `AT+XACT?` | обычно только чтение |
+| `AT^SLBAND?` | обычно только чтение |
 
 #### `…/create_connect.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+CEREG?;+CREG?` | read-mostly |
-| `AT+CFUN=$CFUNOFF` | mutating-or-session-affecting |
-| `AT+CFUN=1` | mutating-or-session-affecting |
-| `AT+CFUN=1,1` | mutating-or-session-affecting |
-| `AT+CGACT=0,$CID` | unknown |
-| `AT+CGACT=1,$CID` | unknown |
-| `AT+CGATT=0` | unknown |
-| `AT+CGCONTRDP=$CID` | unknown |
-| `AT+CGDATA=\"M-RAW_IP\",$CID` | unknown |
-| `AT+CGDCONT=$CID,\"$IPVAR\",\"$NAPN\"` | mutating-or-session-affecting |
-| `AT+CGDCONT=0` | mutating-or-session-affecting |
-| `AT+CGDCONT=0,\"IP\"` | mutating-or-session-affecting |
-| `AT+CGDCONT=2,\"$IPVAR\",\"ims\"` | mutating-or-session-affecting |
-| `AT+CGDCONT=?` | read-mostly |
-| `AT+CGDCONT?;+CFUN?` | read-mostly |
-| `AT+CGPIAF=1,0,0,0;+XDNS=$CID,1;+XDNS=$CID,2` | unknown |
-| `AT+CNMI=0,0,0,0,0` | unknown |
-| `AT+CNMI?` | read-mostly |
-| `AT+COPS=?` | read-mostly |
-| `AT+QCFG="usbnet",1` | mutating-or-session-affecting |
-| `AT+QINDCFG=\"all\"` | unknown |
-| `AT+QINDCFG=\"all\",0,1` | unknown |
-| `AT+QINDCFG=\"all\",1` | unknown |
-| `AT+QINDCFG=\"smsincoming\"` | unknown |
-| `AT+QINDCFG=\"smsincoming\",0,1` | unknown |
-| `AT+XDATACHANNEL=1,1,\"/USBCDC/2\",\"/USBHS/NCM/0\",2,$CID` | unknown |
-| `AT^MODE=0` | unknown |
-| `AT^USSDMODE=0` | unknown |
+| `AT+CEREG?;+CREG?` | обычно только чтение |
+| `AT+CFUN=$CFUNOFF` | меняет состояние или влияет на сеанс |
+| `AT+CFUN=1` | меняет состояние или влияет на сеанс |
+| `AT+CFUN=1,1` | меняет состояние или влияет на сеанс |
+| `AT+CGACT=0,$CID` | риск неизвестен |
+| `AT+CGACT=1,$CID` | риск неизвестен |
+| `AT+CGATT=0` | риск неизвестен |
+| `AT+CGCONTRDP=$CID` | риск неизвестен |
+| `AT+CGDATA=\"M-RAW_IP\",$CID` | риск неизвестен |
+| `AT+CGDCONT=$CID,\"$IPVAR\",\"$NAPN\"` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=0` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=0,\"IP\"` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=2,\"$IPVAR\",\"ims\"` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=?` | обычно только чтение |
+| `AT+CGDCONT?;+CFUN?` | обычно только чтение |
+| `AT+CGPIAF=1,0,0,0;+XDNS=$CID,1;+XDNS=$CID,2` | риск неизвестен |
+| `AT+CNMI=0,0,0,0,0` | риск неизвестен |
+| `AT+CNMI?` | обычно только чтение |
+| `AT+COPS=?` | обычно только чтение |
+| `AT+QCFG="usbnet",1` | меняет состояние или влияет на сеанс |
+| `AT+QINDCFG=\"all\"` | риск неизвестен |
+| `AT+QINDCFG=\"all\",0,1` | риск неизвестен |
+| `AT+QINDCFG=\"all\",1` | риск неизвестен |
+| `AT+QINDCFG=\"smsincoming\"` | риск неизвестен |
+| `AT+QINDCFG=\"smsincoming\",0,1` | риск неизвестен |
+| `AT+XDATACHANNEL=1,1,\"/USBCDC/2\",\"/USBHS/NCM/0\",2,$CID` | риск неизвестен |
+| `AT^MODE=0` | риск неизвестен |
+| `AT^USSDMODE=0` | риск неизвестен |
 
 #### `…/create_hostless.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+CEREG?` | read-mostly |
-| `AT+CFUN=$CFUNOFF` | mutating-or-session-affecting |
-| `AT+CFUN=1` | mutating-or-session-affecting |
-| `AT+CGACT=0` | unknown |
-| `AT+CGACT=1,1` | unknown |
-| `AT+CGATT=1` | unknown |
-| `AT+CGAUTH=0,$NAUTH` | unknown |
-| `AT+CGAUTH=0,$NAUTH,\"$NUSER\",\"$NPASS\"` | unknown |
-| `AT+CGAUTH=1,$NAUTH` | unknown |
-| `AT+CGAUTH=1,$NAUTH,\"$NUSER\",\"$NPASS\"` | unknown |
-| `AT+CGCONTRDP=1` | unknown |
-| `AT+CGDCONT=$CID,\"$IPVAR\",\"$NAPN\",,0,0,1` | mutating-or-session-affecting |
-| `AT+CGDCONT=0,\"$IPVAR\",\"$NAPN\"` | mutating-or-session-affecting |
-| `AT+CGDCONT=1,"IP","` | mutating-or-session-affecting |
-| `AT+CGDCONT=1,"IP","'$NAPN'",,0,0,0,0,0,0,0` | mutating-or-session-affecting |
-| `AT+CGDCONT=1,\"$IPVAR\",\"$NAPN\"` | mutating-or-session-affecting |
-| `AT+CGDCONT=2,\"$IPVAR\",\"ims\"` | mutating-or-session-affecting |
-| `AT+CGDCONT=?` | read-mostly |
-| `AT+CGDCONT?;+CFUN?` | read-mostly |
-| `AT+CGPADDR=0` | unknown |
-| `AT+CGPADDR=1` | unknown |
-| `AT+CGPIAF=1,0,0,0` | unknown |
-| `AT+CGPIAF=1,0,0,0;+CGDCONT=1` | mutating-or-session-affecting |
-| `AT+CGPIAF=1,1,1,0;+CGPADDR` | unknown |
-| `AT+CNMI=0,0,0,0,0` | unknown |
-| `AT+CNMI?` | read-mostly |
-| `AT+COPS=0` | mutating-or-session-affecting |
-| `AT+COPS=2;+COPS=3,0` | mutating-or-session-affecting |
-| `AT+CREG=0;+CGREG=0;+CEREG=0;+C5GREG=3;+CGEREP=2,1` | unknown |
-| `AT+EIAAPN=\"$NAPN\",0,\"$IPVAR\",\"$IPVAR\",$NAUTH,\"$NUSER\",\"$NPASS\"` | unknown |
-| `AT+GTRAT=17` | unknown |
-| `AT+QICSGP=$CID,$IPN,\"$NAPN\"` | unknown |
-| `AT+QINDCFG=\"all\"` | unknown |
-| `AT+QINDCFG=\"all\",0,1` | unknown |
-| `AT+QINDCFG=\"all\",1` | unknown |
-| `AT+QINDCFG=\"smsincoming\"` | unknown |
-| `AT+QINDCFG=\"smsincoming\",0,1` | unknown |
-| `AT+QMAP=\"WWAN\"` | unknown |
-| `AT+QNETDEVCTL=2,$CID,1` | unknown |
-| `AT+XACT=4,2` | unknown |
-| `AT\$ECMCALL=1` | unknown |
+| `AT+CEREG?` | обычно только чтение |
+| `AT+CFUN=$CFUNOFF` | меняет состояние или влияет на сеанс |
+| `AT+CFUN=1` | меняет состояние или влияет на сеанс |
+| `AT+CGACT=0` | риск неизвестен |
+| `AT+CGACT=1,1` | риск неизвестен |
+| `AT+CGATT=1` | риск неизвестен |
+| `AT+CGAUTH=0,$NAUTH` | риск неизвестен |
+| `AT+CGAUTH=0,$NAUTH,\"$NUSER\",\"$NPASS\"` | риск неизвестен |
+| `AT+CGAUTH=1,$NAUTH` | риск неизвестен |
+| `AT+CGAUTH=1,$NAUTH,\"$NUSER\",\"$NPASS\"` | риск неизвестен |
+| `AT+CGCONTRDP=1` | риск неизвестен |
+| `AT+CGDCONT=$CID,\"$IPVAR\",\"$NAPN\",,0,0,1` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=0,\"$IPVAR\",\"$NAPN\"` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=1,"IP","` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=1,"IP","'$NAPN'",,0,0,0,0,0,0,0` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=1,\"$IPVAR\",\"$NAPN\"` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=2,\"$IPVAR\",\"ims\"` | меняет состояние или влияет на сеанс |
+| `AT+CGDCONT=?` | обычно только чтение |
+| `AT+CGDCONT?;+CFUN?` | обычно только чтение |
+| `AT+CGPADDR=0` | риск неизвестен |
+| `AT+CGPADDR=1` | риск неизвестен |
+| `AT+CGPIAF=1,0,0,0` | риск неизвестен |
+| `AT+CGPIAF=1,0,0,0;+CGDCONT=1` | меняет состояние или влияет на сеанс |
+| `AT+CGPIAF=1,1,1,0;+CGPADDR` | риск неизвестен |
+| `AT+CNMI=0,0,0,0,0` | риск неизвестен |
+| `AT+CNMI?` | обычно только чтение |
+| `AT+COPS=0` | меняет состояние или влияет на сеанс |
+| `AT+COPS=2;+COPS=3,0` | меняет состояние или влияет на сеанс |
+| `AT+CREG=0;+CGREG=0;+CEREG=0;+C5GREG=3;+CGEREP=2,1` | риск неизвестен |
+| `AT+EIAAPN=\"$NAPN\",0,\"$IPVAR\",\"$IPVAR\",$NAUTH,\"$NUSER\",\"$NPASS\"` | риск неизвестен |
+| `AT+GTRAT=17` | риск неизвестен |
+| `AT+QICSGP=$CID,$IPN,\"$NAPN\"` | риск неизвестен |
+| `AT+QINDCFG=\"all\"` | риск неизвестен |
+| `AT+QINDCFG=\"all\",0,1` | риск неизвестен |
+| `AT+QINDCFG=\"all\",1` | риск неизвестен |
+| `AT+QINDCFG=\"smsincoming\"` | риск неизвестен |
+| `AT+QINDCFG=\"smsincoming\",0,1` | риск неизвестен |
+| `AT+QMAP=\"WWAN\"` | риск неизвестен |
+| `AT+QNETDEVCTL=2,$CID,1` | риск неизвестен |
+| `AT+XACT=4,2` | риск неизвестен |
+| `AT\$ECMCALL=1` | риск неизвестен |
 
 #### `…/disconnect.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+CFUN=0` | mutating-or-session-affecting |
+| `AT+CFUN=0` | меняет состояние или влияет на сеанс |
 
 #### `…/preconnect.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+GPS=1` | unknown |
-| `AT+GPS?` | read-mostly |
+| `AT+GPS=1` | риск неизвестен |
+| `AT+GPS?` | обычно только чтение |
 
 #### `…/celltype.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT!SELRAT?` | read-mostly |
-| `AT+CGMM` | read-mostly |
-| `AT+CNMP?` | read-mostly |
-| `AT+GTACT?` | read-mostly |
-| `AT+GTRAT?` | read-mostly |
-| `AT+MODODR?` | read-mostly |
-| `AT+QCFG=\"nwscanmode\"` | unknown |
-| `AT+QNWPREFCFG=\"mode_pref\"` | mutating-or-session-affecting |
-| `AT+URAT?` | read-mostly |
-| `AT+XACT?` | read-mostly |
-| `AT+ZSNT?` | read-mostly |
-| `AT^QCNCFG?` | read-mostly |
-| `AT^SLMODE?` | read-mostly |
-| `AT^SYSCFG?` | read-mostly |
-| `AT^SYSCFGEX?` | read-mostly |
-| `AT^SYSCONFIG?` | read-mostly |
+| `AT!SELRAT?` | обычно только чтение |
+| `AT+CGMM` | обычно только чтение |
+| `AT+CNMP?` | обычно только чтение |
+| `AT+GTACT?` | обычно только чтение |
+| `AT+GTRAT?` | обычно только чтение |
+| `AT+MODODR?` | обычно только чтение |
+| `AT+QCFG=\"nwscanmode\"` | риск неизвестен |
+| `AT+QNWPREFCFG=\"mode_pref\"` | меняет состояние или влияет на сеанс |
+| `AT+URAT?` | обычно только чтение |
+| `AT+XACT?` | обычно только чтение |
+| `AT+ZSNT?` | обычно только чтение |
+| `AT^QCNCFG?` | обычно только чтение |
+| `AT^SLMODE?` | обычно только чтение |
+| `AT^SYSCFG?` | обычно только чтение |
+| `AT^SYSCFGEX?` | обычно только чтение |
+| `AT^SYSCONFIG?` | обычно только чтение |
 
 #### `…/lock.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT` | unknown |
-| `AT!BAND=00;!BAND=11` | mutating-or-session-affecting |
-| `AT!BAND=11,"Test",0,` | mutating-or-session-affecting |
-| `AT!BAND=11,1,\"Test\",1,$m64,$m32` | mutating-or-session-affecting |
-| `AT!BAND=11,1,\"Test\",3,$m64,$m32` | mutating-or-session-affecting |
-| `AT!BAND=11,1,\"Test\",4,$m64,$m32` | mutating-or-session-affecting |
-| `AT!BAND=11,\"Test\",0,$mask64,0` | mutating-or-session-affecting |
-| `AT!ENTERCND="A710"` | unknown |
-| `AT!ENTERCND="AWRONG"` | unknown |
-| `AT+` | unknown |
-| `AT+""$COMM"="$L1$lte$lst` | unknown |
-| `AT+CFUN=1,1` | mutating-or-session-affecting |
-| `AT+QCFG="band",0,` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG="lte_band",` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG="nr5g_band",` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG="nsa_nr5g_band",` | mutating-or-session-affecting |
-| `AT^BAND_PREF` | unknown |
-| `AT^BAND_PREF=LTE,` | unknown |
-| `AT^BAND_PREF=LTE,""$lst` | unknown |
-| `AT^BAND_PREF=NR5G,` | unknown |
-| `AT^BAND_PREF=NR5G,""$lst` | unknown |
-| `AT^SLBAND=LTE,2,` | mutating-or-session-affecting |
-| `AT^SLBAND=LTE,2,""$lst` | mutating-or-session-affecting |
+| `AT` | риск неизвестен |
+| `AT!BAND=00;!BAND=11` | меняет состояние или влияет на сеанс |
+| `AT!BAND=11,"Test",0,` | меняет состояние или влияет на сеанс |
+| `AT!BAND=11,1,\"Test\",1,$m64,$m32` | меняет состояние или влияет на сеанс |
+| `AT!BAND=11,1,\"Test\",3,$m64,$m32` | меняет состояние или влияет на сеанс |
+| `AT!BAND=11,1,\"Test\",4,$m64,$m32` | меняет состояние или влияет на сеанс |
+| `AT!BAND=11,\"Test\",0,$mask64,0` | меняет состояние или влияет на сеанс |
+| `AT!ENTERCND="A710"` | риск неизвестен |
+| `AT!ENTERCND="AWRONG"` | риск неизвестен |
+| `AT+` | риск неизвестен |
+| `AT+""$COMM"="$L1$lte$lst` | риск неизвестен |
+| `AT+CFUN=1,1` | меняет состояние или влияет на сеанс |
+| `AT+QCFG="band",0,` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG="lte_band",` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG="nr5g_band",` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG="nsa_nr5g_band",` | меняет состояние или влияет на сеанс |
+| `AT^BAND_PREF` | риск неизвестен |
+| `AT^BAND_PREF=LTE,` | риск неизвестен |
+| `AT^BAND_PREF=LTE,""$lst` | риск неизвестен |
+| `AT^BAND_PREF=NR5G,` | риск неизвестен |
+| `AT^BAND_PREF=NR5G,""$lst` | риск неизвестен |
+| `AT^SLBAND=LTE,2,` | меняет состояние или влияет на сеанс |
+| `AT^SLBAND=LTE,2,""$lst` | меняет состояние или влияет на сеанс |
 
 #### `…/mask.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+CGMM` | read-mostly |
-| `AT+GMR` | unknown |
-| `ATI` | read-mostly |
+| `AT+CGMM` | обычно только чтение |
+| `AT+GMR` | риск неизвестен |
+| `ATI` | обычно только чтение |
 
 #### `…/modechge.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT!SELRAT=0` | unknown |
-| `AT!SELRAT=1` | unknown |
-| `AT!SELRAT=2` | unknown |
-| `AT!SELRAT=6` | unknown |
-| `AT+CFUN=4;+URAT=0;+CFUN=1,1` | mutating-or-session-affecting |
-| `AT+CFUN=4;+URAT=2;+CFUN=1,1` | mutating-or-session-affecting |
-| `AT+CFUN=4;+URAT=4,0;+CFUN=1,1` | mutating-or-session-affecting |
-| `AT+CFUN=4;+URAT=4,2;+CFUN=1,1` | mutating-or-session-affecting |
-| `AT+CFUN=4;+URAT=4,3;+CFUN=1,1` | mutating-or-session-affecting |
-| `AT+CGMM` | read-mostly |
-| `AT+CNMP=109` | unknown |
-| `AT+CNMP=13` | unknown |
-| `AT+CNMP=14` | unknown |
-| `AT+CNMP=2` | unknown |
-| `AT+CNMP=38` | unknown |
-| `AT+CNMP=71` | unknown |
-| `AT+GTACT=10,6,6,` | unknown |
-| `AT+GTACT=14,6,6,` | unknown |
-| `AT+GTACT=17,6,6,` | unknown |
-| `AT+GTACT=2,3,3,` | unknown |
-| `AT+GTACT?` | read-mostly |
-| `AT+GTRAT=10` | unknown |
-| `AT+GTRAT=10,6,6,` | unknown |
-| `AT+GTRAT=14` | unknown |
-| `AT+GTRAT=17` | unknown |
-| `AT+GTRAT=3` | unknown |
-| `AT+MODODR=1` | unknown |
-| `AT+MODODR=2` | unknown |
-| `AT+MODODR=3` | unknown |
-| `AT+MODODR=5` | unknown |
-| `AT+QCFG=\"nwscanmode\",0` | mutating-or-session-affecting |
-| `AT+QCFG=\"nwscanmode\",1` | mutating-or-session-affecting |
-| `AT+QCFG=\"nwscanmode\",2` | mutating-or-session-affecting |
-| `AT+QCFG=\"nwscanmode\",3` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG=\"mode_pref\",AUTO` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG=\"mode_pref\",LTE` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG=\"mode_pref\",LTE:NR5G` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG=\"mode_pref\",NR5G` | mutating-or-session-affecting |
-| `AT+QNWPREFCFG=\"mode_pref\",WCDMA` | mutating-or-session-affecting |
-| `AT+XACT=1` | unknown |
-| `AT+XACT=2` | unknown |
-| `AT+XACT=4,1` | unknown |
-| `AT+XACT=4,2` | unknown |
-| `AT+ZSNT=0,0,0` | unknown |
-| `AT+ZSNT=0,0,1` | unknown |
-| `AT+ZSNT=0,0,2` | unknown |
-| `AT+ZSNT=0,0,6` | unknown |
-| `AT+ZSNT=1,0,0` | unknown |
-| `AT+ZSNT=2,0,0` | unknown |
-| `AT+ZSNT=6,0,0` | unknown |
-| `AT^QCNCFG=00` | unknown |
-| `AT^QCNCFG=02` | unknown |
-| `AT^QCNCFG=03` | unknown |
-| `AT^SLMODE=1,4` | unknown |
-| `AT^SLMODE=1,6` | unknown |
-| `AT^SYSCFG=13,1,40000000,2,4` | unknown |
-| `AT^SYSCFG=14,2,40000000,2,4` | unknown |
-| `AT^SYSCFG=2,0,40000000,2,4` | unknown |
-| `AT^SYSCFG=2,1,40000000,2,4` | unknown |
-| `AT^SYSCFG=2,2,40000000,2,4` | unknown |
-| `AT^SYSCFGEX=\"00\"` | unknown |
-| `AT^SYSCFGEX=\"00\",40000000,2,4,40000000,,` | unknown |
-| `AT^SYSCFGEX=\"010203\",40000000,2,4,40000000,,` | unknown |
-| `AT^SYSCFGEX=\"01\",40000000,2,4,40000000,,` | unknown |
-| `AT^SYSCFGEX=\"020301\",40000000,2,4,40000000,,` | unknown |
-| `AT^SYSCFGEX=\"020304\"` | unknown |
-| `AT^SYSCFGEX=\"02\"` | unknown |
-| `AT^SYSCFGEX=\"02\",40000000,2,4,40000000,,` | unknown |
-| `AT^SYSCFGEX=\"030201\",40000000,2,4,40000000,,` | unknown |
-| `AT^SYSCFGEX=\"030402\"` | unknown |
-| `AT^SYSCFGEX=\"03\"` | unknown |
-| `AT^SYSCFGEX=\"03\",40000000,2,4,40000000,,` | unknown |
-| `AT^SYSCFGEX=\"0403\"` | unknown |
-| `AT^SYSCFGEX=\"04\"` | unknown |
+| `AT!SELRAT=0` | риск неизвестен |
+| `AT!SELRAT=1` | риск неизвестен |
+| `AT!SELRAT=2` | риск неизвестен |
+| `AT!SELRAT=6` | риск неизвестен |
+| `AT+CFUN=4;+URAT=0;+CFUN=1,1` | меняет состояние или влияет на сеанс |
+| `AT+CFUN=4;+URAT=2;+CFUN=1,1` | меняет состояние или влияет на сеанс |
+| `AT+CFUN=4;+URAT=4,0;+CFUN=1,1` | меняет состояние или влияет на сеанс |
+| `AT+CFUN=4;+URAT=4,2;+CFUN=1,1` | меняет состояние или влияет на сеанс |
+| `AT+CFUN=4;+URAT=4,3;+CFUN=1,1` | меняет состояние или влияет на сеанс |
+| `AT+CGMM` | обычно только чтение |
+| `AT+CNMP=109` | риск неизвестен |
+| `AT+CNMP=13` | риск неизвестен |
+| `AT+CNMP=14` | риск неизвестен |
+| `AT+CNMP=2` | риск неизвестен |
+| `AT+CNMP=38` | риск неизвестен |
+| `AT+CNMP=71` | риск неизвестен |
+| `AT+GTACT=10,6,6,` | риск неизвестен |
+| `AT+GTACT=14,6,6,` | риск неизвестен |
+| `AT+GTACT=17,6,6,` | риск неизвестен |
+| `AT+GTACT=2,3,3,` | риск неизвестен |
+| `AT+GTACT?` | обычно только чтение |
+| `AT+GTRAT=10` | риск неизвестен |
+| `AT+GTRAT=10,6,6,` | риск неизвестен |
+| `AT+GTRAT=14` | риск неизвестен |
+| `AT+GTRAT=17` | риск неизвестен |
+| `AT+GTRAT=3` | риск неизвестен |
+| `AT+MODODR=1` | риск неизвестен |
+| `AT+MODODR=2` | риск неизвестен |
+| `AT+MODODR=3` | риск неизвестен |
+| `AT+MODODR=5` | риск неизвестен |
+| `AT+QCFG=\"nwscanmode\",0` | меняет состояние или влияет на сеанс |
+| `AT+QCFG=\"nwscanmode\",1` | меняет состояние или влияет на сеанс |
+| `AT+QCFG=\"nwscanmode\",2` | меняет состояние или влияет на сеанс |
+| `AT+QCFG=\"nwscanmode\",3` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG=\"mode_pref\",AUTO` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG=\"mode_pref\",LTE` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG=\"mode_pref\",LTE:NR5G` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG=\"mode_pref\",NR5G` | меняет состояние или влияет на сеанс |
+| `AT+QNWPREFCFG=\"mode_pref\",WCDMA` | меняет состояние или влияет на сеанс |
+| `AT+XACT=1` | риск неизвестен |
+| `AT+XACT=2` | риск неизвестен |
+| `AT+XACT=4,1` | риск неизвестен |
+| `AT+XACT=4,2` | риск неизвестен |
+| `AT+ZSNT=0,0,0` | риск неизвестен |
+| `AT+ZSNT=0,0,1` | риск неизвестен |
+| `AT+ZSNT=0,0,2` | риск неизвестен |
+| `AT+ZSNT=0,0,6` | риск неизвестен |
+| `AT+ZSNT=1,0,0` | риск неизвестен |
+| `AT+ZSNT=2,0,0` | риск неизвестен |
+| `AT+ZSNT=6,0,0` | риск неизвестен |
+| `AT^QCNCFG=00` | риск неизвестен |
+| `AT^QCNCFG=02` | риск неизвестен |
+| `AT^QCNCFG=03` | риск неизвестен |
+| `AT^SLMODE=1,4` | риск неизвестен |
+| `AT^SLMODE=1,6` | риск неизвестен |
+| `AT^SYSCFG=13,1,40000000,2,4` | риск неизвестен |
+| `AT^SYSCFG=14,2,40000000,2,4` | риск неизвестен |
+| `AT^SYSCFG=2,0,40000000,2,4` | риск неизвестен |
+| `AT^SYSCFG=2,1,40000000,2,4` | риск неизвестен |
+| `AT^SYSCFG=2,2,40000000,2,4` | риск неизвестен |
+| `AT^SYSCFGEX=\"00\"` | риск неизвестен |
+| `AT^SYSCFGEX=\"00\",40000000,2,4,40000000,,` | риск неизвестен |
+| `AT^SYSCFGEX=\"010203\",40000000,2,4,40000000,,` | риск неизвестен |
+| `AT^SYSCFGEX=\"01\",40000000,2,4,40000000,,` | риск неизвестен |
+| `AT^SYSCFGEX=\"020301\",40000000,2,4,40000000,,` | риск неизвестен |
+| `AT^SYSCFGEX=\"020304\"` | риск неизвестен |
+| `AT^SYSCFGEX=\"02\"` | риск неизвестен |
+| `AT^SYSCFGEX=\"02\",40000000,2,4,40000000,,` | риск неизвестен |
+| `AT^SYSCFGEX=\"030201\",40000000,2,4,40000000,,` | риск неизвестен |
+| `AT^SYSCFGEX=\"030402\"` | риск неизвестен |
+| `AT^SYSCFGEX=\"03\"` | риск неизвестен |
+| `AT^SYSCFGEX=\"03\",40000000,2,4,40000000,,` | риск неизвестен |
+| `AT^SYSCFGEX=\"0403\"` | риск неизвестен |
+| `AT^SYSCFGEX=\"04\"` | риск неизвестен |
 
 #### `…/protochnge.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT!ENTERCND="A710"` | unknown |
-| `AT!ENTERCND="AWRONG"` | unknown |
-| `AT!USBCOMP=1,3,1009` | unknown |
-| `AT+QCFG="usbnet",0` | mutating-or-session-affecting |
-| `AT+QCFG="usbnet",1` | mutating-or-session-affecting |
-| `AT+QCFG="usbnet",2` | mutating-or-session-affecting |
+| `AT!ENTERCND="A710"` | риск неизвестен |
+| `AT!ENTERCND="AWRONG"` | риск неизвестен |
+| `AT!USBCOMP=1,3,1009` | риск неизвестен |
+| `AT+QCFG="usbnet",0` | меняет состояние или влияет на сеанс |
+| `AT+QCFG="usbnet",1` | меняет состояние или влияет на сеанс |
+| `AT+QCFG="usbnet",2` | меняет состояние или влияет на сеанс |
 
 #### `…/remodem.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+CFUN=1,1` | mutating-or-session-affecting |
-| `AT+QPOWD=0` | unknown |
+| `AT+CFUN=1,1` | меняет состояние или влияет на сеанс |
+| `AT+QPOWD=0` | риск неизвестен |
 
 #### `…/restartrun.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+CFUN=1,1` | mutating-or-session-affecting |
-| `AT+CFUN=15` | mutating-or-session-affecting |
-| `AT+QPOWD=0` | unknown |
+| `AT+CFUN=1,1` | меняет состояние или влияет на сеанс |
+| `AT+CFUN=15` | меняет состояние или влияет на сеанс |
+| `AT+QPOWD=0` | риск неизвестен |
 
 #### `…/scancmd.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT!BAND=00;!BAND=11` | mutating-or-session-affecting |
-| `AT!BAND=11,"Test",0,` | mutating-or-session-affecting |
-| `AT!BAND=11,"Test",0,00000100030818DF,0` | mutating-or-session-affecting |
-| `AT!BAND=11,"Test",0,A300BA0E38DF,2,0,0,0` | mutating-or-session-affecting |
-| `AT!ENTERCND="A710"` | unknown |
-| `AT!ENTERCND="AWRONG"` | unknown |
-| `AT!LTEINFO?` | read-mostly |
-| `AT+GMR` | unknown |
-| `AT+QCFG="band",0,` | mutating-or-session-affecting |
-| `AT+QENG="neighbourcell"` | unknown |
-| `AT+QNWPREFCFG="lte_band",` | mutating-or-session-affecting |
-| `AT+VZWRSRP?` | read-mostly |
-| `ATI` | read-mostly |
+| `AT!BAND=00;!BAND=11` | меняет состояние или влияет на сеанс |
+| `AT!BAND=11,"Test",0,` | меняет состояние или влияет на сеанс |
+| `AT!BAND=11,"Test",0,00000100030818DF,0` | меняет состояние или влияет на сеанс |
+| `AT!BAND=11,"Test",0,A300BA0E38DF,2,0,0,0` | меняет состояние или влияет на сеанс |
+| `AT!ENTERCND="A710"` | риск неизвестен |
+| `AT!ENTERCND="AWRONG"` | риск неизвестен |
+| `AT!LTEINFO?` | обычно только чтение |
+| `AT+GMR` | риск неизвестен |
+| `AT+QCFG="band",0,` | меняет состояние или влияет на сеанс |
+| `AT+QENG="neighbourcell"` | риск неизвестен |
+| `AT+QNWPREFCFG="lte_band",` | меняет состояние или влияет на сеанс |
+| `AT+VZWRSRP?` | обычно только чтение |
+| `ATI` | обычно только чтение |
 
 #### `…/setsim.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+QUIMSLOT=$snn` | unknown |
-| `AT+QUIMSLOT?` | read-mostly |
+| `AT+QUIMSLOT=$snn` | риск неизвестен |
+| `AT+QUIMSLOT?` | обычно только чтение |
 
 #### `…/simsel.sh`
 
-| AT template | Risk hint |
+| Шаблон AT-команды | Оценка риска |
 |---|---|
-| `AT+QUIMSLOT?` | read-mostly |
+| `AT+QUIMSLOT?` | обычно только чтение |
 
-## How to use this appendix
+## Как пользоваться справочником
 
-1. Find a command here.
-2. Follow its source/vendor/script provenance.
-3. Check the relevant Modem Zoo family page.
-4. Confirm model + firmware + current composition.
-5. Only then decide whether it is a read-only diagnostic, a semantic action candidate, or a destructive historical recipe.
+1. Найдите команду в таблице и уточните, где она используется.
+2. Откройте [карточку семейства](README.md) и сверьте модель, версию прошивки и текущий набор интерфейсов.
+3. Проверьте, что делает команда на этой версии устройства. Она может только читать данные, менять состояние модема или приводить к потере доступа.
 
-The purpose is to **preserve knowledge without accidentally turning every known command into an executable preset**.
+Старые способы настройки приведены для справки. Не добавляйте их в автоматические сценарии без проверки.

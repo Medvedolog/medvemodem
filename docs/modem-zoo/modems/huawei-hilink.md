@@ -55,11 +55,11 @@ engine did not read or do yet (the signal block `device/signal` was already read
 - [USB composition and boot mode recipes](../COMPOSITION-AND-BOOT-MODES.md)
 
 <!-- 4pda-field-2026-10-15:start -->
-## 4PDA — дополнительные модельные полевые факты
+## Что сообщают о модели на 4PDA
 
-**Reference only; not hardware-verified.** Данные из пользовательских HTML-архивов; связь `message-N` — только с локальным архивом. Нет новых runtime presets/AT operations. Все кейсы и SHA256: [4PDA field notes](../4PDA-FIELD-NOTES.md).
+**На стенде не проверено.** Номер `message-N` относится только к локальному HTML-архиву. По этим отчётам мы не добавляли готовых настроек или AT-команд. [Все наблюдения и контрольные суммы SHA256](../4PDA-FIELD-NOTES.md).
 
-- **`4PDA-PRIMARY-MM-P16`** (danger): Huawei E3372 Stick vs HiLink/flash mode depends on precise variant and firmware. **MedveModem:** No blanket HiLink-to-Stick command migration. [4PDA topic](https://4pda.to/forum/index.php?showtopic=582284).
+- **`4PDA-PRIMARY-MM-P16`** (опасно): Доступные режимы Huawei E3372 (Stick, HiLink и прошивка) зависят от модификации устройства и версии прошивки. **MedveModem:** Применимость команд HiLink в режиме Stick проверять по отдельности. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=582284).
 
 <!-- 4pda-field-2026-10-15:end -->
 

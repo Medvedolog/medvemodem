@@ -1,8 +1,8 @@
-# Modem Zoo — catalog
+# Модемный зоопарк · Сводный каталог
 
-Сводный указатель machine-readable evidence. Наличие записи **не означает**, что модель уже hardware-verified в MedveModem.
+Здесь перечислены модели из базы QModem и USB-идентификаторы из сторонних скриптов и отчётов. **Поддержку каждой модели в MedveModem нужно проверять отдельно.**
 
-## QModem model database
+## База моделей QModem
 
 ### fibocom
 
@@ -52,7 +52,7 @@
 
 `mv32-w-a`, `mv32-w-b`
 
-## Historical composition models — a field report/other scripts catalog
+## Состав USB-интерфейсов по данным отчётов и старых скриптов
 
 - **3372h** — `12d1:108a`, `12d1:14db`, `12d1:14dc`, `12d1:1506`, `12d1:155e`, `12d1:1566`
 - **e392** — `12d1:1506`
@@ -70,34 +70,32 @@
 - **t77w968** — `1bc7:1910`, `1bc7:1911`, `413c:81d7`, `413c:81e0`
 - **t99w175** — `05c6:9025`, `05c6:90d5`, `1e2d:00b3`, `1e2d:00b7`
 
-## Что дальше
+## Карточки моделей и справочники
 
-Curated model-family pages постепенно будут покрывать самые интересные/сложные семейства; остальные записи уже доступны как machine evidence и попадут в страницы автоматически по мере расширения editorial mapping.
+Для части моделей уже есть подробные описания. Остальные пока представлены только в базе.
 
-## Curated deep dives
-
-- [Fibocom FM350 / RW350 — MediaTek, RNDIS/PCIe MBIM, GTACT, eSIM/USSD quirks](modems/fibocom-fm350.md)
-- [Foxconn T99W175 / SDX55 — QMI, MBIM, QMI-over-MBIM, full AT corpus](modems/foxconn-t99w175.md)
-- [Quectel RM520N / RM5xx — USB/PCIe transports, QNWPREFCFG, QNWLOCK, destructive composition hazards](modems/quectel-rm520n.md)
+- [Fibocom FM350 / RW350 — MediaTek, RNDIS/PCIe MBIM, GTACT, особенности eSIM и USSD](modems/fibocom-fm350.md)
+- [Foxconn T99W175 / SDX55 — QMI, MBIM, QMI-over-MBIM, перечень AT-команд](modems/foxconn-t99w175.md)
+- [Quectel RM520N / RM5xx — подключение по USB и PCIe, QNWPREFCFG, QNWLOCK, риски смены USB-режима](modems/quectel-rm520n.md)
 - [Foxconn T77W968 / Dell DW5821e — QMI/MBIM, FCC, SLMODE/SLBAND/ULCA](modems/foxconn-t77w968.md)
-- [Quectel EC25 / EP06 / EM12 — QCFG/QENG LTE generations and model-specific differences](modems/quectel-lte-ec25-ep06-em12.md)
-- [Fibocom L850 / L860 — Intel XMM, XACT, freq_lock, NVM composition](modems/fibocom-l850-l860.md)
-- [Fibocom FM150 / FM160 — Qualcomm transport evidence, conservative command scope](modems/fibocom-fm150-fm160.md)
-- [Quectel RM551E-GL — scoped QNWPREFCFG/QNWLOCK and AT-contention field evidence](modems/quectel-rm551e.md)
-- [Quectel RM530N-GL — separate RM520-compatible mmWave family](modems/quectel-rm530n.md)
-- [Fibocom FM190W-GL — SDX75 generation](modems/fibocom-fm190w.md)
-- [Fibocom FM650-CN — UNISOC V510/V516 line](modems/fibocom-fm650.md)
-- [Compal RXM-G1 / SG500M2-X / VOS5G — field incidents, compositions and safety](modems/compal-rxm-g1.md)
-- [Sierra EM9190 / EM9191 / EM9291 — field incidents, compositions and safety](modems/sierra-em919x.md)
-- [SIMCom SIM7100 / SIM7600 / SIM79xx — field incidents, compositions and safety](modems/simcom-sim7x.md)
-- [ZTE MF79 / MF286 / Tenda MF6 / OLAX — field incidents, compositions and safety](modems/zte-mf-family.md)
-- [Huawei E3372 / HiLink — field incidents, compositions and safety](modems/huawei-hilink.md)
-- [MikroTik R11e-LTE — field incidents, compositions and safety](modems/mikrotik-r11e.md)
-- [Telit LM960 / LN960 / FN990 — field incidents, compositions and safety](modems/telit-lm-fn.md)
-- [iPhone USB tethering — field incidents, compositions and safety](modems/iphone-tether.md)
+- [Quectel EC25 / EP06 / EM12 — QCFG/QENG и различия поколений LTE](modems/quectel-lte-ec25-ep06-em12.md)
+- [Fibocom L850 / L860 — Intel XMM, XACT, freq_lock, настройки интерфейсов в NVM](modems/fibocom-l850-l860.md)
+- [Fibocom FM150 / FM160 — интерфейсы Qualcomm и ограничения команд](modems/fibocom-fm150-fm160.md)
+- [Quectel RM551E-GL — применимость QNWPREFCFG и QNWLOCK, конфликты доступа к AT-порту](modems/quectel-rm551e.md)
+- [Quectel RM530N-GL — семейство с mmWave и совместимостью с RM520](modems/quectel-rm530n.md)
+- [Fibocom FM190W-GL — поколение SDX75](modems/fibocom-fm190w.md)
+- [Fibocom FM650-CN — линейка UNISOC V510/V516](modems/fibocom-fm650.md)
+- [Compal RXM-G1 / SG500M2-X / VOS5G — известные сбои, режимы подключения и меры предосторожности](modems/compal-rxm-g1.md)
+- [Sierra EM9190 / EM9191 / EM9291 — известные сбои, режимы подключения и меры предосторожности](modems/sierra-em919x.md)
+- [SIMCom SIM7100 / SIM7600 / SIM79xx — известные сбои, режимы подключения и меры предосторожности](modems/simcom-sim7x.md)
+- [ZTE MF79 / MF286 / Tenda MF6 / OLAX — известные сбои, режимы подключения и меры предосторожности](modems/zte-mf-family.md)
+- [Huawei E3372 / HiLink — известные сбои, режимы подключения и меры предосторожности](modems/huawei-hilink.md)
+- [MikroTik R11e-LTE — известные сбои, режимы подключения и меры предосторожности](modems/mikrotik-r11e.md)
+- [Telit LM960 / LN960 / FN990 — известные сбои, режимы подключения и меры предосторожности](modems/telit-lm-fn.md)
+- [iPhone в режиме USB-модема — известные сбои, режимы подключения и меры предосторожности](modems/iphone-tether.md)
 - [TD Tech MT5700M-CN](modems/tdtech-mt5700.md)
-- [Global model-specific AT command corpus](AT-COMMANDS.md)
-- [Extended QModem/other scripts raw AT reference](AT-REFERENCE.md)
-- [Voice calls: what can call, how the neighbours do it](VOICE.md)
-- [Telegram field notes](TELEGRAM-FIELD-NOTES.md)
-- [Composition/fastboot/EDL compatibility and safety](COMPOSITION-AND-BOOT-MODES.md)
+- [AT-команды по моделям](AT-COMMANDS.md)
+- [Шаблоны AT-команд из QModem и других проектов](AT-REFERENCE.md)
+- [Голосовые вызовы и поддержка в других проектах](VOICE.md)
+- [Наблюдения из Telegram](TELEGRAM-FIELD-NOTES.md)
+- [Совместимость и риски при смене USB-режима, fastboot и EDL](COMPOSITION-AND-BOOT-MODES.md)

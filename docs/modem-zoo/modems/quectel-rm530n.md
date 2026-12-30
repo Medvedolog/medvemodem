@@ -1,8 +1,8 @@
 # Quectel RM530N-GL
 
-**Status:** multi-source-reference — **не MedveModem verified support**
+**Статус** — сведения из нескольких источников (`multi-source-reference`). Поддержку в MedveModem пока не проверяли.
 
-RM530N-GL нельзя считать просто «RM520N с другим названием». Quectel позиционирует его как Release-16 M.2 модуль с Sub-6 + mmWave, сохраняя совместимость форм-фактора с RM520N. Для Zoo это отдельная product/firmware family.
+RM530N-GL нельзя считать просто «RM520N с другим названием». Quectel позиционирует его как Release-16 M.2 модуль с Sub-6 + mmWave, сохраняя совместимость форм-фактора с RM520N. В справочнике это отдельное семейство моделей со своими прошивками.
 
 ## Bus / composition / control
 

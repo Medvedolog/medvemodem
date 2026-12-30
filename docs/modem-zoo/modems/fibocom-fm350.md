@@ -44,8 +44,7 @@ That observation belongs in Zoo because a health checker that only tests “inte
 interface static with the first host of the address's /24 as the gateway. The modem never answers that address; the
 RNDIS queue hangs (`NETDEV WATCHDOG`), USB resets follow, the AT port goes and comes back, QModem dials again — the
 «storm». The engine dials the FM350 with an on-link default route (profile `addressing.gateway`) and the same modem is
-stable. From r82 our QModem build sets that line to `gateway="0.0.0.0"` (on-link), see
-[the QModem upstream study](../../the working notes).
+stable. From r82 our QModem build sets that line to `gateway="0.0.0.0"` (on-link).
 
 **Upstream [FUjr/QModem#198](https://github.com/FUjr/QModem/issues/198)** «FM350-GL频繁掉线» (2026-04-11, H29K board,
 MediaTek, USB FM350-GL, `driver:rndis`): drops that clear by themselves, the SIM shown missing and the module
@@ -179,15 +178,15 @@ Do not inherit FM350 `GTACT`/RNDIS behavior to FM160 merely because both say Fib
 See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md) for message IDs and confidence labels.
 
 <!-- 4pda-field-2026-10-15:start -->
-## 4PDA — дополнительные модельные полевые факты
+## Что сообщают о модели на 4PDA
 
-**Reference only; not hardware-verified.** Данные из пользовательских HTML-архивов; связь `message-N` — только с локальным архивом. Нет новых runtime presets/AT operations. Все кейсы и SHA256: [4PDA field notes](../4PDA-FIELD-NOTES.md).
+**На стенде не проверено.** Номер `message-N` относится только к локальному HTML-архиву. По этим отчётам мы не добавляли готовых настроек или AT-команд. [Все наблюдения и контрольные суммы SHA256](../4PDA-FIELD-NOTES.md).
 
-- **`4PDA-1057776-9505`** (danger): После GTUSBMODE=40 пользователь получил только META+DEBUG без доступного AT-порта. **MedveModem:** Сценарий потери AT-port; запрет автоматического перехода в mode40. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1057776).
-- **`4PDA-1057776-9507`** (danger): Тот же автор подтвердил, что при META+DEBUG и отсутствии AT-порта помогла перепрошивка. **MedveModem:** Recovery относится к сервисным действиям с согласованием FW и бэкапом; никакого циклического AT-switchover. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1057776).
-- **`4PDA-1057776-4745`** (read): OpenWrt 23.05.5 на Beeline Turbo+: после reboot при том же SuperSpeed RNDIS устройство видно, но AT/интернет не работают; после физического переподключения работают. В проблемном состоянии интерфейс USB If#4 без driver, после переподключения занят option. Отдельно отмечены нагрев до 75°C и исчезновение USB-модемов до снятия питания роутера. **MedveModem:** Различать cold/warm boot, отслеживать driver bind каждого интерфейса, сохранять lsusb -t и события netifd. Нет доказательства, что причиной был только нагрев. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1057776).
-- **`4PDA-1057776-7043`** (read): Huasifei WS1208v2/OpenWrt: после GTDIPCMODE=3,1,1,1,3,15, GTUSBMODE=41 наблюдал 0e8d:7127, семь ttyUSB и AT на ttyUSB3; сеть показывала IP и метрики, но трафик не шёл ни на other scripts, ни на OpenWrt 24.10.0 с двумя вариантами управляющих пакетов. **MedveModem:** Состояния connected/IP и Internet reachable не эквивалентны; проверять маршрут, DNS, ICMP по IP, PDP data-path; это НЕ подтверждённый фикс. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1057776).
-- **`4PDA-1057776-1734`** (write): После обновления до 81600.0000.00.29.23.16 a router maker's firmware не обнаруживал модем; после AT+GTUSBMODE=41 определение и связь восстановились. **MedveModem:** В профиле хранить FW, до/после PID и транспорт. Не отправлять команду автоматически. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1057776).
+- **`4PDA-1057776-9505`** (опасно): После GTUSBMODE=40 пользователь получил только META+DEBUG без доступного AT-порта. **MedveModem:** При смене режима можно потерять AT-порт. Автоматический переход в режим 40 запрещён. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1057776).
+- **`4PDA-1057776-9507`** (опасно): Тот же автор подтвердил, что при META+DEBUG и отсутствии AT-порта помогла перепрошивка. **MedveModem:** Восстановление требует проверки совместимости прошивки и резервной копии. Нельзя циклически переключать режимы командами AT. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1057776).
+- **`4PDA-1057776-4745`** (чтение): OpenWrt 23.05.5 на Beeline Turbo+: после перезагрузки при том же SuperSpeed RNDIS устройство видно, но AT/интернет не работают; после физического переподключения работают. В проблемном состоянии интерфейс USB If#4 без драйвера, после переподключения занят option. Отдельно отмечены нагрев до 75°C и исчезновение USB-модемов до снятия питания роутера. **MedveModem:** Различайте холодный запуск и перезагрузку. Проверяйте привязку драйвера к каждому интерфейсу, сохраняйте вывод lsusb -t и события netifd. Нет доказательств, что причина только в нагреве. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1057776).
+- **`4PDA-1057776-7043`** (чтение): Huasifei WS1208v2/OpenWrt: после GTDIPCMODE=3,1,1,1,3,15, GTUSBMODE=41 наблюдал 0e8d:7127, семь ttyUSB и AT на ttyUSB3; сеть показывала IP и метрики, но трафик не шёл ни со сторонними скриптами, ни на OpenWrt 24.10.0 с двумя вариантами управляющих пакетов. **MedveModem:** Наличие IP-адреса ещё не гарантирует доступ в интернет. Проверьте маршрут, DNS, ответы ICMP по IP и передачу данных через PDP. Решение пока не подтверждено. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1057776).
+- **`4PDA-1057776-1734`** (запись): После обновления до 81600.0000.00.29.23.16 роутер не обнаруживал модем; после AT+GTUSBMODE=41 определение и связь восстановились. **MedveModem:** В профиле сохранить версию прошивки, способ подключения и PID до и после изменения режима. Не отправлять команду автоматически. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1057776).
 
 <!-- 4pda-field-2026-10-15:end -->
 

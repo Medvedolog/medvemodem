@@ -1,8 +1,8 @@
 # Quectel RM551E-GL
 
-**Status:** multi-source-field-rich-reference — **не MedveModem verified support**
+**Статус** — сведения из нескольких источников (`multi-source-field-rich-reference`). Поддержку в MedveModem пока не проверяли.
 
-RM551E-GL заслуживает отдельной клетки Zoo. Синтаксис части команд пересекается с RM5x0N, но полевое поведение по AT contention и live band apply уже достаточно специфично, чтобы не прятать модель внутри общей страницы RM520N.
+RM551E-GL описан отдельно. Часть команд совпадает с RM5x0N, но при одновременном доступе к AT-порту и смене диапазонов без перезапуска модем ведёт себя иначе.
 
 ## Identity / bus / transport
 

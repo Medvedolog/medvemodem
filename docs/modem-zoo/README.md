@@ -1,43 +1,32 @@
-# 🐻 Modem Zoo
+# 🐻 Модемный зоопарк
 
-**Modem Zoo** — человекочитаемый слой над профилями, evidence и историческими скриптами MedveModem.
+Здесь собраны сведения о модемах для OpenWrt. По модели или USB-идентификатору можно найти варианты подключения, назначение портов и известные проблемы. В карточках указано, на каких устройствах и прошивках наблюдали такое поведение.
 
-Задача Zoo — отвечать не только **«какие VID:PID/команды известны»**, но и **«откуда это известно, зачем существовал конкретный upstream-script, что он меняет и насколько этому наблюдению можно доверять»**.
+**Начните со [сводного каталога](CATALOG.md).** В исходных данных 226 аппаратных идентификаторов, 45 наблюдений о составе USB-интерфейсов и 131 запись из базы моделей QModem. Наличие модели в справочнике ещё не означает, что мы проверили её с MedveModem.
 
-## Источники
+## Справочники
 
-- **Полевые отчёты и открытые проекты сообщества** — USB-композиции, порты, опасные AT-команды и особенности моделей.
-- **QModem** — современная model DB, port rules, vendor command layer, AT broker и SMS architecture.
-- **Telegram field exports (2023–2026)** — live diagnostics, logs, recipes and contradictory field reports; curated without raw chat mirroring.
-- **4PDA offline HTML (2026-10-15)** — source-anchored firmware/host-specific failures, USB mode, aggregation and recovery observations; no auto-execution.
-- **Vendor documentation (Quectel, Fibocom)** — product-generation boundaries, radio capability and physical interfaces; never proof of an OpenWrt composition.
-- **MedveModem** — нормализация provenance, confidence, fixtures и будущая hardware verification.
+- [Антенные разъёмы и их маркировка](ANTENNA-CONNECTORS.md)
+- [Состав USB-интерфейсов, переключение режимов, fastboot и EDL](COMPOSITION-AND-BOOT-MODES.md)
+- [AT-команды по моделям и риски их применения](AT-COMMANDS.md)
+- [Шаблоны AT-команд из QModem и других проектов](AT-REFERENCE.md)
+- [Голосовые вызовы](VOICE.md)
+- [Наблюдения из Telegram](TELEGRAM-FIELD-NOTES.md) — из 34 739 сообщений для поиска отобрали 1 090 технических записей.
+- [Отчёты с 4PDA](4PDA-FIELD-NOTES.md) — 119 наблюдений и 44 сценария для повторной проверки.
 
-Сейчас исходные данные уже содержат **226 hardware IDs**, **45 historical composition observations** и **131 QModem model records**.
+## Модели и семейства
 
-## Навигация
-
-- [AT command corpus — включая destructive/firmware-specific](AT-COMMANDS.md)
-- [Extended QModem/сторонние скрипты AT reference](AT-REFERENCE.md)
-- [Telegram field notes — 34,739 messages → 1,090 technical index entries → curated observations](TELEGRAM-FIELD-NOTES.md)
-- [4PDA primary-source field notes — 119 observations / 44 offline regression specifications](4PDA-FIELD-NOTES.md)
-- [Сводный каталог](CATALOG.md)
-- [Антенные разъёмы: порядок и подписи](ANTENNA-CONNECTORS.md)
-- [USB-композиции, mode switching, fastboot и EDL](COMPOSITION-AND-BOOT-MODES.md)
-
-### Curated modem families
-
-- [Fibocom FM350 / RW350 family](modems/fibocom-fm350.md)
-- [Foxconn T99W175 family](modems/foxconn-t99w175.md)
-- [Quectel RM520N / RM5xx Qualcomm 5G family](modems/quectel-rm520n.md)
-- [Foxconn T77W968 / Dell DW5821e family](modems/foxconn-t77w968.md)
-- [Quectel EC25 / EG25 / EP06 / EM12 LTE family](modems/quectel-lte-ec25-ep06-em12.md)
-- [Fibocom L850 / L860 Intel XMM family](modems/fibocom-l850-l860.md)
-- [Fibocom FM150 / FM160 Qualcomm 5G family](modems/fibocom-fm150-fm160.md)
-- [Quectel RM551E-GL — USB/PCIe transport, live band apply, AT-polling contention](modems/quectel-rm551e.md)
-- [Quectel RM530N-GL — Release 16 Sub-6+mmWave, USB/PCIe evidence](modems/quectel-rm530n.md)
-- [Fibocom FM190W-GL — SDX75 generation, USB/PCIe transport evidence](modems/fibocom-fm190w.md)
-- [Fibocom FM650-CN — UNISOC V510/V516 revision split](modems/fibocom-fm650.md)
+- [Fibocom FM350 / RW350](modems/fibocom-fm350.md)
+- [Foxconn T99W175](modems/foxconn-t99w175.md)
+- [Quectel RM520N / RM5xx Qualcomm 5G](modems/quectel-rm520n.md)
+- [Foxconn T77W968 / Dell DW5821e](modems/foxconn-t77w968.md)
+- [Quectel EC25 / EG25 / EP06 / EM12 LTE](modems/quectel-lte-ec25-ep06-em12.md)
+- [Fibocom L850 / L860 Intel XMM](modems/fibocom-l850-l860.md)
+- [Fibocom FM150 / FM160 Qualcomm 5G](modems/fibocom-fm150-fm160.md)
+- [Quectel RM551E-GL — USB и PCIe, смена диапазонов без перезапуска, конфликты при опросе AT-порта](modems/quectel-rm551e.md)
+- [Quectel RM530N-GL — Release 16, Sub-6 и mmWave, подключение по USB и PCIe](modems/quectel-rm530n.md)
+- [Fibocom FM190W-GL — поколение SDX75, подключение по USB и PCIe](modems/fibocom-fm190w.md)
+- [Fibocom FM650-CN — различия ревизий UNISOC V510 и V516](modems/fibocom-fm650.md)
 - [Compal RXM-G1 / SG500M2-X / VOS5G](modems/compal-rxm-g1.md)
 - [Sierra EM9190 / EM9191 / EM9291](modems/sierra-em919x.md)
 - [SIMCom SIM7100 / SIM7600 / SIM79xx](modems/simcom-sim7x.md)
@@ -45,29 +34,31 @@
 - [Huawei E3372 / HiLink](modems/huawei-hilink.md)
 - [MikroTik R11e-LTE](modems/mikrotik-r11e.md)
 - [Telit LM960 / LN960 / FN990](modems/telit-lm-fn.md)
-- [iPhone USB tethering](modems/iphone-tether.md)
-- [TD Tech MT5700M-CN — NCM, Huawei-style AT, no profile yet](modems/tdtech-mt5700.md)
+- [iPhone в режиме USB-модема](modems/iphone-tether.md)
+- [TD Tech MT5700M-CN — NCM, AT-команды в стиле Huawei, профиля пока нет](modems/tdtech-mt5700.md)
+- [Foxconn T99W373](modems/foxconn-t99w373.md)
+- [Foxconn T99W640](modems/foxconn-t99w640.md) · [AT-команды и диагностика](modems/foxconn-t99w640-at-diag.md)
+- [МегаФон MF150-4](modems/megafon-mf150-4.md)
+- [Устройства на MSM8916 с OpenWrt](modems/msm8916-openwrt-stick.md)
+- [UZ801 и UFI](modems/uz801-ufi.md)
 
-## Как устроено
+## Как оценить достоверность сведений
 
-~~~text
-profiles/catalog/            автор стороннего проекта + сторонние скрипты hardware data
-reference/evidence/          QModem + сторонние скрипты + Telegram + 4PDA + vendor evidence
-docs/catalog-provenance.json cross-source provenance
-reference/modem-zoo/         только editorial grouping и пояснения
-            ↓
-tools/build_modem_zoo.py
-            ↓
-docs/modem-zoo/
-~~~
+- **verified** — мы проверили устройство с конкретной версией прошивки.
+- **multi-source** — факт независимо подтвердили несколько источников.
+- **reference** — данные взяты из внешнего источника. Сами мы их пока не проверяли.
+- **hazard** — возможны потеря управления, конфликт идентификаторов или необратимые изменения.
+- **experimental** — синтаксис команды известен частично или её действие подтверждено лишь косвенно.
+- **contradictory** — источники расходятся. Мы приводим обе версии.
 
-Markdown — **представление**, а не отдельная база истины. Если меняется факт, исправляется evidence/profile/provenance, после чего Zoo регенерируется (`python3 tools/build_modem_zoo.py`; `--check` (и `tests/test_modem_zoo.py`) ловит ручные правки generated pages).
+## Откуда берутся данные
 
-## Confidence
+Сведения о портах и режимах USB взяты из отчётов пользователей и открытых проектов. В QModem мы сверяем правила выбора портов, команды производителей, порядок доступа к AT-порту и обработку SMS. Документация Quectel и Fibocom помогает различать поколения модемов, радиовозможности и физические интерфейсы. Состав интерфейсов в OpenWrt нужно проверять отдельно.
 
-- **verified** — проверено нами на конкретном hardware + firmware;
-- **multi-source** — один факт независимо подтверждают несколько источников;
-- **reference** — внешний источник, пока без собственной проверки;
-- **hazard** — известный destructive side effect, конфликт ID или риск потери управления;
-- **experimental** — команда/форма известна не полностью или подтверждена только косвенно;
-- **contradictory** — источники расходятся; сохраняем оба наблюдения.
+Из обсуждений в Telegram за 2023–2026 годы и архива 4PDA от 15 октября 2026 года мы отобрали результаты диагностики, описания сбоев и способы восстановления. Переписку целиком не публикуем. **Команды из отчётов автоматически не выполняются.**
+
+### Как обновляется справочник
+
+В исходном проекте аппаратные данные хранятся в `profiles/catalog/`, материалы источников — в `reference/evidence/`, связи между ними — в `docs/catalog-provenance.json`. Группировка моделей и пояснения находятся в `reference/modem-zoo/`.
+
+После исправления исходных данных страницы собирают командой `python3 tools/build_modem_zoo.py`. Параметр `--check` и тест `tests/test_modem_zoo.py` помогают обнаружить расхождения с исходниками.

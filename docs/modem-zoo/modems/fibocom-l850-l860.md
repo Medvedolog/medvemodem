@@ -119,16 +119,16 @@ A separate L860-GL-16 field recipe adds a useful cell-lock nuance. With the same
 See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
 
 <!-- 4pda-field-2026-10-15:start -->
-## 4PDA — дополнительные модельные полевые факты
+## Что сообщают о модели на 4PDA
 
-**Reference only; not hardware-verified.** Данные из пользовательских HTML-архивов; связь `message-N` — только с локальным архивом. Нет новых runtime presets/AT operations. Все кейсы и SHA256: [4PDA field notes](../4PDA-FIELD-NOTES.md).
+**На стенде не проверено.** Номер `message-N` относится только к локальному HTML-архиву. По этим отчётам мы не добавляли готовых настроек или AT-команд. [Все наблюдения и контрольные суммы SHA256](../4PDA-FIELD-NOTES.md).
 
-- **`4PDA-1066668-207`** (danger): После попытки MBIM и обновления FW появился циклический reboot; AT+GTUSBMODE в последующих прошивках не помогал. **MedveModem:** Вводить manual recovery; FW downgrade не выполнять автоматически. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1066668).
-- **`4PDA-1066668-8873`** (danger): После неудачной перепрошивки L860 постоянно перезапускался; cal_usbmode=0 и 10 со store_nvm и CFUN=15 возвращали OK. **MedveModem:** OK от AT-setter ≠ успешная смена композиции / recovery. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1066668).
-- **`4PDA-1066668-10532`** (read): OpenWrt 23.05.3, два L860, 8087:095a + 2cb7:000b, USB2 hub; dmesg `Not enough host controller resources for new device state` и `can't set config #1, error -12`. **MedveModem:** Classify USB resource exhaustion; не лечить сменой IMEI/VID/PID и бесконечными resets. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1066668).
-- **`4PDA-1066668-16498`** (write): Debian, FW 18601.5001.00.01.16.11, ttyACM0..2 и 3 NCM. mmcli выбрал PPP; dhclient не дал адрес; повторный CGACT=1,1 на активном context автор связал с крашем. **MedveModem:** Перед CGACT проверять CGACT?; не применять DHCP к NCM по умолчанию; DTR lifetime; no competing MM/NM. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1066668).
-- **`4PDA-1066668-570`** (read): В логе сначала 8087:07f9, затем USB disconnect и 8087:095a, `MODEM + 2 CDC-ACM + 3 CDC-NCM + SS`, ttyACM0..2, три CDC-NCM. **MedveModem:** Тест временной шкалы и USB ID перехода, hotplug wait/rebind вместо immediate brick. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1066668).
-- **`4PDA-1066668-17319`** (danger): Автор переключил L850 GTUSBMODE=7, в OpenWrt выбрал протокол ModemManager и APN, повторные reboot и hotplug работали. **MedveModem:** Фикс ограничен конкретным стендом; устройство не конвертировать автоматически в MBIM. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1066668).
+- **`4PDA-1066668-207`** (опасно): После попытки MBIM и обновления FW начались циклические перезагрузки; AT+GTUSBMODE в последующих прошивках не помогал. **MedveModem:** Предусмотреть ручное восстановление. Не откатывать прошивку автоматически. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1066668).
+- **`4PDA-1066668-8873`** (опасно): После неудачной перепрошивки L860 постоянно перезапускался; cal_usbmode=0 и 10 со store_nvm и CFUN=15 возвращали OK. **MedveModem:** Ответ OK на команду записи не гарантирует смены состава интерфейсов или восстановления связи. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1066668).
+- **`4PDA-1066668-10532`** (чтение): OpenWrt 23.05.3, два L860, 8087:095a + 2cb7:000b, концентратор USB 2.0; dmesg `Not enough host controller resources for new device state` и `can't set config #1, error -12`. **MedveModem:** При нехватке ресурсов контроллера USB не менять IMEI, VID или PID и не повторять сброс бесконечно. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1066668).
+- **`4PDA-1066668-16498`** (запись): Debian, FW 18601.5001.00.01.16.11, ttyACM0..2 и 3 NCM. mmcli выбрал PPP; dhclient не дал адрес; повторный CGACT=1,1 на активном контексте автор связал со сбоем. **MedveModem:** Перед CGACT запросить CGACT?, контролировать время удержания DTR и исключить конкуренцию MM и NM. Не включать DHCP для NCM по умолчанию. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1066668).
+- **`4PDA-1066668-570`** (чтение): В логе сначала 8087:07f9, затем отключение USB и 8087:095a, `MODEM + 2 CDC-ACM + 3 CDC-NCM + SS`, ttyACM0..2, три CDC-NCM. **MedveModem:** Проследить смену USB ID во времени. Дождаться повторного обнаружения и привязки драйвера, прежде чем считать модем неисправным. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1066668).
+- **`4PDA-1066668-17319`** (опасно): Автор переключил L850 GTUSBMODE=7, в OpenWrt выбрал протокол ModemManager и APN, после перезагрузок и горячего подключения связь восстанавливалась. **MedveModem:** Решение проверено только на одном стенде. Не переводить устройство в MBIM автоматически. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1066668).
 
 <!-- 4pda-field-2026-10-15:end -->
 

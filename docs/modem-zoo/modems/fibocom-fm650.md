@@ -1,8 +1,8 @@
 # Fibocom FM650-CN
 
-**Status:** multi-source-reference — **не MedveModem verified support**
+**Статус** — сведения из нескольких источников (`multi-source-reference`). Поддержку в MedveModem пока не проверяли.
 
-FM650-CN — UNISOC-линия Fibocom. Это не родственник FM150/FM160/FM190W по Qualcomm-командному стеку и не FM350 по MediaTek-командному стеку.
+FM650-CN построен на платформе UNISOC. Набор команд отличается и от моделей FM150/FM160/FM190W на Qualcomm, и от FM350 на MediaTek.
 
 ## Revision boundary matters
 

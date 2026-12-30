@@ -1,8 +1,8 @@
 # Fibocom FM190W-GL
 
-**Status:** multi-source-reference — **не MedveModem verified support**
+**Статус** — сведения из нескольких источников (`multi-source-reference`). Поддержку в MedveModem пока не проверяли.
 
-FM190W-GL — отдельное Snapdragon X75 / SDX75 поколение Fibocom. Его нельзя смешивать ни с FM150/FM160 только потому, что там тоже Qualcomm, ни тем более с MediaTek FM350.
+FM190W-GL относится к отдельному поколению модемов Fibocom на Snapdragon X75 / SDX75. Его нельзя смешивать ни с FM150/FM160 только потому, что там тоже Qualcomm, ни тем более с MediaTek FM350.
 
 ## Generation boundary
 

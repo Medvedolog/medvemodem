@@ -126,13 +126,13 @@ Until reproduced on identified hardware, USSD here is **variant/control-path dep
 See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
 
 <!-- 4pda-field-2026-10-15:start -->
-## 4PDA — дополнительные модельные полевые факты
+## Что сообщают о модели на 4PDA
 
-**Reference only; not hardware-verified.** Данные из пользовательских HTML-архивов; связь `message-N` — только с локальным архивом. Нет новых runtime presets/AT operations. Все кейсы и SHA256: [4PDA field notes](../4PDA-FIELD-NOTES.md).
+**На стенде не проверено.** Номер `message-N` относится только к локальному HTML-архиву. По этим отчётам мы не добавляли готовых настроек или AT-команд. [Все наблюдения и контрольные суммы SHA256](../4PDA-FIELD-NOTES.md).
 
-- **`4PDA-994474-1530`** (read): На Mikrotik после некоторого времени пропадает B7+B7 CA; AT+QCAINFO возвращает только OK, ручной restart LTE-interface временно помогает. Сообщено для MBIM и QMI. **MedveModem:** Вводить отдельный статус CA lost (без reboot); отслеживать контекст RRC/нагрузка и оценивать soft reconnect до reset. [4PDA topic](https://4pda.to/forum/index.php?showtopic=994474).
-- **`4PDA-994474-32204`** (danger): После обновления firmware 04→05/06 автор сообщил исчезновение B3+B7 CA; возврат к 04 дал PCC B3 + SCC B7 и B7+B7 в последующих пробах. Комбинация и скорость менялись со временем. **MedveModem:** Откат FW не автоматизировать. Логировать действующие PCC/SCC, SINR, bandwidth и firmware до/после, а не «поддерживаемые бэнды». [4PDA topic](https://4pda.to/forum/index.php?showtopic=994474).
-- **`4PDA-994474-8569`** (write): После смены EP06 на MBIM `AT+QCFG="usbnet",2` модем перестал отвечать через YAT, а Mikrotik не увидел data interface. **MedveModem:** После смены режима прогнозировать изменение USB-узлов и доступности AT, recovery по USB topology. [4PDA topic](https://4pda.to/forum/index.php?showtopic=994474).
+- **`4PDA-994474-1530`** (чтение): На MikroTik после некоторого времени пропадает B7+B7 CA; AT+QCAINFO возвращает только OK, ручной перезапуск интерфейса LTE временно помогает. Сообщено для MBIM и QMI. **MedveModem:** Отдельно отмечать потерю агрегации без перезагрузки. Учитывать состояние RRC и нагрузку. До сброса оценить возможность переподключения. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=994474).
+- **`4PDA-994474-32204`** (опасно): После обновления прошивки 04→05/06 автор сообщил исчезновение B3+B7 CA; возврат к 04 дал PCC B3 + SCC B7 и B7+B7 в последующих пробах. Комбинация и скорость менялись со временем. **MedveModem:** Не откатывать прошивку автоматически. До и после изменения записать активные PCC и SCC, SINR, ширину полосы и версию прошивки. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=994474).
+- **`4PDA-994474-8569`** (запись): После смены EP06 на MBIM `AT+QCFG="usbnet",2` модем перестал отвечать через YAT, а MikroTik не увидел интерфейс передачи данных. **MedveModem:** При смене режима учитывать изменение состава USB-устройств и доступности AT-порта. Для восстановления учитывать физическое подключение USB. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=994474).
 
 <!-- 4pda-field-2026-10-15:end -->
 

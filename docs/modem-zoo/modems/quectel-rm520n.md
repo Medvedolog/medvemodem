@@ -121,15 +121,15 @@ Quectel support repeatedly describes `QNWLOCK` as a testing command rather than 
 See [Telegram field notes](../TELEGRAM-FIELD-NOTES.md).
 
 <!-- 4pda-field-2026-10-15:start -->
-## 4PDA — дополнительные модельные полевые факты
+## Что сообщают о модели на 4PDA
 
-**Reference only; not hardware-verified.** Данные из пользовательских HTML-архивов; связь `message-N` — только с локальным архивом. Нет новых runtime presets/AT operations. Все кейсы и SHA256: [4PDA field notes](../4PDA-FIELD-NOTES.md).
+**На стенде не проверено.** Номер `message-N` относится только к локальному HTML-архиву. По этим отчётам мы не добавляли готовых настроек или AT-команд. [Все наблюдения и контрольные суммы SHA256](../4PDA-FIELD-NOTES.md).
 
-- **`4PDA-1106442-2`** (read): Автор сообщает AA поддерживает USB и PCIe; AP — только PCIe. **MedveModem:** Separate `usb`/`pcie_mhi` transport profile, no phantom USB probing on AP. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1106442).
-- **`4PDA-1106442-93`** (danger): После переходов RJ45↔QMI связь не поднималась, хотя a router maker's firmware распознавал модем. **MedveModem:** Capture QMAP/MPDN route state; no blind usbnet toggling in failover. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1106442).
-- **`4PDA-1106442-1938`** (danger): После прошивки AP инженерного образца на 001 аппарат был недоступен. Автор восстановил EDL/QFIL с erase-all и затем собственным backup; аналогичный опыт для HP. **MedveModem:** EDL/erase-all explicitly forbidden in unattended recovery. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1106442).
-- **`4PDA-1106442-2375`** (danger): AP после AT USB mode потерял AT доступ. Другой AA временно оживал после прошивки на ~2 дня, позже снова умер. **MedveModem:** AT missing != no modem: differentiate PCIe/QDL/USB, no repeated flash looping. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1106442).
-- **`4PDA-1106442-2378`** (read): В AT+QCAINFO автор получил PCC LTE B3 и SCC B1, B3, B7, B7 — одновременно пять LTE компонент. **MedveModem:** Parse variable number of SCC and band duplicates, snapshots not fixed supported CA. [4PDA topic](https://4pda.to/forum/index.php?showtopic=1106442).
+- **`4PDA-1106442-2`** (чтение): По данным автора, версия AA поддерживает USB и PCIe, а AP — только PCIe. **MedveModem:** Разделить профили `usb` и `pcie_mhi`. У версии AP не искать отсутствующие USB-интерфейсы. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1106442).
+- **`4PDA-1106442-93`** (опасно): После переходов RJ45↔QMI связь не поднималась, хотя роутер распознавал модем. **MedveModem:** Сохранить состояние маршрутов QMAP/MPDN. При переходе на резерв не менять usbnet без диагностики. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1106442).
+- **`4PDA-1106442-1938`** (опасно): После прошивки AP инженерного образца на 001 аппарат был недоступен. Автор восстановил EDL/QFIL с erase-all и затем с помощью собственной резервной копии; аналогичный опыт для HP. **MedveModem:** При автоматическом восстановлении запрещены EDL и полное стирание (erase-all). [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1106442).
+- **`4PDA-1106442-2375`** (опасно): У версии AP после смены режима USB через AT пропал доступ к AT-порту. Другой AA временно оживал после прошивки на ~2 дня, затем снова переставал отвечать. **MedveModem:** Модем может быть доступен и без AT-порта. Различать PCIe, QDL и USB. Не повторять прошивку циклически. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1106442).
+- **`4PDA-1106442-2378`** (чтение): В AT+QCAINFO автор получил PCC LTE B3 и SCC B1, B3, B7, B7 — одновременно пять LTE компонент. **MedveModem:** Учитывать переменное число SCC и повторы диапазонов. Разовый замер не даёт полного списка поддерживаемых комбинаций. [Тема на 4PDA](https://4pda.to/forum/index.php?showtopic=1106442).
 
 <!-- 4pda-field-2026-10-15:end -->
 
