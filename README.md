@@ -11,7 +11,7 @@
 
 **[▶ Попробовать демо](https://medvedolog.github.io/medvemodem/) · [Установить](#установка) · [Мой модем подойдёт?](#подойдёт-ли-мой-модем) · [Что-то не работает](#если-что-то-не-работает) · [🇬🇧 English](#in-english)**
 
-[Выпуски](https://github.com/Medvedolog/medvemodem/releases) · [Что нового](docs/CHANGELOG.md) · [Скриншоты](screenshots/README.md) · [Новости в Telegram](https://t.me/medvenews)
+[Выпуски](https://github.com/Medvedolog/medvemodem/releases) · [Changelog](docs/CHANGELOG.md) · [Модемный зоопарк](docs/modem-zoo/README.md) · [Скриншоты](screenshots/README.md) · [Новости в Telegram](https://t.me/medvenews)
 
 [![Главная страница MedveModem: карточки модемов, резервные каналы и состояние связи](screenshots/01-modems-cards.png)](screenshots/README.md)
 
